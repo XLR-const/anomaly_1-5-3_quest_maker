@@ -12,6 +12,9 @@ import dearpygui.dearpygui as dpg
 
 from desktop_app.state import StudioState
 
+#: Фиксированный тег поля «Код (.py)» для внешнего обновления.
+CODE_INPUT_TAG = "studio_code_input"
+
 
 def build(
     parent: int | str,
@@ -46,6 +49,7 @@ def build(
             refresh_map(tags, state)
         with dpg.tab(label="Код (.py)"):
             tags["code_input"] = dpg.add_input_text(
+                tag=CODE_INPUT_TAG,
                 multiline=True,
                 readonly=True,
                 width=-1,

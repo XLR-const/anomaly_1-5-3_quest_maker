@@ -286,7 +286,9 @@ class StudioApp:
             left_tools.refresh_palette(palette, self.state)
         history = self.left_db_tags.get("history_container")
         if history and dpg.does_item_exist(history):
-            left_db_search.refresh_history(history, self.state)
+            left_db_search.refresh_history(
+                history, self.state, self.left_db_tags
+            )
 
     def _on_state_changed(self) -> None:
         """Callback подписки на изменения состояния."""
@@ -360,6 +362,7 @@ class StudioApp:
             node_positions=document.node_positions,
             settings=document.settings,
             project_path=path,
+            search_history=document.search_history,
         )
         self._rebuild_tabs()
         self._sync_setting_fields()
@@ -377,6 +380,7 @@ class StudioApp:
             palette=self.state.palette,
             node_positions=self.state.node_positions,
             settings=self.state.settings,
+            search_history=self.state.search_history,
         )
         self.state.project_path = target
         self.status(f"Проект сохранён: {target}")

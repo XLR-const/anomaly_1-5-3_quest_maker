@@ -15,9 +15,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
 
-from aqm import ModProject, ModBuilder, Quest, Stage
+from aqm import CustomNpc, CustomSquad, ModProject, ModBuilder, Quest, Stage
 
 from desktop_app.codegen import (
+    PALETTE_CATEGORIES,
     default_palette,
     generate_python_script,
     normalize_palette,
@@ -133,7 +134,9 @@ class StudioState:
 
     Attributes:
         project (ModProject): Текущая модель проекта.
-        palette (dict[str, list[str]]): Палитра по категориям.
+        palette (dict[str, list[dict[str, Any]]]): Палитра из четырёх
+            категорий с записями ``{"id", "label", "is_custom"}``.
+        search_history (list[dict[str, Any]]): Последние 25 поисков.
         node_positions (dict[str, dict[str, float]]): Координаты узлов графа.
         live_python_code (str): Актуальный сгенерированный Python-скрипт.
         issues (list[StudioIssue]): Результат последней валидации.
@@ -150,6 +153,7 @@ class StudioState:
         palette: dict[str, Any] | None = None,
         node_positions: dict[str, Any] | None = None,
         output_dir: str | Path = "output",
+        search_history: list[dict[str, Any]] | None = None,
     ) -> None:
         """Создаёт состояние с новым или переданным проектом.
 
@@ -159,13 +163,19 @@ class StudioState:
             palette (dict[str, Any] | None): Палитра; ``None`` — из проекта.
             node_positions (dict[str, Any] | None): Позиции узлов.
             output_dir (str | Path): Каталог сборки мода.
+            search_history (list[dict[str, Any]] | None): История поиска.
         """
         self.project: ModProject = project or ModProject(name="Новый проект")
-        self.palette: dict[str, list[str]] = (
+        self.palette: dict[str, list[dict[str, Any]]] = (
             normalize_palette(palette)
             if palette is not None
             else default_palette(self.project)
         )
+        self.search_history: list[dict[str, Any]] = [
+            dict(entry)
+            for entry in (search_history or [])
+            if isinstance(entry, dict)
+        ][:25]
         self.node_positions: dict[str, dict[str, float]] = (
             normalize_node_positions(node_positions)
         )
@@ -259,6 +269,156 @@ class StudioState:
         self.palette = palette
         self.refresh_code()
 
+    def _palette_add(
+        self,
+        category: str,
+        item_id: str,
+        label: str = "",
+        is_custom: bool = False,
+    ) -> bool:
+        """Добавляет запись в палитру без перегенерации кода.
+
+        Args:
+            category (str): ``smarts``, ``npcs``, ``squads`` или ``items``.
+            item_id (str): ID/секция/алиас записи.
+            label (str): Человекочитаемое название.
+            is_custom (bool): Признак кастомного объекта проекта.
+
+        Returns:
+            bool: ``True``, если запись добавлена.
+        """
+        if category not in PALETTE_CATEGORIES:
+            return False
+        identifier = str(item_id or "").strip()
+        if not identifier:
+            return False
+        entries = self.palette.setdefault(category, [])
+        if any(entry.get("id") == identifier for entry in entries):
+            return False
+        entries.append(
+            {
+                "id": identifier,
+                "label": str(label or identifier).strip() or identifier,
+                "is_custom": bool(is_custom),
+            }
+        )
+        return True
+
+    def add_to_palette(
+        self,
+        category: str,
+        item_id: str,
+        label: str = "",
+        is_custom: bool = False,
+    ) -> bool:
+        """Добавляет уникальный элемент в палитру и обновляет код.
+
+        Args:
+            category (str): ``smarts``, ``npcs``, ``squads`` или ``items``.
+            item_id (str): ID/секция/алиас записи.
+            label (str): Человекочитаемое название.
+            is_custom (bool): Признак кастомного объекта проекта.
+
+        Returns:
+            bool: ``True``, если запись добавлена; ``False`` при дубликате
+            или неизвестной категории.
+        """
+        if not self._palette_add(category, item_id, label, is_custom):
+            return False
+        self.refresh_code()
+        return True
+
+    def remove_from_palette(self, category: str, item_id: str) -> bool:
+        """Удаляет элемент из палитры и обновляет код.
+
+        Args:
+            category (str): Категория палитры.
+            item_id (str): ID удаляемой записи.
+
+        Returns:
+            bool: ``True``, если запись удалена.
+        """
+        if category not in PALETTE_CATEGORIES:
+            return False
+        entries = self.palette.get(category) or []
+        remaining = [
+            entry
+            for entry in entries
+            if entry.get("id") != str(item_id)
+        ]
+        if len(remaining) == len(entries):
+            return False
+        self.palette[category] = remaining
+        self.refresh_code()
+        return True
+
+    def record_search(
+        self,
+        query: str,
+        category: str,
+        item_id: str | None = None,
+        item_label: str | None = None,
+    ) -> None:
+        """Записывает поиск в историю (последние 25 записей).
+
+        Args:
+            query (str): Поисковая строка.
+            category (str): Выбранная категория.
+            item_id (str | None): ID объекта, если запись привязана к БД.
+            item_label (str | None): Название объекта.
+        """
+        self.search_history.insert(
+            0,
+            {
+                "query": str(query or ""),
+                "category": str(category or "Все"),
+                "item_id": str(item_id) if item_id else None,
+                "item_label": str(item_label) if item_label else None,
+            },
+        )
+        del self.search_history[25:]
+        self.notify()
+
+    def create_custom_npc(self, npc: CustomNpc) -> None:
+        """Добавляет ``CustomNpc`` в проект и палитру ``npcs``.
+
+        Args:
+            npc (CustomNpc): Валидная модель NPC.
+
+        Raises:
+            ValueError: Если NPC с таким ID уже существует.
+        """
+        if npc.id in self.project.npcs:
+            raise ValueError(f"NPC '{npc.id}' уже существует.")
+        self.project.npcs[npc.id] = npc
+        self._palette_add(
+            "npcs",
+            npc.id,
+            npc.name_ru or npc.name_en or npc.id,
+            is_custom=True,
+        )
+        self.refresh_code()
+
+    def create_custom_squad(self, squad: CustomSquad) -> None:
+        """Добавляет ``CustomSquad`` в проект и палитру ``squads``.
+
+        Args:
+            squad (CustomSquad): Валидная модель отряда.
+
+        Raises:
+            ValueError: Если отряд с таким ID уже существует.
+        """
+        if squad.id in self.project.squads:
+            raise ValueError(f"Отряд '{squad.id}' уже существует.")
+        self.project.squads[squad.id] = squad
+        self._palette_add(
+            "squads",
+            squad.id,
+            squad.id,
+            is_custom=True,
+        )
+        self.refresh_code()
+
     def set_project(
         self,
         project: ModProject,
@@ -266,6 +426,7 @@ class StudioState:
         node_positions: dict[str, Any] | None = None,
         settings: dict[str, Any] | None = None,
         project_path: str | Path | None = None,
+        search_history: list[dict[str, Any]] | None = None,
     ) -> None:
         """Загружает новый проект в редактор.
 
@@ -275,6 +436,7 @@ class StudioState:
             node_positions (dict[str, Any] | None): Позиции узлов.
             settings (dict[str, Any] | None): Настройки мода.
             project_path (str | Path | None): Путь к ``.aqmproj``.
+            search_history (list[dict[str, Any]] | None): История поиска.
         """
         self.project = project
         self.palette = (
@@ -282,6 +444,11 @@ class StudioState:
             if palette is not None
             else default_palette(project)
         )
+        self.search_history = [
+            dict(entry)
+            for entry in (search_history or [])
+            if isinstance(entry, dict)
+        ][:25]
         self.node_positions = normalize_node_positions(node_positions)
         self.settings = {
             "name": project.name,

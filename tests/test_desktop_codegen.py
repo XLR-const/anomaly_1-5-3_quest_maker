@@ -142,7 +142,9 @@ class TestGeneratePythonScript(unittest.TestCase):
     def test_script_imports_aqm_and_defines_factory(self) -> None:
         """Скрипт содержит публичный импорт и фабрику create_project."""
         source = generate_python_script(self.project)
-        self.assertIn("from aqm import ModProject", source)
+        self.assertIn(
+            "from aqm import CustomNpc, CustomSquad, ModProject", source
+        )
         self.assertIn("def create_project() -> ModProject:", source)
         self.assertLess(source.index("PALETTE"), source.index("def create_project"))
 
@@ -156,18 +158,26 @@ class TestGeneratePythonScript(unittest.TestCase):
         self.assertEqual(restored.model_dump(), self.project.model_dump())
 
     def test_palette_constants_are_embedded(self) -> None:
-        """Пользовательская палитра попадает в константу PALETTE."""
+        """Пользовательская палитра попадает в PALETTE и SMART/NPC/... константы."""
         palette = {
-            "smarts": ["smart_a"],
+            "smarts": [
+                {"id": "smart_a", "label": "Смарт A", "is_custom": False}
+            ],
             "npcs": ["npc_a", "npc_a"],
-            "squads": ["squad_a"],
+            "squads": [{"id": "squad_a", "label": "Отряд"}],
             "items": [],
             "infos": ["info_a"],
         }
-        namespace = exec_script(generate_python_script(self.project, palette))
-        self.assertEqual(namespace["PALETTE"]["smarts"], ["smart_a"])
-        self.assertEqual(namespace["PALETTE"]["npcs"], ["npc_a"])
-        self.assertEqual(namespace["PALETTE"]["infos"], ["info_a"])
+        source = generate_python_script(self.project, palette)
+        namespace = exec_script(source)
+        self.assertEqual(namespace["PALETTE"]["smarts"][0]["id"], "smart_a")
+        self.assertEqual(namespace["PALETTE"]["npcs"][0]["id"], "npc_a")
+        self.assertEqual(len(namespace["PALETTE"]["npcs"]), 1)
+        self.assertNotIn("infos", namespace["PALETTE"])
+        self.assertIn("SMART_SMART_A: str", source)
+        self.assertIn("NPC_NPC_A: str", source)
+        self.assertEqual(namespace["SMART_SMART_A"], "smart_a")
+        self.assertEqual(namespace["NPC_NPC_A"], "npc_a")
 
     def test_palette_change_regenerates_script(self) -> None:
         """Изменение палитры полностью меняет скрипт и константу."""
@@ -178,7 +188,8 @@ class TestGeneratePythonScript(unittest.TestCase):
             self.project, {"smarts": ["smart_b"]}
         )
         self.assertNotEqual(first, second)
-        self.assertEqual(exec_script(second)["PALETTE"]["smarts"], ["smart_b"])
+        palette = exec_script(second)["PALETTE"]
+        self.assertEqual(palette["smarts"][0]["id"], "smart_b")
 
     def test_model_change_regenerates_script(self) -> None:
         """Изменение модели меняет код и восстанавливается фабрикой."""
@@ -192,25 +203,30 @@ class TestGeneratePythonScript(unittest.TestCase):
         )
 
     def test_default_palette_collects_references(self) -> None:
-        """Палитра по умолчанию собирает NPC, отряды, смарты, предметы и info."""
+        """Палитра по умолчанию собирает 4 категории без инфопоршней."""
         palette = default_palette(self.project)
         self.assertEqual(tuple(palette), PALETTE_CATEGORIES)
-        self.assertIn("npc_test", palette["npcs"])
-        self.assertIn("squad_test", palette["squads"])
-        self.assertIn("smart_test", palette["smarts"])
-        self.assertIn("item_test", palette["items"])
-        self.assertIn("info_start", palette["infos"])
+        ids = {
+            category: [entry["id"] for entry in palette[category]]
+            for category in PALETTE_CATEGORIES
+        }
+        self.assertIn("npc_test", ids["npcs"])
+        self.assertIn("squad_test", ids["squads"])
+        self.assertIn("smart_test", ids["smarts"])
+        self.assertIn("item_test", ids["items"])
+        self.assertNotIn("infos", palette)
 
     def test_normalize_palette_accepts_dict_entries(self) -> None:
-        """Палитра принимает словари с alias/section и убирает дубликаты."""
+        """Палитра принимает строки/словари и убирает дубликаты."""
         normalized = normalize_palette(
             {
                 "smarts": [{"alias": "smart_a"}, {"section": "smart_a"}],
                 "npcs": {"id": "npc_a"},
             }
         )
-        self.assertEqual(normalized["smarts"], ["smart_a"])
-        self.assertEqual(normalized["npcs"], ["npc_a"])
+        self.assertEqual(normalized["smarts"][0]["id"], "smart_a")
+        self.assertEqual(len(normalized["smarts"]), 1)
+        self.assertEqual(normalized["npcs"][0]["id"], "npc_a")
         self.assertEqual(normalized["items"], [])
 
     def test_wrong_project_type_raises(self) -> None:
@@ -226,11 +242,26 @@ class TestProjectFormat(unittest.TestCase):
         """Готовит проект, палитру и позиции узлов."""
         self.project = make_project()
         self.palette = {
-            "smarts": ["smart_test"],
-            "npcs": ["npc_test"],
-            "squads": ["squad_test"],
-            "items": ["item_test"],
-            "infos": ["info_start"],
+            "smarts": [
+                {"id": "smart_test", "label": "smart_test", "is_custom": False}
+            ],
+            "npcs": [
+                {
+                    "id": "npc_test",
+                    "label": "Гид",
+                    "is_custom": True,
+                }
+            ],
+            "squads": [
+                {
+                    "id": "squad_test",
+                    "label": "squad_test",
+                    "is_custom": True,
+                }
+            ],
+            "items": [
+                {"id": "item_test", "label": "item_test", "is_custom": False}
+            ],
         }
         self.positions = {
             "quest_1": {"x": 120.5, "y": -40.0},
@@ -273,6 +304,7 @@ class TestProjectFormat(unittest.TestCase):
                     "python_script",
                     "palette",
                     "node_positions",
+                    "search_history",
                     "settings",
                 },
             )
@@ -293,7 +325,9 @@ class TestProjectFormat(unittest.TestCase):
             )
             self.assertEqual(path.suffix, ".py")
             source = path.read_text(encoding="utf-8")
-            self.assertIn("from aqm import ModProject", source)
+            self.assertIn(
+            "from aqm import CustomNpc, CustomSquad, ModProject", source
+        )
             restored = import_python_script(path)
             self.assertEqual(
                 restored.model_dump(), self.project.model_dump()

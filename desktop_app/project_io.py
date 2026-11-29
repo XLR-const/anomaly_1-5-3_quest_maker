@@ -5,9 +5,10 @@
 * ``version`` — версия формата;
 * ``python_script`` — полный исходник, созданный
   :func:`desktop_app.codegen.generate_python_script`;
-* ``palette`` — палитра по категориям ``smarts``/``npcs``/``squads``/
-  ``items``/``infos``;
+* ``palette`` — палитра из четырёх категорий ``smarts``/``npcs``/
+  ``squads``/``items`` (записи ``{"id", "label", "is_custom"}``);
 * ``node_positions`` — координаты узлов графа;
+* ``search_history`` — последние 25 поисковых запросов;
 * ``settings`` — необязательные настройки мода (``name``/``mod_slug``/
   ``author``).
 
@@ -43,19 +44,21 @@ class ProjectDocument:
 
     Attributes:
         project (ModProject): Восстановленная модель проекта.
-        palette (dict[str, list[str]]): Нормализованная палитра.
+        palette (dict[str, list[dict]]): Палитра из четырёх категорий.
         node_positions (dict[str, dict[str, float]]): Позиции узлов графа.
         python_script (str): Исходник, из которого собран проект.
         version (int): Версия формата файла.
         settings (dict[str, Any]): Настройки мода (name/mod_slug/author).
+        search_history (list[dict[str, Any]]): История поиска.
     """
 
     project: ModProject
-    palette: dict[str, list[str]]
+    palette: dict[str, list[dict[str, Any]]]
     node_positions: dict[str, dict[str, float]] = field(default_factory=dict)
     python_script: str = ""
     version: int = AQMPROJ_VERSION
     settings: dict[str, Any] = field(default_factory=dict)
+    search_history: list[dict[str, Any]] = field(default_factory=list)
 
 
 def _ensure_suffix(path: str | Path, suffix: str) -> Path:
@@ -108,6 +111,7 @@ def build_project_payload(
     node_positions: dict[str, Any] | None = None,
     python_script: str | None = None,
     settings: dict[str, Any] | None = None,
+    search_history: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Собирает JSON-совместимый словарь проекта.
 
@@ -117,6 +121,7 @@ def build_project_payload(
         node_positions (dict[str, Any] | None): Позиции узлов.
         python_script (str | None): Готовый исходник; ``None`` — пересоздать.
         settings (dict[str, Any] | None): Необязательные настройки мода.
+        search_history (list[dict[str, Any]] | None): История поиска.
 
     Returns:
         dict[str, Any]: Данные для записи в ``.aqmproj``.
@@ -134,6 +139,11 @@ def build_project_payload(
         ),
         "palette": normalized_palette,
         "node_positions": normalize_node_positions(node_positions),
+        "search_history": [
+            dict(entry)
+            for entry in (search_history or [])
+            if isinstance(entry, dict)
+        ][:25],
         "settings": dict(settings or {}),
     }
 
@@ -144,6 +154,7 @@ def save_project(
     palette: dict[str, Any] | None = None,
     node_positions: dict[str, Any] | None = None,
     settings: dict[str, Any] | None = None,
+    search_history: list[dict[str, Any]] | None = None,
 ) -> Path:
     """Сохраняет проект в файл ``.aqmproj``.
 
@@ -154,6 +165,7 @@ def save_project(
         palette (dict[str, Any] | None): Палитра редактора.
         node_positions (dict[str, Any] | None): Позиции узлов.
         settings (dict[str, Any] | None): Настройки мода.
+        search_history (list[dict[str, Any]] | None): История поиска.
 
     Returns:
         Path: Фактический путь записанного файла.
@@ -168,6 +180,7 @@ def save_project(
         palette=palette,
         node_positions=node_positions,
         settings=settings,
+        search_history=search_history,
     )
     target.write_text(
         json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
@@ -289,6 +302,7 @@ def load_project(path: str | Path) -> ProjectDocument:
         raise ValueError("В .aqmproj отсутствует непустой python_script.")
     project = project_from_script_source(script, filename=str(source))
     settings = payload.get("settings")
+    history = payload.get("search_history")
     return ProjectDocument(
         project=project,
         palette=normalize_palette(payload.get("palette")),
@@ -298,4 +312,9 @@ def load_project(path: str | Path) -> ProjectDocument:
         python_script=script,
         version=version or AQMPROJ_VERSION,
         settings=dict(settings) if isinstance(settings, dict) else {},
+        search_history=(
+            [dict(entry) for entry in history if isinstance(entry, dict)][:25]
+            if isinstance(history, list)
+            else []
+        ),
     )

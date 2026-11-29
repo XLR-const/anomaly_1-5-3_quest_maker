@@ -9,7 +9,6 @@ Dear PyGui по умолчанию.
 from __future__ import annotations
 
 import os
-import warnings
 from functools import lru_cache
 
 import dearpygui.dearpygui as dpg
@@ -244,20 +243,6 @@ def setup_theme(font_size: int | None = None) -> int | None:
     with dpg.font_registry():
         if font_path is not None:
             font_tag = dpg.add_font(font_path, font_size)
-            # В Dear PyGui 2.3 диапазоны загружаются автоматически, но
-            # явный hint оставлен для совместимости со стандартом проекта.
-            with warnings.catch_warnings():
-                warnings.simplefilter("ignore", DeprecationWarning)
-                try:
-                    dpg.add_font_range_hint(
-                        dpg.mvFontRangeHint_Cyrillic, parent=font_tag
-                    )
-                except Exception:  # noqa: BLE001 - диапазон уже мог быть добавлен
-                    pass
-                try:
-                    dpg.add_font_range(0x0400, 0x04FF, parent=font_tag)
-                except Exception:  # noqa: BLE001 - необязательный fallback
-                    pass
     if font_tag is not None:
         dpg.bind_font(font_tag)
     dpg.bind_theme(_build_dark_theme())
