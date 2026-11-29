@@ -1,0 +1,385 @@
+"""Быстрые тесты генератора кода и формата ``.aqmproj``.
+
+Полный набор из 385 тестов ядра здесь не запускается. Запуск::
+
+    .\\venv\\Scripts\\python.exe -m unittest tests\\test_desktop_codegen.py -v
+"""
+
+from __future__ import annotations
+
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
+
+from aqm import (  # noqa: E402
+    CustomNpc,
+    CustomSquad,
+    Dialog,
+    GiveInfo,
+    GiveItem,
+    HasInfo,
+    ModProject,
+    Phrase,
+    Quest,
+    SpawnSquad,
+    Stage,
+)
+from desktop_app.codegen import (  # noqa: E402
+    PALETTE_CATEGORIES,
+    default_palette,
+    generate_python_script,
+    normalize_palette,
+)
+from desktop_app.project_io import (  # noqa: E402
+    AQMPROJ_VERSION,
+    build_project_payload,
+    export_python_script,
+    import_python_script,
+    load_project,
+    save_project,
+)
+from desktop_app.state import StudioState  # noqa: E402
+
+
+def make_project() -> ModProject:
+    """Создаёт небольшой валидный проект для тестов.
+
+    Returns:
+        ModProject: Квест, диалог, NPC и отряд со ссылками палитры.
+    """
+    return ModProject(
+        name="Тестовый проект",
+        quests={
+            "quest_1": Quest(
+                id="quest_1",
+                dialog_id="dlg_1",
+                title_ru="Тестовый квест",
+                title_en="Test quest",
+                stages={
+                    0: Stage(
+                        id=0,
+                        title_ru="Этап 1",
+                        title_en="Stage 1",
+                        target_alias="smart_test",
+                        on_start_actions=[
+                            GiveInfo(info="info_start"),
+                            SpawnSquad(
+                                squad_alias="squad_test",
+                                smart_alias="smart_test",
+                            ),
+                        ],
+                    )
+                },
+            )
+        },
+        dialogs={
+            "dlg_1": Dialog(
+                id="dlg_1",
+                npc_alias="guide",
+                task_id="quest_1",
+                phrases={
+                    0: Phrase(
+                        id=0,
+                        text_ru="Привет, сталкер.",
+                        text_en="Hello, stalker.",
+                        preconditions=[HasInfo(info="info_start")],
+                        actions=[GiveItem(item_alias="item_test", count=1)],
+                    )
+                },
+            )
+        },
+        npcs={
+            "npc_test": CustomNpc(
+                id="npc_test",
+                faction="stalker",
+                template_npc_id="stalker_1",
+                name_ru="Гид",
+                name_en="Guide",
+            )
+        },
+        squads={
+            "squad_test": CustomSquad(
+                id="squad_test",
+                faction="stalker",
+                npc=["sim_default_stalker_1"],
+            )
+        },
+    )
+
+
+def exec_script(source: str) -> dict[str, object]:
+    """Исполняет сгенерированный скрипт и возвращает его пространство имён.
+
+    Args:
+        source (str): Исходник проекта.
+
+    Returns:
+        dict[str, object]: Глобальные имена скрипта.
+    """
+    namespace: dict[str, object] = {"__name__": "_test_generated"}
+    exec(compile(source, "<generated>", "exec"), namespace)
+    return namespace
+
+
+class TestGeneratePythonScript(unittest.TestCase):
+    """Проверяет чистоту, исполняемость и перегенерацию скрипта."""
+
+    def setUp(self) -> None:
+        """Готовит эталонный проект."""
+        self.project = make_project()
+
+    def test_script_has_valid_syntax(self) -> None:
+        """Скрипт компилируется без SyntaxError."""
+        source = generate_python_script(self.project)
+        compile(source, "<generated>", "exec")
+
+    def test_script_imports_aqm_and_defines_factory(self) -> None:
+        """Скрипт содержит публичный импорт и фабрику create_project."""
+        source = generate_python_script(self.project)
+        self.assertIn("from aqm import ModProject", source)
+        self.assertIn("def create_project() -> ModProject:", source)
+        self.assertLess(source.index("PALETTE"), source.index("def create_project"))
+
+    def test_create_project_restores_model(self) -> None:
+        """create_project() возвращает эквивалентную модель."""
+        namespace = exec_script(generate_python_script(self.project))
+        factory = namespace["create_project"]
+        self.assertTrue(callable(factory))
+        restored = factory()
+        self.assertIsInstance(restored, ModProject)
+        self.assertEqual(restored.model_dump(), self.project.model_dump())
+
+    def test_palette_constants_are_embedded(self) -> None:
+        """Пользовательская палитра попадает в константу PALETTE."""
+        palette = {
+            "smarts": ["smart_a"],
+            "npcs": ["npc_a", "npc_a"],
+            "squads": ["squad_a"],
+            "items": [],
+            "infos": ["info_a"],
+        }
+        namespace = exec_script(generate_python_script(self.project, palette))
+        self.assertEqual(namespace["PALETTE"]["smarts"], ["smart_a"])
+        self.assertEqual(namespace["PALETTE"]["npcs"], ["npc_a"])
+        self.assertEqual(namespace["PALETTE"]["infos"], ["info_a"])
+
+    def test_palette_change_regenerates_script(self) -> None:
+        """Изменение палитры полностью меняет скрипт и константу."""
+        first = generate_python_script(
+            self.project, {"smarts": ["smart_a"]}
+        )
+        second = generate_python_script(
+            self.project, {"smarts": ["smart_b"]}
+        )
+        self.assertNotEqual(first, second)
+        self.assertEqual(exec_script(second)["PALETTE"]["smarts"], ["smart_b"])
+
+    def test_model_change_regenerates_script(self) -> None:
+        """Изменение модели меняет код и восстанавливается фабрикой."""
+        first = generate_python_script(self.project)
+        self.project.quests["quest_1"].title_ru = "Обновлённый квест"
+        second = generate_python_script(self.project)
+        self.assertNotEqual(first, second)
+        restored = exec_script(second)["create_project"]()
+        self.assertEqual(
+            restored.quests["quest_1"].title_ru, "Обновлённый квест"
+        )
+
+    def test_default_palette_collects_references(self) -> None:
+        """Палитра по умолчанию собирает NPC, отряды, смарты, предметы и info."""
+        palette = default_palette(self.project)
+        self.assertEqual(tuple(palette), PALETTE_CATEGORIES)
+        self.assertIn("npc_test", palette["npcs"])
+        self.assertIn("squad_test", palette["squads"])
+        self.assertIn("smart_test", palette["smarts"])
+        self.assertIn("item_test", palette["items"])
+        self.assertIn("info_start", palette["infos"])
+
+    def test_normalize_palette_accepts_dict_entries(self) -> None:
+        """Палитра принимает словари с alias/section и убирает дубликаты."""
+        normalized = normalize_palette(
+            {
+                "smarts": [{"alias": "smart_a"}, {"section": "smart_a"}],
+                "npcs": {"id": "npc_a"},
+            }
+        )
+        self.assertEqual(normalized["smarts"], ["smart_a"])
+        self.assertEqual(normalized["npcs"], ["npc_a"])
+        self.assertEqual(normalized["items"], [])
+
+    def test_wrong_project_type_raises(self) -> None:
+        """Не-ModProject отклоняется генератором."""
+        with self.assertRaises(TypeError):
+            generate_python_script("not a project")  # type: ignore[arg-type]
+
+
+class TestProjectFormat(unittest.TestCase):
+    """Проверяет round-trip ``.aqmproj`` и импорт/экспорт ``.py``."""
+
+    def setUp(self) -> None:
+        """Готовит проект, палитру и позиции узлов."""
+        self.project = make_project()
+        self.palette = {
+            "smarts": ["smart_test"],
+            "npcs": ["npc_test"],
+            "squads": ["squad_test"],
+            "items": ["item_test"],
+            "infos": ["info_start"],
+        }
+        self.positions = {
+            "quest_1": {"x": 120.5, "y": -40.0},
+            "dlg_1": {"x": 320.0, "y": 80.0},
+        }
+
+    def test_payload_contains_required_keys(self) -> None:
+        """Payload содержит версию, скрипт, палитру и позиции узлов."""
+        payload = build_project_payload(
+            self.project,
+            palette=self.palette,
+            node_positions=self.positions,
+        )
+        self.assertEqual(payload["version"], AQMPROJ_VERSION)
+        self.assertIn("def create_project", payload["python_script"])
+        self.assertEqual(payload["palette"], self.palette)
+        self.assertEqual(
+            payload["node_positions"]["quest_1"],
+            {"x": 120.5, "y": -40.0},
+        )
+        json.dumps(payload, ensure_ascii=False)
+
+    def test_aqmproj_roundtrip(self) -> None:
+        """Сохранение и загрузка .aqmproj сохраняют проект и метаданные."""
+        with tempfile.TemporaryDirectory() as tmp:
+            path = save_project(
+                Path(tmp) / "roundtrip",
+                self.project,
+                palette=self.palette,
+                node_positions=self.positions,
+                settings={"mod_slug": "test_mod", "author": "tester"},
+            )
+            self.assertEqual(path.suffix, ".aqmproj")
+            self.assertTrue(path.is_file())
+            raw = json.loads(path.read_text(encoding="utf-8"))
+            self.assertEqual(
+                set(raw),
+                {
+                    "version",
+                    "python_script",
+                    "palette",
+                    "node_positions",
+                    "settings",
+                },
+            )
+            document = load_project(path)
+            self.assertEqual(document.version, AQMPROJ_VERSION)
+            self.assertEqual(
+                document.project.model_dump(), self.project.model_dump()
+            )
+            self.assertEqual(document.palette, self.palette)
+            self.assertEqual(document.node_positions, self.positions)
+            self.assertEqual(document.settings["mod_slug"], "test_mod")
+
+    def test_python_export_import_roundtrip(self) -> None:
+        """Экспорт в .py и импорт восстанавливают эквивалентный проект."""
+        with tempfile.TemporaryDirectory() as tmp:
+            path = export_python_script(
+                self.project, Path(tmp) / "exported", self.palette
+            )
+            self.assertEqual(path.suffix, ".py")
+            source = path.read_text(encoding="utf-8")
+            self.assertIn("from aqm import ModProject", source)
+            restored = import_python_script(path)
+            self.assertEqual(
+                restored.model_dump(), self.project.model_dump()
+            )
+
+    def test_load_rejects_newer_version(self) -> None:
+        """Файл с более новой версией формата не загружается."""
+        payload = build_project_payload(self.project, palette=self.palette)
+        payload["version"] = AQMPROJ_VERSION + 1
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "future.aqmproj"
+            path.write_text(
+                json.dumps(payload, ensure_ascii=False), encoding="utf-8"
+            )
+            with self.assertRaises(ValueError):
+                load_project(path)
+
+    def test_import_requires_factory(self) -> None:
+        """Скрипт без create_project() отклоняется."""
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "broken.py"
+            path.write_text("X = 1\n", encoding="utf-8")
+            with self.assertRaises(ValueError):
+                import_python_script(path)
+
+
+class TestStudioStateQuestOps(unittest.TestCase):
+    """Проверяет автоматические ID, переименование и удаление квестов."""
+
+    def setUp(self) -> None:
+        """Готовит состояние с проектом ``quest_1`` и диалогом ``dlg_1``."""
+        self.state = StudioState(make_project())
+
+    def test_auto_quest_id_increments(self) -> None:
+        """Свободный ID продолжает нумерацию quest_1, quest_2, ..."""
+        self.assertEqual(self.state.next_quest_id(), "quest_2")
+        created = self.state.add_quest()
+        self.assertEqual(created, "quest_2")
+        self.assertEqual(self.state.next_quest_id(), "quest_3")
+
+    def test_add_quest_accepts_title_and_regenerates_code(self) -> None:
+        """Новый квест получает RUS-название и попадает в live-код."""
+        created = self.state.add_quest("custom_quest", "Свой квест")
+        self.assertEqual(created, "custom_quest")
+        self.assertEqual(
+            self.state.project.quests[created].title_ru, "Свой квест"
+        )
+        self.assertEqual(self.state.active_quest, "custom_quest")
+        self.assertIn("custom_quest", self.state.live_python_code)
+        self.assertIn("Свой квест", self.state.live_python_code)
+
+    def test_rename_quest_updates_key_references_and_code(self) -> None:
+        """Переименование меняет ключ, ID, task_id диалога и позицию узла."""
+        self.state.node_positions["quest_1"] = {"x": 10.0, "y": 20.0}
+        renamed = self.state.rename_quest(
+            "quest_1", "quest_main", "Главный квест"
+        )
+        self.assertEqual(renamed, "quest_main")
+        self.assertEqual(list(self.state.project.quests), ["quest_main"])
+        quest = self.state.project.quests["quest_main"]
+        self.assertEqual(quest.id, "quest_main")
+        self.assertEqual(quest.title_ru, "Главный квест")
+        self.assertEqual(
+            self.state.project.dialogs["dlg_1"].task_id, "quest_main"
+        )
+        self.assertIn("quest_main", self.state.node_positions)
+        self.assertNotIn("quest_1", self.state.node_positions)
+        self.assertEqual(self.state.active_quest, "quest_main")
+        self.assertIn("quest_main", self.state.live_python_code)
+
+    def test_rename_to_existing_id_raises(self) -> None:
+        """Нельзя переименовать квест в занятый ID."""
+        self.state.add_quest("quest_2", "Второй")
+        with self.assertRaises(ValueError):
+            self.state.rename_quest("quest_1", "quest_2")
+
+    def test_delete_quest_removes_linked_dialogs(self) -> None:
+        """Удаление квеста убирает его диалоги и сбрасывает активную вкладку."""
+        removed = self.state.delete_quest("quest_1")
+        self.assertEqual(removed, ["dlg_1"])
+        self.assertEqual(self.state.project.quests, {})
+        self.assertEqual(self.state.project.dialogs, {})
+        self.assertIsNone(self.state.active_quest)
+        self.assertEqual(self.state.active_tab, "Карта всего сюжета")
+        self.assertNotIn("quest_1", self.state.live_python_code)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
