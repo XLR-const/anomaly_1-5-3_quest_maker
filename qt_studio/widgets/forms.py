@@ -1,0 +1,340 @@
+"""Формы настроек квеста, взятия и этапа."""
+
+from __future__ import annotations
+
+from PySide6.QtCore import Signal
+from PySide6.QtWidgets import (
+    QCheckBox,
+    QFormLayout,
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QPlainTextEdit,
+    QPushButton,
+    QSpinBox,
+    QTabWidget,
+    QVBoxLayout,
+    QWidget,
+)
+
+from qt_studio.models import DialogDraft, PhraseNode, QuestDraft, StageDraft
+from qt_studio.widgets.phrase_tree import PhraseTreeWidget
+from qt_studio.widgets.rule_rows import ActionListWidget, ConditionListWidget
+
+
+def _make_card(title: str, hint: str = "") -> tuple[QFrame, QVBoxLayout]:
+    """Создаёт визуальную карточку и возвращает её тело."""
+    frame = QFrame()
+    frame.setObjectName("card")
+    layout = QVBoxLayout(frame)
+    layout.setContentsMargins(14, 12, 14, 14)
+    layout.setSpacing(8)
+
+    heading = QLabel(title, frame)
+    heading.setObjectName("cardTitle")
+    layout.addWidget(heading)
+    if hint:
+        caption = QLabel(hint, frame)
+        caption.setObjectName("mutedLabel")
+        caption.setWordWrap(True)
+        layout.addWidget(caption)
+    return frame, layout
+
+
+def _line(parent: QWidget, value: str = "", placeholder: str = "") -> QLineEdit:
+    edit = QLineEdit(parent)
+    edit.setText(value or "")
+    edit.setPlaceholderText(placeholder)
+    edit.setClearButtonEnabled(True)
+    return edit
+
+
+class SettingsForm(QWidget):
+    """Настройки квеста: КПК, квестодатель, награда и режимы."""
+
+    changed = Signal()
+
+    def __init__(self, quest: QuestDraft, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.quest = quest
+        self._last_giver = quest.giver_npc
+
+        root = QVBoxLayout(self)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(10)
+
+        card, body = _make_card(
+            "⚙ Настройки квеста",
+            "Название и описание видны в КПК. Награда выдаётся при завершении.",
+        )
+        form = QFormLayout()
+        form.setSpacing(8)
+        form.setFieldGrowthPolicy(QFormLayout.AllNonFixedFieldsGrow)
+
+        self.title_edit = _line(card, quest.title_ru, "Название квеста")
+        self.descr_edit = QPlainTextEdit(card)
+        self.descr_edit.setPlainText(quest.descr_ru)
+        self.descr_edit.setPlaceholderText("Описание задания в КПК...")
+        self.descr_edit.setFixedHeight(96)
+        self.giver_edit = _line(
+            card, quest.giver_npc, "specific_character / story id квестодателя"
+        )
+
+        self.money_spin = QSpinBox(card)
+        self.money_spin.setRange(0, 1_000_000_000)
+        self.money_spin.setValue(max(0, quest.reward_money))
+        self.money_spin.setSuffix(" RU")
+
+        self.item_edit = _line(card, quest.reward_item, "Секция предмета, например wpn_vssk")
+        self.item_count = QSpinBox(card)
+        self.item_count.setRange(1, 10_000)
+        self.item_count.setValue(max(1, quest.reward_item_count))
+
+        reward_row = QWidget(card)
+        reward_layout = QHBoxLayout(reward_row)
+        reward_layout.setContentsMargins(0, 0, 0, 0)
+        reward_layout.setSpacing(6)
+        reward_layout.addWidget(self.item_edit, 1)
+        reward_layout.addWidget(QLabel("×", reward_row))
+        reward_layout.addWidget(self.item_count)
+
+        self.story_check = QCheckBox("Сюжетный / одноразовый", card)
+        self.story_check.setChecked(quest.is_storyline)
+        self.warfare_check = QCheckBox("Только Warfare", card)
+        self.warfare_check.setChecked(quest.requires_warfare)
+
+        form.addRow("Название", self.title_edit)
+        form.addRow("Описание в КПК", self.descr_edit)
+        form.addRow("Квестодатель", self.giver_edit)
+        form.addRow("Награда: деньги", self.money_spin)
+        form.addRow("Награда: предмет", reward_row)
+        form.addRow("", self.story_check)
+        form.addRow("", self.warfare_check)
+        body.addLayout(form)
+        root.addWidget(card)
+        root.addStretch(1)
+
+        self.title_edit.textChanged.connect(self._sync)
+        self.descr_edit.textChanged.connect(self._sync)
+        self.giver_edit.textChanged.connect(self._sync)
+        self.money_spin.valueChanged.connect(self._sync)
+        self.item_edit.textChanged.connect(self._sync)
+        self.item_count.valueChanged.connect(self._sync)
+        self.story_check.toggled.connect(self._sync)
+        self.warfare_check.toggled.connect(self._sync)
+
+    def _sync(self, *_args) -> None:
+        new_giver = self.giver_edit.text().strip()
+        if new_giver != self._last_giver:
+            dialogs = [self.quest.take_dialog]
+            for stage in self.quest.stages:
+                dialogs.extend(stage.dialogs)
+            for dialog in dialogs:
+                if not dialog.npc_id or dialog.npc_id == self._last_giver:
+                    dialog.npc_id = new_giver
+            self._last_giver = new_giver
+        self.quest.title_ru = self.title_edit.text()
+        self.quest.descr_ru = self.descr_edit.toPlainText()
+        self.quest.giver_npc = new_giver
+        self.quest.reward_money = self.money_spin.value()
+        self.quest.reward_item = self.item_edit.text().strip()
+        self.quest.reward_item_count = self.item_count.value()
+        self.quest.is_storyline = self.story_check.isChecked()
+        self.quest.requires_warfare = self.warfare_check.isChecked()
+        self.changed.emit()
+
+
+class TakeForm(QWidget):
+    """Блок 0: диалог взятия квеста без событий старта."""
+
+    changed = Signal()
+
+    def __init__(self, quest: QuestDraft, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.quest = quest
+
+        root = QVBoxLayout(self)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(10)
+
+        card, body = _make_card(
+            "0. Взятие квеста (до старта в КПК)",
+            "Первая реплика принадлежит Игроку, ответ — NPC. "
+            "Действие give_task добавляется автоматически.",
+        )
+        self.tree = PhraseTreeWidget(card)
+        self.tree.set_dialog(quest.take_dialog)
+        body.addWidget(self.tree)
+        root.addWidget(card)
+        root.addStretch(1)
+
+        self.tree.changed.connect(self.changed)
+
+
+class StageForm(QWidget):
+    """Форма этапа: задача, старт, диалоги и условие перехода."""
+
+    changed = Signal()
+
+    def __init__(
+        self,
+        stage: StageDraft,
+        default_npc: str = "",
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self.stage = stage
+        self.default_npc = default_npc
+        self._dialog_trees: list[PhraseTreeWidget] = []
+
+        root = QVBoxLayout(self)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(10)
+
+        # 1. Задача в КПК и метка на карте.
+        task_card, task_body = _make_card(
+            "Задача в КПК и метка на карте",
+            "target_alias — имя смарта, NPC или предмета для маркера цели.",
+        )
+        task_form = QFormLayout()
+        task_form.setSpacing(8)
+        task_form.setFieldGrowthPolicy(QFormLayout.AllNonFixedFieldsGrow)
+        self.title_edit = _line(task_card, stage.title_ru, "Заголовок этапа")
+        self.descr_edit = QPlainTextEdit(task_card)
+        self.descr_edit.setPlainText(stage.descr_ru)
+        self.descr_edit.setPlaceholderText("Что игрок должен сделать на этапе...")
+        self.descr_edit.setFixedHeight(84)
+        self.target_edit = _line(
+            task_card, stage.target_alias, "Например: zat_b7 или story id NPC"
+        )
+        task_form.addRow("Заголовок", self.title_edit)
+        task_form.addRow("Описание", self.descr_edit)
+        task_form.addRow("Цель / метка", self.target_edit)
+        task_body.addLayout(task_form)
+        root.addWidget(task_card)
+
+        # 2. События на старте этапа.
+        start_card, start_body = _make_card(
+            "События при старте этапа",
+            "Действия выполняются один раз при входе в этап.",
+        )
+        self.start_actions = ActionListWidget(start_card)
+        self.start_actions.set_items([dict(item) for item in stage.start_actions])
+        start_body.addWidget(self.start_actions)
+        root.addWidget(start_card)
+
+        # 3. Диалоги во время этапа.
+        dialogs_card, dialogs_body = _make_card(
+            "Диалоги во время этапа",
+            "Каждый диалог — отдельная вкладка с собственным деревом реплик.",
+        )
+        header = QHBoxLayout()
+        header.addStretch(1)
+        self.add_dialog_button = QPushButton("+", dialogs_card)
+        self.add_dialog_button.setObjectName("secondaryButton")
+        self.add_dialog_button.setFixedWidth(38)
+        self.add_dialog_button.setToolTip("Добавить диалог этапа")
+        header.addWidget(self.add_dialog_button)
+        dialogs_body.addLayout(header)
+        self.dialog_tabs = QTabWidget(dialogs_card)
+        self.dialog_tabs.setObjectName("dialogTabs")
+        self.dialog_tabs.setDocumentMode(True)
+        dialogs_body.addWidget(self.dialog_tabs)
+        root.addWidget(dialogs_card)
+
+        # 4. Условие перехода.
+        transition_card, transition_body = _make_card(
+            "Условие перехода на следующий этап",
+            "Все условия должны быть истинны. Пустой список — переход без проверки.",
+        )
+        self.transition_conditions = ConditionListWidget(transition_card)
+        self.transition_conditions.set_items(
+            [dict(item) for item in stage.transition_conditions]
+        )
+        transition_body.addWidget(self.transition_conditions)
+        root.addWidget(transition_card)
+        root.addStretch(1)
+
+        self.title_edit.textChanged.connect(self._sync)
+        self.descr_edit.textChanged.connect(self._sync)
+        self.target_edit.textChanged.connect(self._sync)
+        self.start_actions.changed.connect(self._sync)
+        self.transition_conditions.changed.connect(self._sync)
+        self.add_dialog_button.clicked.connect(self.add_dialog)
+
+        self._build_dialog_tabs()
+
+    def _sync(self, *_args) -> None:
+        self.stage.title_ru = self.title_edit.text()
+        self.stage.descr_ru = self.descr_edit.toPlainText()
+        self.stage.target_alias = self.target_edit.text().strip()
+        self.stage.start_actions = self.start_actions.items()
+        self.stage.transition_conditions = self.transition_conditions.items()
+        self.changed.emit()
+
+    def _build_dialog_tabs(self) -> None:
+        """Пересоздаёт вкладки диалогов (только при структурном изменении)."""
+        while self.dialog_tabs.count():
+            page = self.dialog_tabs.widget(0)
+            self.dialog_tabs.removeTab(0)
+            if page is not None:
+                page.deleteLater()
+        self._dialog_trees = []
+
+        for index, dialog in enumerate(self.stage.dialogs, start=1):
+            page = QWidget(self.dialog_tabs)
+            layout = QVBoxLayout(page)
+            layout.setContentsMargins(8, 8, 8, 8)
+            layout.setSpacing(6)
+
+            npc_row = QHBoxLayout()
+            npc_row.addWidget(QLabel("Собеседник NPC", page))
+            npc_edit = _line(
+                page,
+                dialog.npc_id,
+                "ID профиля NPC; пусто — квестодатель",
+            )
+            npc_edit.textChanged.connect(
+                lambda text, current=dialog: self._on_npc_changed(current, text)
+            )
+            npc_row.addWidget(npc_edit, 1)
+            layout.addLayout(npc_row)
+
+            tree = PhraseTreeWidget(page)
+            tree.set_dialog(dialog)
+            tree.changed.connect(self.changed)
+            layout.addWidget(tree)
+            self._dialog_trees.append(tree)
+            self.dialog_tabs.addTab(page, f"Диалог {index}")
+
+    def _on_npc_changed(self, dialog: DialogDraft, text: str) -> None:
+        dialog.npc_id = text.strip()
+        self.changed.emit()
+
+    def add_dialog(self) -> None:
+        """Добавляет новый диалог этапа с одной стартовой репликой."""
+        used = {dialog.id for dialog in self.stage.dialogs}
+        index = len(self.stage.dialogs) + 1
+        dialog_id = f"{self.stage.id}_dialog{index}"
+        while dialog_id in used:
+            index += 1
+            dialog_id = f"{self.stage.id}_dialog{index}"
+        dialog = DialogDraft(
+            id=dialog_id,
+            npc_id=self.default_npc,
+            phrases=[
+                PhraseNode(
+                    id="p0",
+                    speaker="actor",
+                    text_ru="Новый диалог этапа",
+                )
+            ],
+        )
+        self.stage.dialogs.append(dialog)
+        self._build_dialog_tabs()
+        self.dialog_tabs.setCurrentIndex(self.dialog_tabs.count() - 1)
+        self.changed.emit()
+
+
+__all__ = ["SettingsForm", "StageForm", "TakeForm"]

@@ -1,0 +1,320 @@
+"""Ветвящееся дерево реплик диалога."""
+
+from __future__ import annotations
+
+from typing import Iterable
+
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtWidgets import (
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QPlainTextEdit,
+    QPushButton,
+    QTreeWidget,
+    QTreeWidgetItem,
+    QVBoxLayout,
+    QWidget,
+)
+
+from qt_studio.models import DialogDraft, PhraseNode
+from qt_studio.widgets.rule_rows import ActionListWidget, ConditionListWidget
+
+
+def _label_for(node: PhraseNode) -> str:
+    """Короткая подпись реплики в дереве."""
+    speaker = "Игрок" if node.speaker == "actor" else "NPC"
+    text = " ".join((node.text_ru or "").split()) or "(без текста)"
+    if len(text) > 70:
+        text = text[:67] + "..."
+    return f"[{speaker}] {text}"
+
+
+class PhraseTreeWidget(QWidget):
+    """Дерево реплик с редактированием выбранного узла."""
+
+    changed = Signal()
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._phrases: list[PhraseNode] = []
+        self._loading = False
+        self._selected: PhraseNode | None = None
+
+        root = QVBoxLayout(self)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(8)
+
+        buttons = QHBoxLayout()
+        buttons.setSpacing(6)
+        self.player_button = QPushButton("+ Реплика Игрока", self)
+        self.npc_button = QPushButton("+ Ответ NPC", self)
+        self.branch_button = QPushButton("+ Ветка ответа", self)
+        self.delete_button = QPushButton("Удалить реплику", self)
+        self.delete_button.setObjectName("dangerButton")
+        for button in (
+            self.player_button,
+            self.npc_button,
+            self.branch_button,
+            self.delete_button,
+        ):
+            button.setObjectName(
+                "dangerButton" if button is self.delete_button else "secondaryButton"
+            )
+            buttons.addWidget(button)
+        buttons.addStretch(1)
+        root.addLayout(buttons)
+
+        self.tree = QTreeWidget(self)
+        self.tree.setObjectName("phraseTree")
+        self.tree.setHeaderHidden(True)
+        self.tree.setIndentation(22)
+        self.tree.setMinimumHeight(190)
+        self.tree.setAlternatingRowColors(False)
+        root.addWidget(self.tree, 2)
+
+        editor_card = QFrame(self)
+        editor_card.setObjectName("innerCard")
+        editor_layout = QVBoxLayout(editor_card)
+        editor_layout.setContentsMargins(10, 9, 10, 10)
+        editor_layout.setSpacing(6)
+
+        caption = QLabel("Текст реплики (RUS)", editor_card)
+        caption.setObjectName("fieldCaption")
+        editor_layout.addWidget(caption)
+        self.text_edit = QPlainTextEdit(editor_card)
+        self.text_edit.setPlaceholderText("Введите реплику...")
+        self.text_edit.setFixedHeight(78)
+        editor_layout.addWidget(self.text_edit)
+
+        self.conditions = ConditionListWidget(editor_card)
+        self.actions = ActionListWidget(editor_card)
+        editor_layout.addWidget(self._section("Условия показа", self.conditions))
+        editor_layout.addWidget(self._section("Действия при выборе", self.actions))
+        root.addWidget(editor_card, 1)
+
+        self.player_button.clicked.connect(self.add_player_phrase)
+        self.npc_button.clicked.connect(self.add_npc_phrase)
+        self.branch_button.clicked.connect(self.add_branch)
+        self.delete_button.clicked.connect(self.delete_selected)
+
+        self.tree.currentItemChanged.connect(self._on_selection_changed)
+        self.text_edit.textChanged.connect(self._on_text_changed)
+        self.conditions.changed.connect(self._on_conditions_changed)
+        self.actions.changed.connect(self._on_actions_changed)
+        self._load_selected()
+
+    @staticmethod
+    def _section(title: str, widget: QWidget) -> QWidget:
+        """Оборачивает список правил в компактную секцию."""
+        frame = QFrame()
+        layout = QVBoxLayout(frame)
+        layout.setContentsMargins(0, 2, 0, 0)
+        layout.setSpacing(4)
+        label = QLabel(title, frame)
+        label.setObjectName("fieldCaption")
+        layout.addWidget(label)
+        layout.addWidget(widget)
+        return frame
+
+    # ------------------------------------------------------------------
+    # Данные
+    # ------------------------------------------------------------------
+
+    def set_dialog(self, dialog: DialogDraft) -> None:
+        """Загружает диалог и перестраивает дерево."""
+        self._phrases = dialog.phrases
+        self._rebuild()
+
+    def set_phrases(self, phrases: list[PhraseNode]) -> None:
+        """Загружает лес реплик."""
+        self._phrases = phrases
+        self._rebuild()
+
+    @property
+    def phrases(self) -> list[PhraseNode]:
+        """Корневые реплики диалога."""
+        return self._phrases
+
+    def _all_nodes(self) -> Iterable[PhraseNode]:
+        for root in self._phrases:
+            yield from root.walk()
+
+    def _next_id(self) -> str:
+        used = {node.id for node in self._all_nodes()}
+        index = 0
+        while f"p{index}" in used:
+            index += 1
+        return f"p{index}"
+
+    def selected_node(self) -> PhraseNode | None:
+        """Выбранная реплика или ``None``."""
+        item = self.tree.currentItem()
+        if item is None:
+            return None
+        node = item.data(0, Qt.UserRole)
+        return node if isinstance(node, PhraseNode) else None
+
+    # ------------------------------------------------------------------
+    # Построение дерева
+    # ------------------------------------------------------------------
+
+    def _rebuild(self, select: PhraseNode | None = None) -> None:
+        self._loading = True
+        self.tree.clear()
+        item_by_node: dict[int, QTreeWidgetItem] = {}
+
+        def add_node(node: PhraseNode, parent) -> None:
+            item = QTreeWidgetItem(parent)
+            item.setText(0, _label_for(node))
+            item.setData(0, Qt.UserRole, node)
+            item.setToolTip(0, node.text_ru or "(без текста)")
+            item_by_node[id(node)] = item
+            for child in node.children:
+                add_node(child, item)
+
+        for phrase in self._phrases:
+            add_node(phrase, self.tree)
+
+        self.tree.expandAll()
+        target = select
+        if target is None and self._phrases:
+            target = self._phrases[0]
+        if target is not None and id(target) in item_by_node:
+            self.tree.setCurrentItem(item_by_node[id(target)])
+        self._loading = False
+        self._load_selected()
+        self._update_selection_actions()
+
+    def _load_selected(self) -> None:
+        node = self.selected_node()
+        self._selected = node
+        self._loading = True
+        if node is None:
+            self.text_edit.clear()
+            self.conditions.set_items([])
+            self.actions.set_items([])
+            self.text_edit.setEnabled(False)
+            self.conditions.setEnabled(False)
+            self.actions.setEnabled(False)
+        else:
+            self.text_edit.setEnabled(True)
+            self.conditions.setEnabled(True)
+            self.actions.setEnabled(True)
+            self.text_edit.setPlainText(node.text_ru)
+            self.conditions.set_items([dict(item) for item in node.conditions])
+            self.actions.set_items([dict(item) for item in node.actions])
+        self._loading = False
+        self._update_selection_actions()
+
+    def _update_selection_actions(self) -> None:
+        has_selection = self.selected_node() is not None
+        self.branch_button.setEnabled(has_selection)
+        self.delete_button.setEnabled(has_selection)
+
+    def _on_selection_changed(self, *_args) -> None:
+        if self._loading:
+            return
+        self._load_selected()
+
+    def _current_item(self) -> QTreeWidgetItem | None:
+        return self.tree.currentItem()
+
+    # ------------------------------------------------------------------
+    # Редактирование текста
+    # ------------------------------------------------------------------
+
+    def _on_text_changed(self) -> None:
+        if self._loading:
+            return
+        node = self.selected_node()
+        if node is None:
+            return
+        node.text_ru = self.text_edit.toPlainText()
+        item = self._current_item()
+        if item is not None:
+            item.setText(0, _label_for(node))
+            item.setToolTip(0, node.text_ru or "(без текста)")
+        self.changed.emit()
+
+    def _on_conditions_changed(self) -> None:
+        if self._loading:
+            return
+        node = self.selected_node()
+        if node is None:
+            return
+        node.conditions = self.conditions.items()
+        self.changed.emit()
+
+    def _on_actions_changed(self) -> None:
+        if self._loading:
+            return
+        node = self.selected_node()
+        if node is None:
+            return
+        node.actions = self.actions.items()
+        self.changed.emit()
+
+    # ------------------------------------------------------------------
+    # Структурные операции
+    # ------------------------------------------------------------------
+
+    def add_player_phrase(self) -> PhraseNode:
+        """Добавляет корневую реплику Игрока."""
+        node = PhraseNode(
+            id=self._next_id(), speaker="actor", text_ru="Новая реплика игрока"
+        )
+        self._phrases.append(node)
+        self._rebuild(select=node)
+        self.changed.emit()
+        return node
+
+    def add_npc_phrase(self) -> PhraseNode:
+        """Добавляет корневую реплику NPC."""
+        node = PhraseNode(
+            id=self._next_id(), speaker="npc", text_ru="Новый ответ NPC"
+        )
+        self._phrases.append(node)
+        self._rebuild(select=node)
+        self.changed.emit()
+        return node
+
+    def add_branch(self) -> PhraseNode | None:
+        """Добавляет дочернюю реплику к выбранной строке."""
+        parent = self.selected_node()
+        if parent is None:
+            return None
+        speaker = "npc" if parent.speaker == "actor" else "actor"
+        node = PhraseNode(
+            id=self._next_id(),
+            speaker=speaker,
+            text_ru="Ветка ответа",
+        )
+        parent.children.append(node)
+        self._rebuild(select=node)
+        self.changed.emit()
+        return node
+
+    def delete_selected(self) -> bool:
+        """Удаляет выбранную реплику вместе с поддеревом."""
+        node = self.selected_node()
+        if node is None:
+            return False
+
+        def remove_from(items: list[PhraseNode]) -> bool:
+            for item in list(items):
+                if item is node:
+                    items.remove(item)
+                    return True
+                if remove_from(item.children):
+                    return True
+            return False
+
+        if not remove_from(self._phrases):
+            return False
+        self._rebuild()
+        self.changed.emit()
+        return True
+
+
+__all__ = ["PhraseTreeWidget"]

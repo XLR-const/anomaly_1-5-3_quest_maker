@@ -1,0 +1,171 @@
+"""MVP-тесты Qt Studio: модели, компиляция и headless-интерфейс."""
+
+from __future__ import annotations
+
+import os
+import sys
+import unittest
+from pathlib import Path
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
+
+from aqm import ModProject  # noqa: E402
+from aqm.core.validator import ProjectValidator as ModValidator  # noqa: E402
+from qt_studio.compiler import build_mod_project, generate_python_code  # noqa: E402
+from qt_studio.models import (  # noqa: E402
+    PhraseNode,
+    make_default_workspace,
+)
+
+
+class WorkspaceModelTests(unittest.TestCase):
+    """Черновики, этапы и ветвление реплик."""
+
+    def test_default_workspace_is_ready(self) -> None:
+        workspace = make_default_workspace("demo_mod")
+        self.assertEqual(workspace.workspace_name, "demo_mod")
+        self.assertEqual(len(workspace.quests), 1)
+        quest = workspace.quests[0]
+        self.assertEqual(quest.id, "starter_quest")
+        self.assertEqual(quest.take_dialog.id, "starter_quest_take")
+        self.assertTrue(quest.stages)
+        self.assertTrue(quest.take_dialog.phrases)
+        self.assertEqual(quest.take_dialog.phrases[0].speaker, "actor")
+        self.assertEqual(
+            quest.take_dialog.phrases[0].children[0].actions[0]["type"],
+            "give_task",
+        )
+
+    def test_edit_and_reorder_stages(self) -> None:
+        workspace = make_default_workspace()
+        quest = workspace.quests[0]
+        quest.title_ru = "Новый сюжет"
+        quest.giver_npc = "esc_3_16_military_trader"
+        quest.reward_money = 5000
+
+        first = quest.stages[0]
+        second = quest.add_stage("Второй этап")
+        self.assertEqual(len(quest.stages), 2)
+        self.assertIs(quest.stages[1], second)
+
+        new_index = quest.move_stage(1, -1)
+        self.assertEqual(new_index, 0)
+        self.assertEqual(quest.stages[0].title_ru, "Второй этап")
+        self.assertIs(quest.stages[1], first)
+
+        project = build_mod_project(workspace)
+        built = project.quests["starter_quest"]
+        self.assertEqual(built.title_ru, "Новый сюжет")
+        self.assertEqual(built.reward_money, 5000)
+        self.assertEqual(built.stages[0].title_ru, "Второй этап")
+
+    def test_phrase_node_branching_and_bfs(self) -> None:
+        workspace = make_default_workspace()
+        take = workspace.quests[0].take_dialog
+        root = take.phrases[0]
+        self.assertEqual(len(root.children), 1)
+
+        root.children[0].children.append(
+            PhraseNode(id="p9", speaker="actor", text_ru="Ветка игрока")
+        )
+        project = build_mod_project(workspace)
+        dialog = project.dialogs["starter_quest_take"]
+
+        self.assertEqual(dialog.phrases[0].next_phrases, [1])
+        self.assertEqual(dialog.phrases[1].next_phrases, [2])
+        self.assertEqual(dialog.phrases[2].text_ru, "Ветка игрока")
+        self.assertTrue(all(key == phrase.id for key, phrase in dialog.phrases.items()))
+
+    def test_generated_code_executes_and_validates(self) -> None:
+        workspace = make_default_workspace("code_mod")
+        quest = workspace.quests[0]
+        quest.stages[0].start_actions.append(
+            {"type": "give_info", "info": "code_mod_started"}
+        )
+        quest.stages[0].transition_conditions.append(
+            {"type": "has_item", "item_alias": "itm_pda_common", "count": 1}
+        )
+
+        code = generate_python_code(workspace)
+        self.assertIn("from aqm import", code)
+        self.assertIn("def create_project() -> ModProject:", code)
+        compile(code, "<qt_studio_generated>", "exec")
+
+        namespace: dict[str, object] = {}
+        exec(code, namespace)  # noqa: S102 - проверяем именно исполняемость
+        factory = namespace["create_project"]
+        project = factory()
+
+        self.assertIsInstance(project, ModProject)
+        built = project.quests["starter_quest"]
+        self.assertEqual(built.id, "starter_quest")
+        self.assertEqual(len(built.stages), 1)
+        self.assertEqual(built.stages[0].on_start_actions[0].info, "code_mod_started")
+
+        validator = ModValidator(None)  # type: ignore[arg-type]
+        self.assertTrue(validator.validate_project(project))
+
+
+class QtStudioWindowTests(unittest.TestCase):
+    """Headless-проверка окна и вкладки кода."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        from PySide6.QtWidgets import QApplication
+
+        cls.app = QApplication.instance() or QApplication([])
+
+    def test_main_window_and_code_tab(self) -> None:
+        from qt_studio.app import MainWindow
+
+        window = MainWindow()
+        try:
+            self.assertEqual(window.quest_count, 1)
+            self.assertGreaterEqual(window.tabs.count(), 3)
+            self.assertEqual(window.tabs.tabText(window.plus_index), "+")
+            self.assertEqual(
+                window.tabs.tabText(window.code_index), "Код (.py)"
+            )
+
+            window.select_code_tab()
+            self.assertEqual(window.tabs.currentIndex(), window.code_index)
+            code = window.code_page.editor.toPlainText()
+            self.assertIn("def create_project", code)
+            self.assertIn("ModProject(", code)
+            self.assertTrue(window.code_page.editor.isReadOnly())
+        finally:
+            window.close()
+
+    def test_stage_buttons_and_phrase_tree_widget(self) -> None:
+        from qt_studio.app import MainWindow
+        from qt_studio.models import DialogDraft
+
+        window = MainWindow()
+        try:
+            editor = window.quest_editor(0)
+            editor.add_stage()
+            self.assertEqual(len(editor.quest.stages), 2)
+            added_title = editor.quest.stages[-1].title_ru
+            editor.move_stage(-1)
+            self.assertEqual(editor.quest.stages[0].title_ru, added_title)
+        finally:
+            window.close()
+
+        from qt_studio.widgets.phrase_tree import PhraseTreeWidget
+
+        dialog = DialogDraft(id="widget_dialog")
+        tree = PhraseTreeWidget()
+        tree.set_dialog(dialog)
+        tree.tree.setCurrentItem(tree.tree.topLevelItem(0))
+        branch = tree.add_branch()
+        self.assertIsNotNone(branch)
+        self.assertEqual(len(dialog.phrases[0].children), 1)
+        self.assertEqual(dialog.phrases[0].children[0].speaker, "npc")
+
+
+if __name__ == "__main__":
+    unittest.main()

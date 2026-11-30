@@ -1,0 +1,406 @@
+"""Контекстные строки условий и действий.
+
+Каждая строка показывает только те поля, которые реально существуют у
+выбранного типа в ``aqm.core.models``. Значения хранятся в обычных словарях,
+совместимых с :mod:`qt_studio.compiler`.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtWidgets import (
+    QComboBox,
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QPushButton,
+    QSpinBox,
+    QStackedWidget,
+    QVBoxLayout,
+    QWidget,
+)
+
+# (человекочитаемая подпись, type из API)
+CONDITION_TYPES: list[tuple[str, str]] = [
+    ("Есть инфопоршень", "has_info"),
+    ("Нет инфопоршня", "dont_has_info"),
+    ("Есть предмет", "has_item"),
+    ("Есть деньги", "has_money"),
+    ("Владелец смарта", "smart_owner"),
+]
+
+ACTION_TYPES: list[tuple[str, str]] = [
+    ("Запустить квест", "give_task"),
+    ("Завершить квест", "complete_task"),
+    ("Включить поршень", "give_info"),
+    ("Убрать поршень", "remove_info"),
+    ("Выдать предмет", "give_item"),
+    ("Забрать предмет", "remove_item"),
+    ("Отнять предмет", "take_item"),
+    ("Выдать деньги", "give_money"),
+    ("Забрать деньги", "take_money"),
+    ("Заспавнить отряд", "spawn_squad"),
+    ("Очистить смарт", "clear_smart"),
+    ("Заспавнить предмет у цели", "spawn_npc_item"),
+    ("Направить отряд", "set_target"),
+    ("Удалить отряд", "remove_squad"),
+]
+
+# Спецификация полей: имя, подпись, тип, значение по умолчанию.
+FieldSpec = tuple[str, str, str, Any]
+
+CONDITION_FIELDS: dict[str, list[FieldSpec]] = {
+    "has_info": [("info", "Имя поршня", "text", "")],
+    "dont_has_info": [("info", "Имя поршня", "text", "")],
+    "has_item": [
+        ("item_alias", "ID предмета", "text", ""),
+        ("count", "Кол-во", "int", 1),
+    ],
+    "has_money": [("amount", "Сумма (RU)", "int", 0)],
+    "smart_owner": [
+        ("smart_alias", "ID смарта", "text", ""),
+        ("faction", "Фракция", "text", ""),
+    ],
+}
+
+ACTION_FIELDS: dict[str, list[FieldSpec]] = {
+    "give_task": [],
+    "complete_task": [],
+    "give_info": [("info", "Имя поршня", "text", "")],
+    "remove_info": [("info", "Имя поршня", "text", "")],
+    "give_item": [
+        ("item_alias", "ID предмета", "text", ""),
+        ("count", "Кол-во", "int", 1),
+    ],
+    "remove_item": [
+        ("item_alias", "ID предмета", "text", ""),
+        ("count", "Кол-во", "int", 1),
+    ],
+    "take_item": [
+        ("item_alias", "ID предмета", "text", ""),
+        ("count", "Кол-во", "int", 1),
+    ],
+    "give_money": [("amount", "Сумма (RU)", "int", 0)],
+    "take_money": [("amount", "Сумма (RU)", "int", 0)],
+    "spawn_squad": [
+        ("squad_alias", "ID отряда", "text", ""),
+        ("smart_alias", "Смарт спавна", "text", ""),
+        ("mode", "Режим", "mode", "warfare"),
+    ],
+    "clear_smart": [("smart_alias", "ID смарта", "text", "")],
+    "spawn_npc_item": [
+        ("item_alias", "ID предмета", "text", ""),
+        ("target_alias", "ID цели/смарта", "text", ""),
+        ("count", "Кол-во", "int", 1),
+    ],
+    "set_target": [
+        ("squad_alias", "ID отряда", "text", ""),
+        ("smart_alias", "Смарт-цель", "text", ""),
+    ],
+    "remove_squad": [("squad_alias", "ID отряда", "text", "")],
+}
+
+
+class _RuleRowBase(QFrame):
+    """Общая строка: выбор типа, поля выбранного типа и кнопка удаления."""
+
+    changed = Signal()
+    remove_requested = Signal(object)
+
+    def __init__(
+        self,
+        types: list[tuple[str, str]],
+        fields: dict[str, list[FieldSpec]],
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self.setObjectName("ruleRow")
+        self._types = types
+        self._field_specs = fields
+        self._editors: dict[str, QWidget] = {}
+        self._pages: dict[str, QWidget] = {}
+        self._loading = False
+
+        root = QVBoxLayout(self)
+        root.setContentsMargins(8, 6, 8, 6)
+        root.setSpacing(5)
+
+        header = QHBoxLayout()
+        header.setSpacing(6)
+        self.type_combo = QComboBox(self)
+        self.type_combo.setMinimumWidth(190)
+        for label, type_name in types:
+            self.type_combo.addItem(label, type_name)
+        self.remove_button = QPushButton("×", self)
+        self.remove_button.setObjectName("dangerButton")
+        self.remove_button.setFixedWidth(30)
+        self.remove_button.setToolTip("Удалить строку")
+        header.addWidget(self.type_combo, 1)
+        header.addWidget(self.remove_button)
+        root.addLayout(header)
+
+        self.stack = QStackedWidget(self)
+        for _label, type_name in types:
+            page = QWidget(self)
+            page_layout = QHBoxLayout(page)
+            page_layout.setContentsMargins(0, 0, 0, 0)
+            page_layout.setSpacing(6)
+            specs = fields.get(type_name, [])
+            if not specs:
+                hint = QLabel("Привязывается к текущему квесту автоматически", page)
+                hint.setObjectName("mutedLabel")
+                page_layout.addWidget(hint)
+            for field_name, caption, kind, default in specs:
+                caption_label = QLabel(caption, page)
+                caption_label.setObjectName("fieldCaption")
+                editor = self._make_editor(kind, default, page)
+                self._editors[f"{type_name}.{field_name}"] = editor
+                page_layout.addWidget(caption_label)
+                page_layout.addWidget(editor, 1)
+            page_layout.addStretch(1)
+            self.stack.addWidget(page)
+            self._pages[type_name] = page
+        root.addWidget(self.stack)
+
+        self.type_combo.currentIndexChanged.connect(self._on_type_changed)
+        self.remove_button.clicked.connect(
+            lambda: self.remove_requested.emit(self)
+        )
+        self._apply_type()
+
+    @staticmethod
+    def _make_editor(kind: str, default: Any, parent: QWidget) -> QWidget:
+        """Создаёт редактор поля нужного вида."""
+        if kind == "int":
+            spin = QSpinBox(parent)
+            spin.setRange(0, 1_000_000_000)
+            spin.setValue(int(default))
+            spin.valueChanged.connect(lambda *_: None)
+            return spin
+        if kind == "mode":
+            combo = QComboBox(parent)
+            combo.addItem("Story", "story")
+            combo.addItem("Warfare", "warfare")
+            index = combo.findData(default)
+            combo.setCurrentIndex(max(0, index))
+            return combo
+        line = QLineEdit(parent)
+        line.setPlaceholderText("...")
+        line.setText(str(default))
+        return line
+
+    def current_type(self) -> str:
+        """Возвращает type из ``aqm`` для выбранной строки."""
+        return str(self.type_combo.currentData())
+
+    def _apply_type(self) -> None:
+        """Показывает страницу полей, соответствующую типу."""
+        type_name = self.current_type()
+        page = self._pages.get(type_name)
+        if page is not None:
+            self.stack.setCurrentWidget(page)
+        enabled = bool(self._field_specs.get(type_name))
+        self.stack.setVisible(enabled)
+
+    def _on_type_changed(self, _index: int) -> None:
+        self._apply_type()
+        if not self._loading:
+            self.changed.emit()
+
+    def _connect_editors(self) -> None:
+        """Подключает сигналы всех редакторов к changed."""
+        for editor in self._editors.values():
+            if isinstance(editor, QLineEdit):
+                editor.textChanged.connect(self._emit_changed)
+            elif isinstance(editor, QSpinBox):
+                editor.valueChanged.connect(self._emit_changed)
+            elif isinstance(editor, QComboBox):
+                editor.currentIndexChanged.connect(self._emit_changed)
+
+    def _emit_changed(self, *_args: Any) -> None:
+        if not self._loading:
+            self.changed.emit()
+
+    def _set_field(self, key: str, value: Any) -> None:
+        editor = self._editors.get(key)
+        if editor is None:
+            return
+        if isinstance(editor, QLineEdit):
+            editor.setText(str(value or ""))
+        elif isinstance(editor, QSpinBox):
+            try:
+                editor.setValue(int(value))
+            except (TypeError, ValueError):
+                editor.setValue(0)
+        elif isinstance(editor, QComboBox):
+            index = editor.findData(str(value))
+            editor.setCurrentIndex(max(0, index))
+
+    def _get_field(self, key: str) -> Any:
+        editor = self._editors.get(key)
+        if isinstance(editor, QLineEdit):
+            return editor.text().strip()
+        if isinstance(editor, QSpinBox):
+            return editor.value()
+        if isinstance(editor, QComboBox):
+            return str(editor.currentData())
+        return ""
+
+    def set_data(self, data: dict[str, Any]) -> None:
+        """Загружает словарь правила без генерации сигналов."""
+        self._loading = True
+        type_name = str(data.get("type") or self.current_type())
+        index = self.type_combo.findData(type_name)
+        if index < 0:
+            index = 0
+        self.type_combo.setCurrentIndex(index)
+        for _label, candidate in self._types:
+            for field_name, _caption, kind, default in self._field_specs.get(
+                candidate, []
+            ):
+                self._set_field(
+                    f"{candidate}.{field_name}", default
+                )
+        for field_name, _caption, _kind, _default in self._field_specs.get(
+            type_name, []
+        ):
+            if field_name in data:
+                self._set_field(f"{type_name}.{field_name}", data[field_name])
+        self._apply_type()
+        self._loading = False
+
+    def data(self) -> dict[str, Any]:
+        """Возвращает словарь правила для компилятора."""
+        type_name = self.current_type()
+        result: dict[str, Any] = {"type": type_name}
+        for field_name, _caption, _kind, _default in self._field_specs.get(
+            type_name, []
+        ):
+            result[field_name] = self._get_field(f"{type_name}.{field_name}")
+        return result
+
+
+class ConditionRuleRow(_RuleRowBase):
+    """Строка условия с полями из ``docs/API_v2.md``."""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(CONDITION_TYPES, CONDITION_FIELDS, parent)
+        self._connect_editors()
+
+
+class ActionRuleRow(_RuleRowBase):
+    """Строка действия с полями из ``docs/API_v2.md``."""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(ACTION_TYPES, ACTION_FIELDS, parent)
+        self._connect_editors()
+
+
+class _RuleListBase(QWidget):
+    """Список строк правил с кнопкой добавления."""
+
+    changed = Signal()
+
+    def __init__(
+        self,
+        row_factory,
+        add_label: str,
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self._row_factory = row_factory
+        self._rows: list[_RuleRowBase] = []
+        self._loading = False
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(5)
+        self.rows_layout = QVBoxLayout()
+        self.rows_layout.setContentsMargins(0, 0, 0, 0)
+        self.rows_layout.setSpacing(5)
+        layout.addLayout(self.rows_layout)
+
+        self.add_button = QPushButton(add_label, self)
+        self.add_button.setObjectName("secondaryButton")
+        layout.addWidget(self.add_button, 0, Qt.AlignLeft)
+        self.add_button.clicked.connect(lambda: self.add_row({}))
+
+    def _clear_rows(self) -> None:
+        for row in self._rows:
+            self.rows_layout.removeWidget(row)
+            row.setParent(None)
+            row.deleteLater()
+        self._rows.clear()
+
+    def add_row(self, data: dict[str, Any] | None = None, emit: bool = True):
+        """Добавляет строку; при ``emit=False`` сигнал не испускается."""
+        row = self._row_factory(self)
+        row.set_data(data or {})
+        row.changed.connect(self._on_row_changed)
+        row.remove_requested.connect(self._remove_row)
+        self.rows_layout.addWidget(row)
+        self._rows.append(row)
+        if emit and not self._loading:
+            self.changed.emit()
+        return row
+
+    def _remove_row(self, row: _RuleRowBase) -> None:
+        if row not in self._rows:
+            return
+        self._rows.remove(row)
+        self.rows_layout.removeWidget(row)
+        row.setParent(None)
+        row.deleteLater()
+        if not self._loading:
+            self.changed.emit()
+
+    def _on_row_changed(self) -> None:
+        if not self._loading:
+            self.changed.emit()
+
+    def set_items(self, items: list[dict[str, Any]]) -> None:
+        """Полностью заменяет правила без лишних сигналов."""
+        self._loading = True
+        self._clear_rows()
+        for item in items or []:
+            self.add_row(item, emit=False)
+        self._loading = False
+
+    def items(self) -> list[dict[str, Any]]:
+        """Возвращает актуальные правила."""
+        return [row.data() for row in self._rows]
+
+    def row_count(self) -> int:
+        """Количество строк (удобно для тестов)."""
+        return len(self._rows)
+
+
+class ConditionListWidget(_RuleListBase):
+    """Список контекстных условий."""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(
+            ConditionRuleRow, "+ Добавить условие", parent
+        )
+
+
+class ActionListWidget(_RuleListBase):
+    """Список контекстных действий."""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(ActionRuleRow, "+ Добавить действие", parent)
+
+
+__all__ = [
+    "ACTION_FIELDS",
+    "ACTION_TYPES",
+    "ActionListWidget",
+    "ActionRuleRow",
+    "CONDITION_FIELDS",
+    "CONDITION_TYPES",
+    "ConditionListWidget",
+    "ConditionRuleRow",
+]
