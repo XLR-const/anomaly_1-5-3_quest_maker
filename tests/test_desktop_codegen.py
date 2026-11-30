@@ -306,6 +306,8 @@ class TestProjectFormat(unittest.TestCase):
                     "node_positions",
                     "search_history",
                     "settings",
+                    "quest_graphs",
+                    "info_portions",
                 },
             )
             document = load_project(path)

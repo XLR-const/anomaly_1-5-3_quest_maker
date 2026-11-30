@@ -23,6 +23,25 @@ from desktop_app.codegen import (
     generate_python_script,
     normalize_palette,
 )
+from desktop_app.graph_model import (
+    NODE_PHRASE,
+    NODE_QUEST_ROOT,
+    NODE_STAGE,
+    PIN_IN_PREV,
+    PIN_OUT_NEXT,
+    PIN_OUT_STAGES,
+    ROLE_TAKE,
+    apply_graph_to_project,
+    collect_info_portions,
+    empty_graph,
+    graphs_from_project,
+    next_link_id,
+    next_node_id,
+    normalize_quest_graphs,
+    phrase_node,
+    root_node,
+    stage_node,
+)
 from desktop_app.project_io import normalize_node_positions
 
 logger = logging.getLogger("desktop_app.state")
@@ -154,6 +173,8 @@ class StudioState:
         node_positions: dict[str, Any] | None = None,
         output_dir: str | Path = "output",
         search_history: list[dict[str, Any]] | None = None,
+        quest_graphs: dict[str, Any] | None = None,
+        info_portions: list[str] | None = None,
     ) -> None:
         """Создаёт состояние с новым или переданным проектом.
 
@@ -164,6 +185,8 @@ class StudioState:
             node_positions (dict[str, Any] | None): Позиции узлов.
             output_dir (str | Path): Каталог сборки мода.
             search_history (list[dict[str, Any]] | None): История поиска.
+            quest_graphs (dict[str, Any] | None): Графы холста по квестам.
+            info_portions (list[str] | None): Инфопоршни проекта.
         """
         self.project: ModProject = project or ModProject(name="Новый проект")
         self.palette: dict[str, list[dict[str, Any]]] = (
@@ -179,6 +202,19 @@ class StudioState:
         self.node_positions: dict[str, dict[str, float]] = (
             normalize_node_positions(node_positions)
         )
+        self.quest_graphs: dict[str, dict[str, Any]] = (
+            normalize_quest_graphs(quest_graphs)
+            if quest_graphs is not None
+            else graphs_from_project(self.project)
+        )
+        for quest_id in self.project.quests:
+            self.quest_graphs.setdefault(quest_id, empty_graph())
+        self.info_portions: list[str] = (
+            self._normalize_infos(info_portions)
+            if info_portions is not None
+            else collect_info_portions(self.project)
+        )
+        self.graph_revision: int = 0
         self.live_python_code: str = ""
         self.issues: list[StudioIssue] = []
         self.build_log: str = ""
@@ -245,6 +281,57 @@ class StudioState:
         )
         self.notify()
         return self.live_python_code
+
+    @staticmethod
+    def _normalize_infos(values: list[str] | None) -> list[str]:
+        """Нормализует список инфопоршней.
+
+        Args:
+            values (list[str] | None): Сырые имена.
+
+        Returns:
+            list[str]: Уникальные непустые имена.
+        """
+        result: list[str] = []
+        for value in values or []:
+            name = str(value or "").strip()
+            if name and name not in result:
+                result.append(name)
+        return result
+
+    def add_info_portion(self, name: str) -> bool:
+        """Добавляет инфопоршень в общий список проекта.
+
+        Args:
+            name (str): Имя поршня.
+
+        Returns:
+            bool: ``True``, если имя добавлено.
+        """
+        value = str(name or "").strip()
+        if not value or value in self.info_portions:
+            return False
+        self.info_portions.append(value)
+        self.refresh_code()
+        return True
+
+    def remove_info_portion(self, name: str) -> bool:
+        """Удаляет инфопоршень из списка проекта.
+
+        Args:
+            name (str): Имя поршня.
+
+        Returns:
+            bool: ``True``, если имя удалено.
+        """
+        value = str(name or "").strip()
+        if value not in self.info_portions:
+            return False
+        self.info_portions = [
+            item for item in self.info_portions if item != value
+        ]
+        self.refresh_code()
+        return True
 
     def set_palette(self, palette: dict[str, Any] | None) -> None:
         """Заменяет палитру и перегенерирует скрипт.
@@ -427,6 +514,8 @@ class StudioState:
         settings: dict[str, Any] | None = None,
         project_path: str | Path | None = None,
         search_history: list[dict[str, Any]] | None = None,
+        quest_graphs: dict[str, Any] | None = None,
+        info_portions: list[str] | None = None,
     ) -> None:
         """Загружает новый проект в редактор.
 
@@ -437,6 +526,8 @@ class StudioState:
             settings (dict[str, Any] | None): Настройки мода.
             project_path (str | Path | None): Путь к ``.aqmproj``.
             search_history (list[dict[str, Any]] | None): История поиска.
+            quest_graphs (dict[str, Any] | None): Графы холста по квестам.
+            info_portions (list[str] | None): Инфопоршни проекта.
         """
         self.project = project
         self.palette = (
@@ -450,6 +541,19 @@ class StudioState:
             if isinstance(entry, dict)
         ][:25]
         self.node_positions = normalize_node_positions(node_positions)
+        self.quest_graphs = (
+            normalize_quest_graphs(quest_graphs)
+            if quest_graphs is not None
+            else graphs_from_project(project)
+        )
+        for quest_id in project.quests:
+            self.quest_graphs.setdefault(quest_id, empty_graph())
+        self.info_portions = (
+            self._normalize_infos(info_portions)
+            if info_portions is not None
+            else collect_info_portions(project)
+        )
+        self.graph_revision += 1
         self.settings = {
             "name": project.name,
             "mod_slug": str(getattr(project, "mod_slug", "") or ""),
@@ -542,6 +646,8 @@ class StudioState:
             },
         )
         self.project.quests[candidate] = quest
+        self.quest_graphs[candidate] = empty_graph()
+        self.graph_revision += 1
         self.active_quest = candidate
         self.active_tab = candidate
         self.refresh_code()
@@ -594,6 +700,8 @@ class StudioState:
                 renamed = target if key == old_id else key
                 positions[renamed] = position
             self.node_positions = positions
+            if old_id in self.quest_graphs:
+                self.quest_graphs[target] = self.quest_graphs.pop(old_id)
         if self.active_quest == old_id:
             self.active_quest = target
             self.active_tab = target
@@ -625,11 +733,321 @@ class StudioState:
             del self.project.dialogs[key]
         self.node_positions.pop(quest_id, None)
         self.node_positions.pop(f"quest:{quest_id}", None)
+        self.quest_graphs.pop(quest_id, None)
+        self.graph_revision += 1
         if self.active_quest == quest_id:
             self.active_quest = next(iter(self.project.quests), None)
             self.active_tab = self.active_quest or "Карта всего сюжета"
         self.refresh_code()
         return removed_dialogs
+
+    # ------------------------------------------------------------------
+    # Визуальный граф квеста
+    # ------------------------------------------------------------------
+
+    def quest_graph(self, quest_id: str | None = None) -> dict[str, Any]:
+        """Возвращает граф квеста, создавая стартовый блок при отсутствии.
+
+        Args:
+            quest_id (str | None): ID квеста; ``None`` — активный квест.
+
+        Returns:
+            dict[str, Any]: Словарь ``{"nodes": [...], "links": [...]}``.
+
+        Raises:
+            ValueError: Если активный квест не выбран.
+        """
+        target = str(quest_id or self.active_quest or "")
+        if not target:
+            raise ValueError("Активный квест не выбран.")
+        graph = self.quest_graphs.get(target)
+        if not isinstance(graph, dict):
+            graph = empty_graph()
+            self.quest_graphs[target] = graph
+        graph.setdefault("nodes", [])
+        graph.setdefault("links", [])
+        if not any(
+            node.get("type") == NODE_QUEST_ROOT for node in graph["nodes"]
+        ):
+            graph["nodes"].insert(0, root_node())
+        return graph
+
+    def _graph_node(
+        self, quest_id: str, node_id: str
+    ) -> dict[str, Any] | None:
+        """Находит узел графа по ID.
+
+        Args:
+            quest_id (str): ID квеста.
+            node_id (str): ID узла.
+
+        Returns:
+            dict[str, Any] | None: Узел или ``None``.
+        """
+        for node in self.quest_graph(quest_id).get("nodes", []):
+            if node.get("id") == str(node_id):
+                return node
+        return None
+
+    def recompile_quest_graph(self, quest_id: str | None = None) -> bool:
+        """Пересобирает квест и его диалоги из графа холста.
+
+        Args:
+            quest_id (str | None): ID квеста; ``None`` — активный.
+
+        Returns:
+            bool: ``True``, если модель проекта обновлена.
+        """
+        target = str(quest_id or self.active_quest or "")
+        if not target or target not in self.project.quests:
+            return False
+        try:
+            apply_graph_to_project(
+                self.project, target, self.quest_graph(target)
+            )
+        except Exception:  # noqa: BLE001 - граф не должен ломать UI
+            logger.exception("Не удалось скомпилировать граф квеста.")
+            return False
+        self.refresh_code()
+        return True
+
+    def apply_graph_change(self, quest_id: str | None = None) -> bool:
+        """Применяет изменение поля узла и обновляет Python-код.
+
+        Args:
+            quest_id (str | None): ID квеста; ``None`` — активный.
+
+        Returns:
+            bool: ``True`` при успешной пересборке.
+        """
+        return self.recompile_quest_graph(quest_id)
+
+    def add_graph_node(
+        self,
+        node_type: str,
+        quest_id: str | None = None,
+        **data: Any,
+    ) -> str:
+        """Добавляет узел на холст активного квеста.
+
+        Args:
+            node_type (str): ``stage``, ``phrase`` или ``quest_root``.
+            quest_id (str | None): ID квеста; ``None`` — активный.
+            **data: Начальные значения полей узла.
+
+        Returns:
+            str: ID созданного (или существующего root) узла.
+
+        Raises:
+            ValueError: Если квест не выбран.
+        """
+        target = str(quest_id or self.active_quest or "")
+        if not target:
+            raise ValueError("Активный квест не выбран.")
+        graph = self.quest_graph(target)
+        if node_type == NODE_QUEST_ROOT:
+            return graph["nodes"][0]["id"]
+        if node_type not in (NODE_STAGE, NODE_PHRASE):
+            raise ValueError(f"Неизвестный тип узла: {node_type}")
+        node_id = next_node_id(graph, node_type)
+        offset = len(graph["nodes"])
+        pos = [420.0, 40.0 + 160.0 * offset]
+        if node_type == NODE_STAGE:
+            node = stage_node(node_id, pos)
+        else:
+            speaker = str(data.pop("speaker", "npc") or "npc")
+            data.pop("dialog_role", None)
+            npc = str(data.pop("npc", "") or "")
+            if not npc and speaker == "npc":
+                root = next(
+                    (
+                        item
+                        for item in graph["nodes"]
+                        if item.get("type") == NODE_QUEST_ROOT
+                    ),
+                    None,
+                )
+                npc = str(((root or {}).get("data") or {}).get("giver_npc") or "")
+            node = phrase_node(
+                node_id,
+                [820.0, 40.0 + 160.0 * offset],
+                speaker,
+                ROLE_TAKE,
+                "",
+                npc,
+            )
+        node["data"].update({key: value for key, value in data.items()})
+        graph["nodes"].append(node)
+        self.graph_revision += 1
+        self.recompile_quest_graph(target)
+        return node_id
+
+    def update_graph_node(
+        self,
+        node_id: str,
+        quest_id: str | None = None,
+        **fields: Any,
+    ) -> bool:
+        """Обновляет поля узла и сразу пересобирает проект.
+
+        Args:
+            node_id (str): ID узла.
+            quest_id (str | None): ID квеста; ``None`` — активный.
+            **fields: Поля ``data`` узла.
+
+        Returns:
+            bool: ``True``, если узел найден.
+        """
+        target = str(quest_id or self.active_quest or "")
+        node = self._graph_node(target, node_id)
+        if node is None:
+            return False
+        data = node.setdefault("data", {})
+        data.update(fields)
+        self.apply_graph_change(target)
+        return True
+
+    def delete_graph_node(
+        self, node_id: str, quest_id: str | None = None
+    ) -> bool:
+        """Удаляет узел и все его связи (стартовый блок защищён).
+
+        Args:
+            node_id (str): ID узла.
+            quest_id (str | None): ID квеста; ``None`` — активный.
+
+        Returns:
+            bool: ``True``, если узел удалён.
+        """
+        target = str(quest_id or self.active_quest or "")
+        node = self._graph_node(target, node_id)
+        if node is None or node.get("type") == NODE_QUEST_ROOT:
+            return False
+        graph = self.quest_graph(target)
+        graph["nodes"] = [
+            item for item in graph["nodes"] if item.get("id") != str(node_id)
+        ]
+        graph["links"] = [
+            link
+            for link in graph.get("links", [])
+            if link.get("from") != str(node_id)
+            and link.get("to") != str(node_id)
+        ]
+        self.graph_revision += 1
+        self.recompile_quest_graph(target)
+        return True
+
+    def add_graph_link(
+        self,
+        from_node: str,
+        from_pin: str,
+        to_node: str,
+        to_pin: str,
+        quest_id: str | None = None,
+    ) -> str | None:
+        """Создаёт связь пинов и пересобирает проект.
+
+        Args:
+            from_node (str): ID узла-источника.
+            from_pin (str): Имя выходного пина.
+            to_node (str): ID узла-приёмника.
+            to_pin (str): Имя входного пина.
+            quest_id (str | None): ID квеста; ``None`` — активный.
+
+        Returns:
+            str | None: ID связи или ``None`` при ошибке.
+        """
+        target = str(quest_id or self.active_quest or "")
+        graph = self.quest_graph(target)
+        if from_node == to_node:
+            return None
+        node_ids = {node.get("id") for node in graph["nodes"]}
+        if from_node not in node_ids or to_node not in node_ids:
+            return None
+        for link in graph.get("links", []):
+            if (
+                link.get("from") == from_node
+                and link.get("to") == to_node
+                and link.get("from_pin") == from_pin
+                and link.get("to_pin") == to_pin
+            ):
+                return str(link.get("id"))
+        link_id = next_link_id(graph)
+        graph.setdefault("links", []).append(
+            {
+                "id": link_id,
+                "from": from_node,
+                "from_pin": from_pin,
+                "to": to_node,
+                "to_pin": to_pin,
+            }
+        )
+        self.graph_revision += 1
+        self.recompile_quest_graph(target)
+        return link_id
+
+    def delete_graph_link(
+        self, link_id: str, quest_id: str | None = None
+    ) -> bool:
+        """Удаляет связь и пересобирает проект.
+
+        Args:
+            link_id (str): ID связи.
+            quest_id (str | None): ID квеста; ``None`` — активный.
+
+        Returns:
+            bool: ``True``, если связь удалена.
+        """
+        target = str(quest_id or self.active_quest or "")
+        graph = self.quest_graph(target)
+        remaining = [
+            link
+            for link in graph.get("links", [])
+            if link.get("id") != str(link_id)
+        ]
+        if len(remaining) == len(graph.get("links", [])):
+            return False
+        graph["links"] = remaining
+        self.graph_revision += 1
+        self.recompile_quest_graph(target)
+        return True
+
+    def clear_quest_graph(self, quest_id: str | None = None) -> str | None:
+        """Очищает холст квеста, оставляя только «Настройки квеста».
+
+        Args:
+            quest_id (str | None): ID квеста; ``None`` — активный.
+
+        Returns:
+            str | None: ID квеста или ``None``.
+        """
+        target = str(quest_id or self.active_quest or "")
+        if not target or target not in self.project.quests:
+            return None
+        self.quest_graphs[target] = empty_graph()
+        self.graph_revision += 1
+        self.recompile_quest_graph(target)
+        return target
+
+    def set_graph_node_position(
+        self,
+        node_id: str,
+        x: float,
+        y: float,
+        quest_id: str | None = None,
+    ) -> None:
+        """Сохраняет координаты узла ``[x, y]``.
+
+        Args:
+            node_id (str): ID узла.
+            x (float): Координата X.
+            y (float): Координата Y.
+            quest_id (str | None): ID квеста; ``None`` — активный.
+        """
+        target = str(quest_id or self.active_quest or "")
+        node = self._graph_node(target, node_id)
+        if node is not None:
+            node["pos"] = [float(x), float(y)]
 
     # ------------------------------------------------------------------
     # Валидация и сборка — только по кнопкам

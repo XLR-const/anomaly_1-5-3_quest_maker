@@ -20,14 +20,15 @@ from desktop_app.codegen import PALETTE_CATEGORIES
 from desktop_app.state import StudioState
 from desktop_app.theme import get_dpi_scale
 
-#: Кнопки-заглушки будущего конструктора узлов.
+#: Рабочие кнопки добавления узлов и очистки холста.
 NODE_BUTTONS: tuple[tuple[str, str], ...] = (
-    ("stage_contour", "Контур этапа (Stage)"),
-    ("npc_line", "Реплика NPC"),
-    ("player_line", "Реплика Игрока"),
-    ("condition", "Условие (Condition)"),
-    ("action", "Действие (Action)"),
+    ("stage", "+ Этап квеста"),
+    ("phrase_npc", "+ Реплика NPC"),
+    ("phrase_actor", "+ Реплика Игрока"),
 )
+
+#: Тег кнопки очистки холста активного квеста.
+CLEAR_CANVAS_BUTTON = "studio_clear_quest_canvas"
 
 #: Человекочитаемые подписи четырёх категорий Палитры.
 CATEGORY_TITLES: dict[str, str] = {
@@ -39,6 +40,11 @@ CATEGORY_TITLES: dict[str, str] = {
 
 #: Фиксированный тег контейнера Палитры (для внешней перерисовки).
 PALETTE_CONTAINER_TAG = "studio_palette_container"
+
+#: Теги секции инфопоршней проекта.
+INFO_INPUT_TAG = "studio_info_input"
+INFO_LIST_TAG = "studio_info_list"
+INFO_ADD_BUTTON = "studio_info_add"
 
 #: Актуальное состояние и теги панели для надёжных колбэков DPG.
 _ACTIVE_STATE: StudioState | None = None
@@ -172,13 +178,20 @@ def build(
                 dpg.add_button(
                     label=label,
                     width=-1,
-                    callback=lambda _s, _a, node_kind=kind: _call(
-                        actions, "add_node", node_kind
-                    ),
+                    user_data=kind,
+                    callback=_on_add_node_button,
                 )
             dpg.add_spacer(height=6)
+            dpg.add_button(
+                label="Очистить холст квеста",
+                tag=CLEAR_CANVAS_BUTTON,
+                width=-1,
+                callback=_on_clear_canvas_button,
+            )
+            dpg.add_spacer(height=6)
             dpg.add_text(
-                "Каркас 5.2: узлы пока не создаются.",
+                "Стартовый блок «Настройки квеста» создаётся автоматически "
+                "и не удаляется.",
                 wrap=280,
                 color=(150, 150, 150),
             )
@@ -192,6 +205,30 @@ def build(
                     label="+ Кастомный отряд",
                     callback=lambda: _open_squad_modal(state),
                 )
+            dpg.add_separator()
+            dpg.add_text(
+                "Инфопоршни проекта", color=(150, 190, 240)
+            )
+            with dpg.group(horizontal=True):
+                dpg.add_input_text(
+                    tag=INFO_INPUT_TAG,
+                    width=_px(190),
+                    hint="pda_found",
+                    on_enter=True,
+                    callback=lambda: _on_add_info(state),
+                )
+                dpg.add_button(
+                    label="+ Добавить",
+                    tag=INFO_ADD_BUTTON,
+                    callback=lambda: _on_add_info(state),
+                )
+            tags["info_list"] = dpg.add_child_window(
+                tag=INFO_LIST_TAG,
+                height=_px(110),
+                width=-1,
+                border=True,
+            )
+            refresh_info_portions(state)
             tags["palette_container"] = dpg.add_child_window(
                 tag=PALETTE_CONTAINER_TAG,
                 height=-1,
@@ -199,6 +236,181 @@ def build(
             )
             refresh_palette(tags["palette_container"], state)
     return tags
+
+
+def refresh_info_portions(
+    state: StudioState | None = None,
+    container: int | str | None = None,
+) -> None:
+    """Пересоздаёт список инфопоршней проекта.
+
+    Args:
+        state (StudioState | None): Состояние редактора.
+        container (int | str | None): Контейнер списка.
+    """
+    state = state or _ACTIVE_STATE
+    target = container or INFO_LIST_TAG
+    if state is None or not dpg.does_item_exist(target):
+        return
+    dpg.delete_item(target, children_only=True)
+    if not state.info_portions:
+        dpg.add_text(
+            "Список пуст — добавьте поршень выше.",
+            parent=target,
+            color=(140, 140, 140),
+        )
+        return
+    for name in list(state.info_portions):
+        with dpg.group(horizontal=True, parent=target):
+            dpg.add_text(name, wrap=_px(210))
+            dpg.add_button(
+                label="X",
+                width=_px(26),
+                small=True,
+                user_data=name,
+                callback=_on_remove_info,
+            )
+
+
+def _on_add_info(state: StudioState | None = None) -> None:
+    """Добавляет введённый инфопоршень в проект.
+
+    Args:
+        state (StudioState | None): Состояние редактора.
+    """
+    state = state or _ACTIVE_STATE
+    if state is None or not dpg.does_item_exist(INFO_INPUT_TAG):
+        return
+    value = str(dpg.get_value(INFO_INPUT_TAG) or "").strip()
+    if not value:
+        return
+    state.add_info_portion(value)
+    dpg.set_value(INFO_INPUT_TAG, "")
+    refresh_info_portions(state)
+    try:
+        from desktop_app.panels import center_canvas
+
+        center_canvas.refresh_node_choices(state)
+    except Exception:  # noqa: BLE001 - холст может быть не подключён
+        pass
+
+
+def _on_remove_info(
+    sender: int | str, app_data: Any, user_data: Any
+) -> None:
+    """Удаляет инфопоршень по кнопке X.
+
+    Args:
+        sender (int | str): Тег кнопки.
+        app_data (Any): Данные Dear PyGui.
+        user_data (Any): Имя поршня.
+    """
+    state = _ACTIVE_STATE
+    if state is None or not user_data:
+        return
+    state.remove_info_portion(str(user_data))
+    refresh_info_portions(state)
+    try:
+        from desktop_app.panels import center_canvas
+
+        center_canvas.refresh_node_choices(state)
+    except Exception:  # noqa: BLE001 - холст может быть не подключён
+        pass
+
+
+def add_node_to_canvas(state: StudioState, kind: str) -> str | None:
+    """Добавляет узел на холст активного квеста.
+
+    Args:
+        state (StudioState): Состояние редактора.
+        kind (str): ``stage``, ``phrase_npc`` или ``phrase_actor``.
+
+    Returns:
+        str | None: ID узла или ``None``, если активный квест не выбран.
+    """
+    if not state.active_quest or state.active_quest not in state.project.quests:
+        return None
+    try:
+        if kind == "stage":
+            node_id = state.add_graph_node("stage")
+        elif kind == "phrase_npc":
+            node_id = state.add_graph_node(
+                "phrase", speaker="npc", dialog_role="take"
+            )
+        elif kind == "phrase_actor":
+            node_id = state.add_graph_node(
+                "phrase", speaker="actor", dialog_role="stage"
+            )
+        else:
+            return None
+    except ValueError:
+        return None
+    _refresh_canvas_ui(state)
+    _set_code_field(state)
+    return node_id
+
+
+def clear_quest_canvas(state: StudioState) -> str | None:
+    """Очищает холст активного квеста до стартового блока.
+
+    Args:
+        state (StudioState): Состояние редактора.
+
+    Returns:
+        str | None: ID очищенного квеста.
+    """
+    quest_id = state.clear_quest_graph()
+    if quest_id is None:
+        return None
+    _refresh_canvas_ui(state)
+    _set_code_field(state)
+    return quest_id
+
+
+def _refresh_canvas_ui(state: StudioState) -> None:
+    """Пересоздаёт холст графа, если центральная панель уже построена.
+
+    Args:
+        state (StudioState): Состояние редактора.
+    """
+    try:
+        from desktop_app.panels import center_canvas
+
+        center_canvas.refresh_canvas(None, state, force=True)
+    except Exception:  # noqa: BLE001 - холст может быть не подключён
+        pass
+
+
+def _on_add_node_button(
+    sender: int | str, app_data: Any, user_data: Any
+) -> None:
+    """DPG-колбэк кнопок добавления узла.
+
+    Args:
+        sender (int | str): Тег кнопки.
+        app_data (Any): Данные Dear PyGui.
+        user_data (Any): Тип узла.
+    """
+    state = _ACTIVE_STATE
+    if state is None or not user_data:
+        return
+    add_node_to_canvas(state, str(user_data))
+
+
+def _on_clear_canvas_button(
+    sender: int | str, app_data: Any, user_data: Any
+) -> None:
+    """DPG-колбэк очистки холста активного квеста.
+
+    Args:
+        sender (int | str): Тег кнопки.
+        app_data (Any): Данные Dear PyGui.
+        user_data (Any): Не используется.
+    """
+    state = _ACTIVE_STATE
+    if state is None:
+        return
+    clear_quest_canvas(state)
 
 
 def refresh_palette_ui(
@@ -282,6 +494,13 @@ def refresh_palette(
                         callback=_on_remove_palette_item,
                     )
                     _PALETTE_REMOVE_TAGS[(category, item_id)] = remove_tag
+    refresh_info_portions(state)
+    try:
+        from desktop_app.panels import center_canvas
+
+        center_canvas.refresh_node_choices(state)
+    except Exception:  # noqa: BLE001 - холст может быть не подключён
+        pass
 
 
 def get_palette_remove_tag(

@@ -30,6 +30,7 @@ from desktop_app.codegen import (
     generate_python_script,
     normalize_palette,
 )
+from desktop_app.graph_model import normalize_quest_graphs
 
 #: Текущая версия формата ``.aqmproj``.
 AQMPROJ_VERSION = 1
@@ -50,6 +51,8 @@ class ProjectDocument:
         version (int): Версия формата файла.
         settings (dict[str, Any]): Настройки мода (name/mod_slug/author).
         search_history (list[dict[str, Any]]): История поиска.
+        quest_graphs (dict[str, dict]): Визуальные графы квестов.
+        info_portions (list[str]): Инфопоршни проекта.
     """
 
     project: ModProject
@@ -59,6 +62,8 @@ class ProjectDocument:
     version: int = AQMPROJ_VERSION
     settings: dict[str, Any] = field(default_factory=dict)
     search_history: list[dict[str, Any]] = field(default_factory=list)
+    quest_graphs: dict[str, dict[str, Any]] = field(default_factory=dict)
+    info_portions: list[str] = field(default_factory=list)
 
 
 def _ensure_suffix(path: str | Path, suffix: str) -> Path:
@@ -112,6 +117,8 @@ def build_project_payload(
     python_script: str | None = None,
     settings: dict[str, Any] | None = None,
     search_history: list[dict[str, Any]] | None = None,
+    quest_graphs: dict[str, Any] | None = None,
+    info_portions: list[str] | None = None,
 ) -> dict[str, Any]:
     """Собирает JSON-совместимый словарь проекта.
 
@@ -122,6 +129,8 @@ def build_project_payload(
         python_script (str | None): Готовый исходник; ``None`` — пересоздать.
         settings (dict[str, Any] | None): Необязательные настройки мода.
         search_history (list[dict[str, Any]] | None): История поиска.
+        quest_graphs (dict[str, Any] | None): Графы холста по квестам.
+        info_portions (list[str] | None): Инфопоршни проекта.
 
     Returns:
         dict[str, Any]: Данные для записи в ``.aqmproj``.
@@ -145,6 +154,12 @@ def build_project_payload(
             if isinstance(entry, dict)
         ][:25],
         "settings": dict(settings or {}),
+        "quest_graphs": normalize_quest_graphs(quest_graphs),
+        "info_portions": [
+            str(value).strip()
+            for value in (info_portions or [])
+            if str(value).strip()
+        ],
     }
 
 
@@ -155,6 +170,8 @@ def save_project(
     node_positions: dict[str, Any] | None = None,
     settings: dict[str, Any] | None = None,
     search_history: list[dict[str, Any]] | None = None,
+    quest_graphs: dict[str, Any] | None = None,
+    info_portions: list[str] | None = None,
 ) -> Path:
     """Сохраняет проект в файл ``.aqmproj``.
 
@@ -166,6 +183,8 @@ def save_project(
         node_positions (dict[str, Any] | None): Позиции узлов.
         settings (dict[str, Any] | None): Настройки мода.
         search_history (list[dict[str, Any]] | None): История поиска.
+        quest_graphs (dict[str, Any] | None): Графы холста по квестам.
+        info_portions (list[str] | None): Инфопоршни проекта.
 
     Returns:
         Path: Фактический путь записанного файла.
@@ -181,6 +200,8 @@ def save_project(
         node_positions=node_positions,
         settings=settings,
         search_history=search_history,
+        quest_graphs=quest_graphs,
+        info_portions=info_portions,
     )
     target.write_text(
         json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
@@ -317,4 +338,10 @@ def load_project(path: str | Path) -> ProjectDocument:
             if isinstance(history, list)
             else []
         ),
+        quest_graphs=normalize_quest_graphs(payload.get("quest_graphs")),
+        info_portions=[
+            str(value).strip()
+            for value in (payload.get("info_portions") or [])
+            if str(value).strip()
+        ],
     )

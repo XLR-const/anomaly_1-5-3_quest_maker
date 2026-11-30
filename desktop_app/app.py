@@ -280,6 +280,7 @@ class StudioApp:
         """Обновляет код, карту, палитру, замечания и лог."""
         center_canvas.refresh_code(self.center_tags, self.state)
         center_canvas.refresh_map(self.center_tags, self.state)
+        center_canvas.refresh_canvas(self.center_tags, self.state)
         right_compile.refresh(self.right_tags, self.state)
         palette = self.left_tags.get("palette_container")
         if palette and dpg.does_item_exist(palette):
@@ -363,6 +364,8 @@ class StudioApp:
             settings=document.settings,
             project_path=path,
             search_history=document.search_history,
+            quest_graphs=document.quest_graphs,
+            info_portions=document.info_portions,
         )
         self._rebuild_tabs()
         self._sync_setting_fields()
@@ -381,6 +384,8 @@ class StudioApp:
             node_positions=self.state.node_positions,
             settings=self.state.settings,
             search_history=self.state.search_history,
+            quest_graphs=self.state.quest_graphs,
+            info_portions=self.state.info_portions,
         )
         self.state.project_path = target
         self.status(f"Проект сохранён: {target}")
