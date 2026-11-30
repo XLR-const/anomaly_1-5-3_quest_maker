@@ -309,8 +309,12 @@ class StudioState:
         Returns:
             str: Актуальный Python-скрипт проекта.
         """
+        if self.auto_en:
+            self.normalize_localization()
         self.live_python_code = generate_python_script(
-            self.project, self.palette
+            self.project,
+            self.palette,
+            self.info_portions,
         )
         self.notify()
         return self.live_python_code

@@ -33,7 +33,7 @@ CLEAR_CANVAS_BUTTON = "studio_clear_quest_canvas"
 #: Человекочитаемые подписи четырёх категорий Палитры.
 CATEGORY_TITLES: dict[str, str] = {
     "smarts": "Смарты",
-    "npcs": "Персонажи (NPC)",
+    "npcs": "Персонажи",
     "squads": "Отряды",
     "items": "Предметы",
 }

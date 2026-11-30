@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+import math
 import pprint
 import re
 from typing import Any, Iterable
@@ -32,6 +33,9 @@ PALETTE_PREFIXES: dict[str, str] = {
     "items": "ITEM",
 }
 
+#: Префикс констант инфопоршней (не категория палитры).
+INFO_PREFIX = "INFO"
+
 #: Типы действий, ссылающиеся на предметы.
 _ITEM_TYPES = frozenset(
     {"give_item", "remove_item", "take_item", "spawn_npc_item"}
@@ -41,9 +45,109 @@ _ITEM_TYPES = frozenset(
 _SMART_KEYS = ("smart_alias", "spawn_smart", "target_smart")
 
 #: Ключи, значения которых являются алиасами отрядов.
-_SQUAD_KEYS = ("squad_alias", "enemy_squad_alias", "ally_squad_alias")
+_SQUAD_KEYS = (
+    "squad_alias",
+    "enemy_squad_alias",
+    "ally_squad_alias",
+    "target_squad_id",
+    "template_squad_id",
+)
+
+#: Ключи-алиасы предметов (значения и элементы списков).
+_ITEM_KEYS = ("item_alias", "reward_item_alias", "supplies")
+
+#: Ключи-инфопоршни (значения и элементы списков).
+_INFO_KEYS = (
+    "info",
+    "taken_info",
+    "complete_info",
+    "available_info",
+    "done_info",
+    "cleanup_infos",
+    "death_infos",
+)
+
+#: Ключи, которые ищутся по всем категориям в заданном порядке.
+_NPC_LOOKUP_KEYS = ("npc_id", "giver_npc_id", "target_alias")
+
+#: Порядок поиска для ``npc_id``/``giver_npc_id``/``target_alias``.
+_NPC_LOOKUP_ORDER: tuple[str, ...] = ("npcs", "smarts", "squads", "items")
+
+#: Код ошибки нефинитного ``float`` в литерале.
+FLOAT_ERROR_CODE = "GRAPH-FLOAT-001"
 
 _IDENTIFIER_CLEAN = re.compile(r"[^A-Za-z0-9_]+")
+
+
+class PaletteIndex:
+    """Индекс констант палитры: ``(category, id) -> CONST_NAME``.
+
+    Инфопоршни индексируются отдельной категорией ``infos``, но в саму
+    палитру из четырёх категорий не попадают.
+
+    Attributes:
+        by_key (dict[tuple[str, str], str]): Имя константы по паре
+            ``(категория, значение)``.
+    """
+
+    def __init__(
+        self,
+        palette: dict[str, Any] | None = None,
+        infos: Iterable[Any] | None = None,
+    ) -> None:
+        """Строит индекс в фиксированном порядке категорий.
+
+        Args:
+            palette (dict[str, Any] | None): Палитра редактора.
+            infos (Iterable[Any] | None): Инфопоршни проекта.
+        """
+        self.by_key: dict[tuple[str, str], str] = {}
+        used: set[str] = set()
+        normalized = palette if isinstance(palette, dict) else {}
+        for category in PALETTE_CATEGORIES:
+            for entry in _unique(normalized.get(category) or []):
+                value = entry["id"]
+                self._add(category, value, used)
+        for info in infos or []:
+            value = str(info or "").strip()
+            if value:
+                self._add("infos", value, used)
+
+    def _add(self, category: str, value: str, used: set[str]) -> None:
+        """Регистрирует значение с разрешением коллизий суффиксом.
+
+        Args:
+            category (str): Категория (``infos`` для инфопоршней).
+            value (str): ID/алиас/секция.
+            used (set[str]): Уже занятые имена констант.
+        """
+        key = (category, value)
+        if key in self.by_key:
+            return
+        prefix = PALETTE_PREFIXES.get(category, INFO_PREFIX)
+        body = _IDENTIFIER_CLEAN.sub("_", value).strip("_").upper()
+        name = f"{prefix}_{body or 'VALUE'}"
+        if name[0].isdigit():
+            name = f"_{name}"
+        candidate = name
+        index = 2
+        while candidate in used:
+            candidate = f"{name}_{index}"
+            index += 1
+        used.add(candidate)
+        self.by_key[key] = candidate
+
+    def constant_for(self, category: str, value: str) -> str | None:
+        """Возвращает имя константы для значения.
+
+        Args:
+            category (str): Категория палитры или ``infos``.
+            value (str): ID/алиас/секция.
+
+        Returns:
+            str | None: Имя константы или ``None``.
+        """
+        return self.by_key.get((category, str(value).strip()))
 
 
 def _unique(values: Iterable[Any]) -> list[dict[str, Any]]:
@@ -210,46 +314,164 @@ def _format_literal(value: Any, width: int = 96) -> str:
     return pprint.pformat(value, width=width, sort_dicts=False)
 
 
-def _palette_constants(palette: dict[str, list[dict[str, Any]]]) -> str:
-    """Создаёт блок констант ``SMART_...``/``NPC_...``/``SQUAD_...``/``ITEM_...``.
+def _palette_constants(
+    palette: dict[str, list[dict[str, Any]]],
+    infos: Iterable[Any] | None = None,
+) -> str:
+    """Создаёт блок констант ``SMART_``/``NPC_``/``SQUAD_``/``ITEM_``/``INFO_``.
 
     Args:
         palette (dict[str, list[dict[str, Any]]]): Нормализованная палитра.
+        infos (Iterable[Any] | None): Инфопоршни проекта.
 
     Returns:
         str: Строки вида ``SMART_ESC_SMART: str = "esc.smart"``.
     """
+    index = PaletteIndex(palette, infos)
+    values = {
+        (category, str(entry.get("id") or "").strip())
+        for category in PALETTE_CATEGORIES
+        for entry in palette.get(category, [])
+    }
+    values.update(("infos", str(info or "").strip()) for info in infos or [])
     lines: list[str] = []
-    used: set[str] = set()
-    for category in PALETTE_CATEGORIES:
-        prefix = PALETTE_PREFIXES[category]
-        for entry in palette.get(category, []):
-            item_id = str(entry.get("id") or "").strip()
-            if not item_id:
-                continue
-            body = _IDENTIFIER_CLEAN.sub("_", item_id).strip("_").upper()
-            name = f"{prefix}_{body or 'VALUE'}"
-            if name[0].isdigit():
-                name = f"_{name}"
-            candidate = name
-            index = 2
-            while candidate in used:
-                candidate = f"{name}_{index}"
-                index += 1
-            used.add(candidate)
-            lines.append(f"{candidate}: str = {item_id!r}")
+    for key, name in index.by_key.items():
+        if key in values:
+            lines.append(f"{name}: str = {key[1]!r}")
     return "\n".join(lines) if lines else "# Палитра пуста."
+
+
+def _render_string(
+    value: str,
+    key_path: tuple[str, ...],
+    index: PaletteIndex | None,
+) -> str:
+    """Подставляет константу палитры для строкового значения или ``repr``.
+
+    Args:
+        value (str): Строковое значение из модели.
+        key_path (tuple[str, ...]): Путь ключей до значения.
+        index (PaletteIndex | None): Индекс констант.
+
+    Returns:
+        str: Имя константы или строковый литерал.
+    """
+    if index is None or not key_path:
+        return repr(value)
+    key = key_path[-1]
+    if key in _INFO_KEYS:
+        name = index.constant_for("infos", value)
+    elif key in _ITEM_KEYS:
+        name = index.constant_for("items", value)
+    elif key in _SMART_KEYS:
+        name = index.constant_for("smarts", value)
+    elif key in _SQUAD_KEYS:
+        name = index.constant_for("squads", value)
+    elif key in _NPC_LOOKUP_KEYS:
+        name = next(
+            (
+                index.constant_for(category, value)
+                for category in _NPC_LOOKUP_ORDER
+                if index.constant_for(category, value)
+            ),
+            None,
+        )
+    else:
+        name = None
+    return name or repr(value)
+
+
+def _render_node(
+    value: Any,
+    key_path: tuple[str, ...],
+    index: PaletteIndex | None,
+    level: int,
+) -> str:
+    """Рекурсивно рендерит Python-литерал с отступами.
+
+    Args:
+        value (Any): Узел данных.
+        key_path (tuple[str, ...]): Путь ключей до узла.
+        index (PaletteIndex | None): Индекс констант.
+        level (int): Текущий уровень отступа.
+
+    Returns:
+        str: Валидный Python-литерал.
+
+    Raises:
+        ValueError: Для нефинитного ``float`` (``GRAPH-FLOAT-001``).
+    """
+    pad = "    " * level
+    inner = "    " * (level + 1)
+    if isinstance(value, dict):
+        if not value:
+            return "{}"
+        lines = ["{"]
+        for key, item in value.items():
+            rendered = _render_node(
+                item, key_path + (str(key),), index, level + 1
+            )
+            lines.append(f"{inner}{key!r}: {rendered},")
+        lines.append(f"{pad}}}")
+        return "\n".join(lines)
+    if isinstance(value, (list, tuple)):
+        if not value:
+            return "[]" if isinstance(value, list) else "()"
+        closing = "]" if isinstance(value, list) else ")"
+        opening = "[" if isinstance(value, list) else "("
+        lines = [opening]
+        for item in value:
+            rendered = _render_node(item, key_path, index, level + 1)
+            lines.append(f"{inner}{rendered},")
+        lines.append(f"{pad}{closing}")
+        return "\n".join(lines)
+    if isinstance(value, str):
+        return _render_string(value, key_path, index)
+    if isinstance(value, bool):
+        return repr(value)
+    if isinstance(value, float):
+        if not math.isfinite(value):
+            raise ValueError(
+                f"{FLOAT_ERROR_CODE}: нефинитное значение float "
+                f"в поле {'/'.join(key_path) or '<root>'}."
+            )
+        return repr(value)
+    return repr(value)
+
+
+def render_literal(
+    value: Any,
+    key_path: Iterable[str] = (),
+    index: PaletteIndex | None = None,
+) -> str:
+    """Возвращает детерминированный Python-литерал значения.
+
+    Args:
+        value (Any): Словарь/список/скаляр из ``model_dump``.
+        key_path (Iterable[str]): Путь ключей до значения для подстановки
+            констант палитры.
+        index (PaletteIndex | None): Индекс констант палитры.
+
+    Returns:
+        str: Python-литерал без изменений данных.
+
+    Raises:
+        ValueError: Для ``NaN``/``inf`` с кодом ``GRAPH-FLOAT-001``.
+    """
+    return _render_node(value, tuple(key_path), index, 0)
 
 
 def _render_model_calls(
     class_name: str,
     models: dict[str, Any],
+    index: PaletteIndex | None = None,
 ) -> str:
     """Рендерит словарь Pydantic-моделей вызовами конструктора.
 
     Args:
         class_name (str): ``CustomNpc`` или ``CustomSquad``.
         models (dict[str, Any]): Модели проекта по ключам.
+        index (PaletteIndex | None): Индекс констант палитры.
 
     Returns:
         str: Python-литерал словаря вида ``{'id': CustomNpc(...)}``.
@@ -261,7 +483,8 @@ def _render_model_calls(
         data = model.model_dump(mode="python")
         lines.append(f"    {key!r}: {class_name}(")
         for field, value in data.items():
-            lines.append(f"        {field}={_format_literal(value, 84)},")
+            rendered = render_literal(value, (field,), index)
+            lines.append(f"        {field}={rendered},")
         lines.append("    ),")
     lines.append("}")
     return "\n".join(lines)
@@ -270,6 +493,7 @@ def _render_model_calls(
 def generate_python_script(
     project: ModProject,
     palette: dict[str, Any] | None = None,
+    info_portions: Iterable[str] | None = None,
 ) -> str:
     """Полностью перегенерирует исполняемый Python-скрипт проекта.
 
@@ -277,6 +501,8 @@ def generate_python_script(
         project (ModProject): Текущая модель проекта.
         palette (dict[str, Any] | None): Палитра редактора из четырёх
             категорий. ``None`` — палитра выводится автоматически.
+        info_portions (Iterable[str] | None): Инфопоршни проекта; ``None`` —
+            собираются из модели проекта.
 
     Returns:
         str: Исходник с константами палитры, определениями
@@ -285,6 +511,7 @@ def generate_python_script(
 
     Raises:
         TypeError: Если ``project`` не является :class:`aqm.ModProject`.
+        ValueError: Для нефинитного ``float`` (``GRAPH-FLOAT-001``).
     """
     if not isinstance(project, ModProject):
         raise TypeError(
@@ -296,16 +523,28 @@ def generate_python_script(
         if palette is not None
         else default_palette(project)
     )
+    if info_portions is None:
+        from desktop_app.graph_model import collect_info_portions
+
+        infos = collect_info_portions(project)
+    else:
+        infos = []
+        for value in info_portions:
+            name = str(value or "").strip()
+            if name and name not in infos:
+                infos.append(name)
+    index = PaletteIndex(resolved_palette, infos)
     project_data = project.model_dump(mode="python")
     project_data.pop("npcs", None)
     project_data.pop("squads", None)
     project_name = " ".join(str(project.name).split()) or "Без имени"
     title = project_name.replace('"""', "'''")
-    palette_literal = _format_literal(resolved_palette, width=88)
-    project_literal = _format_literal(project_data, width=100)
-    constants = _palette_constants(resolved_palette)
-    npc_literal = _render_model_calls("CustomNpc", project.npcs)
-    squad_literal = _render_model_calls("CustomSquad", project.squads)
+    palette_literal = render_literal(resolved_palette)
+    project_literal = render_literal(project_data, (), index)
+    constants = _palette_constants(resolved_palette, infos)
+    infos_literal = render_literal(infos)
+    npc_literal = _render_model_calls("CustomNpc", project.npcs, index)
+    squad_literal = _render_model_calls("CustomSquad", project.squads, index)
     return (
         '"""Сгенерировано Anomaly Quest Studio.\n'
         "\n"
@@ -322,6 +561,9 @@ def generate_python_script(
         "\n"
         "#: Актуальная палитра редактора (4 категории).\n"
         f"PALETTE: dict[str, list[dict]] = {palette_literal}\n"
+        "\n"
+        "#: Инфопоршни проекта.\n"
+        f"INFO_PORTIONS: list[str] = {infos_literal}\n"
         "\n"
         "#: Кастомные NPC проекта.\n"
         f"NPC_DEFINITIONS: dict[str, CustomNpc] = {npc_literal}\n"

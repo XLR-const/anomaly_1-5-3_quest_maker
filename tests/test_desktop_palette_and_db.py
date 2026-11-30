@@ -293,6 +293,33 @@ class TestPaletteState(unittest.TestCase):
         )
         self.assertEqual(payload["search_history"][0]["query"], "x")
 
+    def test_palette_categories_are_four(self) -> None:
+        """Ровно четыре категории; инфопоршни хранятся отдельно."""
+        self.assertEqual(len(PALETTE_CATEGORIES), 4)
+        self.assertNotIn("infos", PALETTE_CATEGORIES)
+        self.assertEqual(tuple(self.state.palette), PALETTE_CATEGORIES)
+
+    def test_info_portions_list_add_remove(self) -> None:
+        """add/remove инфопоршня обновляют список и генерируемый код."""
+        self.assertTrue(self.state.add_info_portion("pda_found"))
+        self.assertIn("pda_found", self.state.info_portions)
+        self.assertIn("INFO_PDA_FOUND", self.state.live_python_code)
+        self.assertIn("INFO_PORTIONS", self.state.live_python_code)
+        self.assertFalse(self.state.add_info_portion("pda_found"))
+        self.assertTrue(self.state.remove_info_portion("pda_found"))
+        self.assertNotIn("pda_found", self.state.info_portions)
+        self.assertNotIn("INFO_PDA_FOUND", self.state.live_python_code)
+        self.assertFalse(self.state.remove_info_portion("pda_found"))
+
+    def test_palette_constant_collision(self) -> None:
+        """Два похожих ID дают константы с суффиксом ``_2``."""
+        self.assertTrue(self.state.add_to_palette("smarts", "a-b"))
+        self.assertTrue(self.state.add_to_palette("smarts", "a_b"))
+        self.assertIn("SMART_A_B: str = 'a-b'", self.state.live_python_code)
+        self.assertIn(
+            "SMART_A_B_2: str = 'a_b'", self.state.live_python_code
+        )
+
 
 class TestPaletteButtonGuiIntegration(unittest.TestCase):
     """Проверяет реальный DPG-колбэк кнопки «+ Палитра»."""
@@ -420,6 +447,48 @@ class TestPaletteButtonGuiIntegration(unittest.TestCase):
             self.assertTrue(restored)
         finally:
             dpg.destroy_context()
+
+
+class PaletteDpgTest(unittest.TestCase):
+    """DPG-интеграция Палитры и инфопоршней без ``start_dearpygui``."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        """Создаёт контекст и viewport без показа окна."""
+        dpg.create_context()
+        dpg.create_viewport(title="test", width=800, height=600)
+        dpg.setup_dearpygui()
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        """Уничтожает контекст Dear PyGui."""
+        dpg.destroy_context()
+
+    def test_info_list_widgets(self) -> None:
+        """Вкладка Палитры создаёт список инфопоршней и обновляется."""
+        state = StudioState(ModProject(name="DPG Palette"))
+        with dpg.window(tag="main"):
+            tags = left_tools.build("main", state)
+        self.assertTrue(
+            dpg.does_item_exist(tags["palette_container"])
+        )
+        self.assertTrue(dpg.does_item_exist(left_tools.INFO_LIST_TAG))
+        self.assertTrue(dpg.does_item_exist(left_tools.INFO_INPUT_TAG))
+        self.assertTrue(dpg.does_item_exist(left_tools.INFO_ADD_BUTTON))
+        state.add_info_portion("pda_found")
+        left_tools.refresh_info_portions(state)
+        self.assertIn("pda_found", state.info_portions)
+        texts: list[str] = []
+
+        def collect(tag: int | str) -> None:
+            item_type = str(dpg.get_item_type(tag))
+            if "Text" in item_type:
+                texts.append(str(dpg.get_value(tag)))
+            for child in dpg.get_item_children(tag, 1) or []:
+                collect(child)
+
+        collect(left_tools.INFO_LIST_TAG)
+        self.assertIn("pda_found", texts)
 
 
 if __name__ == "__main__":

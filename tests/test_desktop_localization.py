@@ -110,6 +110,34 @@ class TestLocalization(unittest.TestCase):
             old_phrase_en,
         )
 
+    def test_auto_en_applied_before_codegen(self) -> None:
+        """Перед генерацией пустые EN заполняются, непустые сохраняются."""
+        state = StudioState(_project(), auto_en=True)
+        namespace: dict[str, object] = {"__name__": "_loc_test"}
+        exec(compile(state.live_python_code, "<generated>", "exec"), namespace)
+        restored = namespace["create_project"]()
+        quest = restored.quests["q"]
+        self.assertEqual(quest.title_en, "Existing title")
+        self.assertEqual(quest.descr_en, "Русское описание")
+        self.assertEqual(quest.stages[0].title_en, "Этап")
+        self.assertEqual(
+            quest.stages[0].descr_en, "Existing stage description"
+        )
+        self.assertEqual(
+            restored.dialogs["q_take"].phrases[0].text_en, "Вопрос"
+        )
+        self.assertEqual(
+            restored.dialogs["q_take"].phrases[1].text_en, "Existing answer"
+        )
+
+    def test_auto_en_disabled_keeps_empty(self) -> None:
+        """При ``auto_en=False`` пустой EN не заполняется генератором."""
+        state = StudioState(_project(), auto_en=False)
+        namespace: dict[str, object] = {"__name__": "_loc_off"}
+        exec(compile(state.live_python_code, "<generated>", "exec"), namespace)
+        restored = namespace["create_project"]()
+        self.assertEqual(restored.quests["q"].stages[0].title_en, "")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

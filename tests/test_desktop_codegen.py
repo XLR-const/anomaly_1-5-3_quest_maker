@@ -32,9 +32,11 @@ from aqm import (  # noqa: E402
 )
 from desktop_app.codegen import (  # noqa: E402
     PALETTE_CATEGORIES,
+    PaletteIndex,
     default_palette,
     generate_python_script,
     normalize_palette,
+    render_literal,
 )
 from desktop_app.project_io import (  # noqa: E402
     AQMPROJ_VERSION,
@@ -233,6 +235,96 @@ class TestGeneratePythonScript(unittest.TestCase):
         """Не-ModProject отклоняется генератором."""
         with self.assertRaises(TypeError):
             generate_python_script("not a project")  # type: ignore[arg-type]
+
+    def test_info_constants_emitted(self) -> None:
+        """Каждый инфопоршень даёт константу INFO_* и попадает в INFO_PORTIONS."""
+        source = generate_python_script(
+            self.project,
+            info_portions=["info_start", "pda_found", "esc-port"],
+        )
+        namespace = exec_script(source)
+        self.assertEqual(
+            namespace["INFO_PORTIONS"],
+            ["info_start", "pda_found", "esc-port"],
+        )
+        self.assertIn("INFO_INFO_START: str = 'info_start'", source)
+        self.assertIn("INFO_PDA_FOUND: str = 'pda_found'", source)
+        self.assertIn("INFO_ESC_PORT: str = 'esc-port'", source)
+        self.assertEqual(namespace["INFO_INFO_START"], "info_start")
+
+    def test_palette_constants_substituted(self) -> None:
+        """PROJECT_DATA ссылается на константы палитры, а не на сырые строки."""
+        palette = {
+            "smarts": ["smart_test"],
+            "npcs": ["npc_test"],
+            "squads": ["squad_test"],
+            "items": ["item_test"],
+        }
+        source = generate_python_script(self.project, palette)
+        self.assertIn("ITEM_ITEM_TEST", source)
+        self.assertIn("SMART_SMART_TEST", source)
+        self.assertIn("SQUAD_SQUAD_TEST", source)
+        self.assertIn("'item_alias': ITEM_ITEM_TEST", source)
+        self.assertIn("'smart_alias': SMART_SMART_TEST", source)
+        self.assertIn("'squad_alias': SQUAD_SQUAD_TEST", source)
+        self.assertNotIn("'item_alias': 'item_test'", source)
+        namespace = exec_script(source)
+        self.assertEqual(namespace["ITEM_ITEM_TEST"], "item_test")
+        restored = namespace["create_project"]()
+        self.assertEqual(restored.model_dump(), self.project.model_dump())
+
+    def test_generated_script_exec_roundtrip(self) -> None:
+        """exec сгенерированного файла восстанавливает model_dump проекта."""
+        state = StudioState(self.project, auto_en=True)
+        state.add_to_palette("items", "item_test", "item_test")
+        state.add_info_portion("pda_found")
+        namespace = exec_script(state.live_python_code)
+        restored = namespace["create_project"]()
+        self.assertEqual(restored.model_dump(), state.project.model_dump())
+        self.assertIn("pda_found", namespace["INFO_PORTIONS"])
+
+    def test_model_extra_preserved(self) -> None:
+        """Неизвестные поля модели сохраняются в .py и обратно."""
+        payload = make_project().model_dump(mode="python")
+        payload["custom_flag"] = {"nested": [1, 2]}
+        project = ModProject.model_validate(payload)
+        source = generate_python_script(project)
+        restored = exec_script(source)["create_project"]()
+        self.assertEqual(
+            restored.model_dump()["custom_flag"], {"nested": [1, 2]}
+        )
+
+    def test_deterministic_output(self) -> None:
+        """Две генерации одного состояния дают идентичную строку."""
+        palette = default_palette(self.project)
+        first = generate_python_script(
+            self.project, palette, ["info_start", "pda_found"]
+        )
+        second = generate_python_script(
+            self.project, palette, ["info_start", "pda_found"]
+        )
+        self.assertEqual(first, second)
+        self.assertEqual(first.encode("utf-8"), second.encode("utf-8"))
+
+    def test_float_non_finite_rejected(self) -> None:
+        """NaN/inf в литерале отклоняются кодом GRAPH-FLOAT-001."""
+        with self.assertRaises(ValueError) as caught:
+            render_literal({"bad": float("nan")})
+        self.assertIn("GRAPH-FLOAT-001", str(caught.exception))
+        with self.assertRaises(ValueError) as caught_inf:
+            render_literal({"bad": float("inf")})
+        self.assertIn("GRAPH-FLOAT-001", str(caught_inf.exception))
+
+    def test_palette_index_collision_and_lookup(self) -> None:
+        """PaletteIndex разрешает коллизии и индексирует инфопоршни."""
+        index = PaletteIndex(
+            {"smarts": ["a-b", "a_b"], "infos": []},
+            ["a-b"],
+        )
+        self.assertEqual(index.constant_for("smarts", "a-b"), "SMART_A_B")
+        self.assertEqual(index.constant_for("smarts", "a_b"), "SMART_A_B_2")
+        self.assertEqual(index.constant_for("infos", "a-b"), "INFO_A_B")
+        self.assertIsNone(index.constant_for("smarts", "missing"))
 
 
 class TestProjectFormat(unittest.TestCase):
