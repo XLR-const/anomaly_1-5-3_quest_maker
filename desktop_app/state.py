@@ -62,6 +62,15 @@ from desktop_app.project_io import normalize_node_positions
 
 logger = logging.getLogger("desktop_app.state")
 
+#: Подписи вкладок верхней панели (T2).
+MAP_TAB = "Карта всего сюжета"
+FREE_TAB = "Свободные диалоги"
+REF_TAB = "Справочники"
+MERGE_TAB = "Главы и слияние"
+CODE_TAB = "Код (.py)"
+NEW_QUEST_TAB = "+ Новый квест"
+PROJECT_SETTINGS_TAB = "Свойства проекта"
+
 #: Подсказки по префиксам кодов валидатора.
 _HINT_BY_PREFIX: tuple[tuple[str, str], ...] = (
     (
@@ -193,6 +202,7 @@ class StudioState:
         info_portions: list[str] | None = None,
         free_dialog_ids: set[str] | list[str] | None = None,
         auto_en: bool = True,
+        chapter_sources: list[dict[str, Any]] | None = None,
     ) -> None:
         """Создаёт состояние с новым или переданным проектом.
 
@@ -208,6 +218,7 @@ class StudioState:
             free_dialog_ids (set[str] | list[str] | None): ID свободных
                 диалогов, не входящих в ``Quest.dialog_ids``.
             auto_en (bool): Автозаполнение пустых EN из RU.
+            chapter_sources (list[dict[str, Any]] | None): Главы для слияния.
         """
         self.project: ModProject = project or ModProject(name="Новый проект")
         self.auto_en: bool = bool(auto_en)
@@ -247,6 +258,13 @@ class StudioState:
             if info_portions is not None
             else collect_info_portions(self.project)
         )
+        self.chapter_sources: list[dict[str, Any]] = [
+            dict(item) for item in (chapter_sources or []) if isinstance(item, dict)
+        ]
+        self.project_extra: dict[str, Any] = {}
+        self._chapter_projects: list[ModProject] = []
+        self.merge_issues: list[StudioIssue] = []
+        self.merged_project: ModProject | None = None
         self.graph_revision: int = 0
         self.canvas_revision: int = 0
         self.view_revision: int = 0
@@ -266,6 +284,9 @@ class StudioState:
                 getattr(self.project, "mod_slug", "") or ""
             ),
             "author": str(getattr(self.project, "author", "") or ""),
+            "required_mods": list(
+                getattr(self.project, "required_mods", []) or []
+            ),
         }
         self.output_dir: Path = Path(output_dir)
         self.project_path: Path | None = None
@@ -561,6 +582,8 @@ class StudioState:
         free_dialog_ids: set[str] | list[str] | None = None,
         auto_en: bool | None = None,
         auto_layout: bool = False,
+        chapter_sources: list[dict[str, Any]] | None = None,
+        project_extra: dict[str, Any] | None = None,
     ) -> None:
         """Загружает новый проект в редактор.
 
@@ -577,8 +600,17 @@ class StudioState:
                 диалогов.
             auto_en (bool | None): Автозаполнение пустых EN из RU.
             auto_layout (bool): Разложить импортированные ``.py``-графы.
+            chapter_sources (list[dict[str, Any]] | None): Главы слияния.
+            project_extra (dict[str, Any] | None): Неизвестные ключи файла.
         """
         self.project = project
+        self.project_extra = dict(project_extra or {})
+        self.chapter_sources = [
+            dict(item) for item in (chapter_sources or []) if isinstance(item, dict)
+        ]
+        self._chapter_projects = []
+        self.merge_issues = []
+        self.merged_project = None
         self.auto_en = bool(self.auto_en if auto_en is None else auto_en)
         if free_dialog_ids is None:
             self.free_dialog_ids = {
@@ -620,10 +652,18 @@ class StudioState:
             "name": project.name,
             "mod_slug": str(getattr(project, "mod_slug", "") or ""),
             "author": str(getattr(project, "author", "") or ""),
+            "required_mods": list(
+                getattr(project, "required_mods", []) or []
+            ),
         }
         if settings:
             self.settings.update(settings)
             self.settings["name"] = project.name
+            self.project.required_mods = [
+                str(item)
+                for item in (self.settings.get("required_mods") or [])
+                if str(item).strip()
+            ]
         self.active_quest = next(iter(project.quests), None)
         self.active_tab = "Карта всего сюжета"
         self.project_path = (
@@ -651,15 +691,73 @@ class StudioState:
         Для ключа ``name`` имя проекта обновляется и код перегенерируется.
 
         Args:
-            key (str): ``name``, ``mod_slug`` или ``author``.
+            key (str): ``name``, ``mod_slug``, ``author`` или
+                ``required_mods``.
             value (Any): Новое значение.
         """
+        self.set_project_settings(key, value)
+
+    def set_project_settings(self, key: str, value: Any) -> None:
+        """Применяет настройку проекта и перегенерирует Python-код.
+
+        ``mod_slug``/``author`` сохраняются как дополнительные поля модели
+        (``model_extra``); ``required_mods`` — штатный список модели.
+
+        Args:
+            key (str): Имя настройки.
+            value (Any): Новое значение.
+        """
+        if key == "required_mods":
+            required = [
+                str(item).strip()
+                for item in (value or [])
+                if str(item).strip()
+            ]
+            self.settings[key] = required
+            self.project.required_mods = required
+            self.refresh_code()
+            return
         self.settings[key] = value
         if key == "name":
             name = str(value).strip()
             if name:
                 self.project.name = name
-                self.refresh_code()
+        elif key in ("mod_slug", "author"):
+            setattr(self.project, key, str(value or "").strip())
+        self.refresh_code()
+
+    def add_required_mod(self, mod: str) -> bool:
+        """Добавляет обязательный мод в настройки проекта.
+
+        Args:
+            mod (str): Имя мода.
+
+        Returns:
+            bool: ``True``, если запись добавлена.
+        """
+        name = str(mod or "").strip()
+        current = list(self.settings.get("required_mods") or [])
+        if not name or name in current:
+            return False
+        current.append(name)
+        self.set_project_settings("required_mods", current)
+        return True
+
+    def remove_required_mod(self, mod: str) -> bool:
+        """Удаляет обязательный мод из настроек проекта.
+
+        Args:
+            mod (str): Имя мода.
+
+        Returns:
+            bool: ``True``, если запись удалена.
+        """
+        current = list(self.settings.get("required_mods") or [])
+        remaining = [item for item in current if item != str(mod)]
+        if len(remaining) == len(current):
+            return False
+        self.set_project_settings("required_mods", remaining)
+        return True
 
     def next_quest_id(self) -> str:
         """Возвращает первый свободный автоматический ID квеста.
@@ -1239,18 +1337,6 @@ class StudioState:
             str(npc_alias),
         )
         graph["nodes"].append(phrase)
-        root = next(
-            (
-                item
-                for item in graph["nodes"]
-                if item.get("type") == NODE_QUEST_ROOT
-            ),
-            None,
-        )
-        if root is not None:
-            self.add_graph_link(
-                root["id"], PIN_OUT_DIALOGS, node_id, "in_quest", target
-            )
         self.add_graph_link(node_id, "out_start", phrase_id, PIN_IN_PREV, target)
         self.free_dialog_ids.add(identifier)
         try:
@@ -1327,6 +1413,196 @@ class StudioState:
             self.graph_revision += 1
             self.refresh_code()
         return removed
+
+    # ------------------------------------------------------------------
+    # Главы и слияние
+    # ------------------------------------------------------------------
+
+    def add_chapter_source(
+        self,
+        project: ModProject | None = None,
+        path: str | Path | None = None,
+        mod_slug: str = "",
+    ) -> dict[str, Any]:
+        """Добавляет главу в список для последующего слияния.
+
+        Args:
+            project (ModProject | None): Загруженная модель главы; ``None`` —
+                загрузить из ``path``.
+            path (str | Path | None): Путь к ``.aqmproj``/``.py``.
+            mod_slug (str): Слаг мода; по умолчанию из проекта.
+
+        Returns:
+            dict[str, Any]: Добавленная запись ``path/mod_slug/quests``.
+        """
+        if project is None:
+            if path is None:
+                raise ValueError("Не указан проект или путь главы.")
+            source_path = Path(path)
+            if source_path.suffix.lower() == ".aqmproj":
+                from desktop_app.project_io import load_project
+
+                project = load_project(source_path).project
+            else:
+                from desktop_app.project_io import import_python_script
+
+                project = import_python_script(source_path)
+        slug = str(
+            mod_slug
+            or getattr(project, "mod_slug", "")
+            or project.name
+            or ""
+        ).strip()
+        entry = {
+            "path": str(path or ""),
+            "mod_slug": slug,
+            "quests": len(project.quests),
+            "name": project.name,
+        }
+        self.chapter_sources.append(entry)
+        self._chapter_projects.append(project)
+        return entry
+
+    def remove_chapter_source(self, index: int) -> bool:
+        """Удаляет главу по индексу.
+
+        Args:
+            index (int): Позиция в списке.
+
+        Returns:
+            bool: ``True``, если запись удалена.
+        """
+        if not 0 <= int(index) < len(self.chapter_sources):
+            return False
+        self.chapter_sources.pop(int(index))
+        if int(index) < len(self._chapter_projects):
+            self._chapter_projects.pop(int(index))
+        return True
+
+    def move_chapter_source(self, index: int, delta: int) -> bool:
+        """Меняет порядок глав (``-1`` вверх, ``+1`` вниз).
+
+        Args:
+            index (int): Текущая позиция.
+            delta (int): Смещение.
+
+        Returns:
+            bool: ``True``, если порядок изменён.
+        """
+        target = int(index) + int(delta)
+        if not (
+            0 <= int(index) < len(self.chapter_sources)
+            and 0 <= target < len(self.chapter_sources)
+        ):
+            return False
+        self.chapter_sources[int(index)], self.chapter_sources[target] = (
+            self.chapter_sources[target],
+            self.chapter_sources[int(index)],
+        )
+        if len(self._chapter_projects) == len(self.chapter_sources):
+            self._chapter_projects[int(index)], self._chapter_projects[target] = (
+                self._chapter_projects[target],
+                self._chapter_projects[int(index)],
+            )
+        return True
+
+    def _chapter_models(self) -> list[ModProject]:
+        """Возвращает загруженные модели глав в текущем порядке.
+
+        Returns:
+            list[ModProject]: Проекты глав.
+        """
+        models: list[ModProject] = []
+        for index, entry in enumerate(self.chapter_sources):
+            if index < len(self._chapter_projects):
+                models.append(self._chapter_projects[index])
+                continue
+            path = str(entry.get("path") or "")
+            if not path:
+                raise ValueError(
+                    f"Глава '{entry.get('name') or index}' не загружена."
+                )
+            self.add_chapter_source(path=path)
+            models.append(self._chapter_projects[-1])
+        return models
+
+    def merge_chapters(self, target_slug: str | None = None) -> ModProject:
+        """Объединяет главы и запускает ``MergeValidator``.
+
+        Args:
+            target_slug (str | None): Слаг объединённого мода.
+
+        Returns:
+            ModProject: Объединённый проект.
+
+        Raises:
+            ValueError: Если глав меньше одной или ключи конфликтуют.
+        """
+        models = self._chapter_models()
+        if not models:
+            raise ValueError("Добавьте хотя бы одну главу для слияния.")
+        slug = str(
+            target_slug
+            or self.settings.get("mod_slug")
+            or "merged_project"
+        ).strip()
+        title = f"{self.project.name} + главы"
+        merged = ModProject.merge(
+            *models, mod_slug=slug or None, mod_title=title
+        )
+        self.merge_issues = []
+        try:
+            from aqm.validation import MergeValidator, ValidationReport
+
+            report = ValidationReport()
+            MergeValidator(report).validate_chapters(models, target_slug=slug)
+            for issue in report.sorted():
+                severity = getattr(issue.severity, "value", issue.severity)
+                code = str(getattr(issue, "code", ""))
+                self.merge_issues.append(
+                    StudioIssue(
+                        severity=str(severity).lower(),
+                        code=code,
+                        target_id=str(getattr(issue, "target_id", "")),
+                        message=str(getattr(issue, "message", "")),
+                        hint=_hint_for(code),
+                    )
+                )
+        except Exception as exc:  # noqa: BLE001 - отчёт не должен ломать UI
+            logger.exception("MergeValidator завершился ошибкой.")
+            self.merge_issues.append(
+                StudioIssue(
+                    severity="error",
+                    code="MERGE-VALIDATION-FAILED",
+                    target_id=slug,
+                    message=str(exc),
+                    hint="Проверьте главы и повторите слияние.",
+                )
+            )
+        self.merged_project = merged
+        return merged
+
+    def open_merged_project(self) -> ModProject | None:
+        """Загружает объединённый проект в редактор.
+
+        Returns:
+            ModProject | None: Открытый проект или ``None``.
+        """
+        if self.merged_project is None:
+            return None
+        project = self.merged_project
+        self.set_project(
+            project,
+            palette=None,
+            node_positions=None,
+            settings={
+                "mod_slug": str(getattr(project, "mod_slug", "") or ""),
+                "author": self.settings.get("author", ""),
+                "required_mods": list(project.required_mods),
+            },
+            auto_layout=True,
+        )
+        return project
 
     def normalize_localization(self) -> int:
         """Заполняет пустые EN из RU, не трогая непустой перевод.
@@ -1540,6 +1816,14 @@ class StudioState:
         """Возвращает подписи верхних вкладок.
 
         Returns:
-            list[str]: «Карта всего сюжета», квесты и «+ Новый квест».
+            list[str]: «Карта всего сюжета», квесты и служебные вкладки.
         """
-        return ["Карта всего сюжета", *self.quest_ids(), "+ Новый квест"]
+        return [
+            MAP_TAB,
+            *self.quest_ids(),
+            FREE_TAB,
+            REF_TAB,
+            MERGE_TAB,
+            CODE_TAB,
+            NEW_QUEST_TAB,
+        ]

@@ -280,6 +280,8 @@ class StudioApp:
         """Обновляет код, карту, палитру, замечания и лог."""
         center_canvas.refresh_code(self.center_tags, self.state)
         center_canvas.refresh_map(self.center_tags, self.state)
+        center_canvas.refresh_free_dialogs(self.center_tags, self.state)
+        center_canvas.refresh_references(self.center_tags, self.state)
         center_canvas.refresh_canvas(self.center_tags, self.state)
         right_compile.refresh(self.right_tags, self.state)
         palette = self.left_tags.get("palette_container")
@@ -366,6 +368,10 @@ class StudioApp:
             search_history=document.search_history,
             quest_graphs=document.quest_graphs,
             info_portions=document.info_portions,
+            free_dialog_ids=document.free_dialog_ids,
+            auto_en=document.auto_en,
+            chapter_sources=document.chapter_sources,
+            project_extra=document.extra,
         )
         self._rebuild_tabs()
         self._sync_setting_fields()
@@ -386,6 +392,10 @@ class StudioApp:
             search_history=self.state.search_history,
             quest_graphs=self.state.quest_graphs,
             info_portions=self.state.info_portions,
+            free_dialog_ids=self.state.free_dialog_ids,
+            chapter_sources=self.state.chapter_sources,
+            auto_en=self.state.auto_en,
+            extra=self.state.project_extra,
         )
         self.state.project_path = target
         self.status(f"Проект сохранён: {target}")

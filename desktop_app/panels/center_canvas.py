@@ -53,7 +53,7 @@ from desktop_app.graph_model import (
     SPEAKER_OPTIONS,
     auto_layout_graph,
 )
-from desktop_app.state import StudioState
+from desktop_app.state import FREE_TAB, REF_TAB, StudioState
 
 #: Фиксированный тег поля «Код (.py)» для внешнего обновления.
 CODE_INPUT_TAG = "studio_code_input"
@@ -70,6 +70,31 @@ COPY_CODE_BUTTON = "studio_copy_code_button"
 #: Кнопки управления видом.
 RESET_VIEW_BUTTON = "studio_canvas_reset_view"
 AUTO_LAYOUT_BUTTON = "studio_canvas_auto_layout"
+
+#: Контейнеры служебных вкладок центра.
+FREE_CONTAINER_TAG = "studio_free_dialogs"
+REF_CONTAINER_TAG = "studio_references"
+MAP_FILTER_TAG = "studio_map_filter"
+QUEST_CARD_PREFIX = "quest_card::"
+FREE_CARD_PREFIX = "free_dialog_card::"
+REF_CARD_PREFIX = "ref_card::"
+
+#: Полный набор полей карточек справочников D1/D2.
+NPC_CARD_FIELDS: tuple[str, ...] = (
+    "id", "character_profile", "npc_class", "name_ru", "name_en",
+    "template_npc_id", "visual", "icon", "bio", "faction", "spec_rank",
+    "parent_section", "terrain_sect", "snd_config", "crouch_type", "rank",
+    "reputation", "money_min", "money_max", "money_infinitive", "supplies",
+    "story_id", "immortal", "immunities_sect", "spawn_smart",
+    "start_dialog", "actor_dialogs",
+)
+SQUAD_CARD_FIELDS: tuple[str, ...] = (
+    "id", "faction", "template_squad_id", "npc", "npc_random",
+    "npc_in_squad", "target_smart", "spawn_point", "relationship",
+    "idle_time", "story_id", "death_infos",
+)
+
+_MAP_FILTER = "Все"
 
 #: Цвета заголовков узлов по ролям.
 NODE_COLORS: dict[str, tuple[int, int, int]] = {
@@ -211,10 +236,40 @@ def build(
             )
             tags["node_editor"] = _create_editor(tags["canvas_host"])
         with dpg.tab(label="Карта всего сюжета"):
+            with dpg.group(horizontal=True):
+                dpg.add_text("Фильтр:")
+                dpg.add_combo(
+                    tag=MAP_FILTER_TAG,
+                    items=["Все", "Story", "Warfare", "Freeplay"],
+                    default_value=_MAP_FILTER,
+                    width=_px(160),
+                    callback=lambda _s, value: _on_map_filter(
+                        value, state
+                    ),
+                )
             tags["map_container"] = dpg.add_child_window(
                 height=-1, width=-1
             )
             refresh_map(tags, state)
+        with dpg.tab(label=FREE_TAB):
+            with dpg.group(horizontal=True):
+                dpg.add_button(
+                    label="+ Свободный диалог",
+                    callback=lambda: _add_free_dialog(state),
+                )
+                dpg.add_text(
+                    "Свободные диалоги не входят в Quest.dialog_ids.",
+                    color=(150, 150, 150),
+                )
+            tags["free_container"] = dpg.add_child_window(
+                tag=FREE_CONTAINER_TAG, height=-1, width=-1
+            )
+            refresh_free_dialogs(tags, state)
+        with dpg.tab(label=REF_TAB):
+            tags["ref_container"] = dpg.add_child_window(
+                tag=REF_CONTAINER_TAG, height=-1, width=-1
+            )
+            refresh_references(tags, state)
         with dpg.tab(label="Код (.py)"):
             with dpg.group(horizontal=True):
                 tags["copy_code_button"] = dpg.add_button(
@@ -606,6 +661,47 @@ def _all_actions(data: dict[str, Any]) -> list[dict[str, Any]]:
     return rows
 
 
+def _used_by_text(
+    state: StudioState, node_type: str, item_id: str
+) -> str:
+    """Ищет квесты/диалоги, использующие NPC или отряд.
+
+    Args:
+        state (StudioState): Состояние редактора.
+        node_type (str): ``npc_card`` или ``squad_card``.
+        item_id (str): ID объекта.
+
+    Returns:
+        str: Список использований через запятую.
+    """
+    if not item_id:
+        return "—"
+    used: list[str] = []
+    if node_type == NODE_NPC_CARD:
+        for dialog in state.project.dialogs.values():
+            if item_id in {
+                str(dialog.npc_id or ""),
+                str(dialog.npc_alias or ""),
+            }:
+                used.append(f"dialog:{dialog.id}")
+        for quest in state.project.quests.values():
+            if item_id in {
+                str(quest.giver_npc_id or ""),
+                str(quest.npc_id or ""),
+            }:
+                used.append(f"quest:{quest.id}")
+    else:
+        for quest in state.project.quests.values():
+            if str(quest.dialog_id or "") and item_id in {
+                str(getattr(quest, "target_squad_id", "") or "")
+            }:
+                used.append(f"quest:{quest.id}")
+            for stage in quest.stages.values():
+                if item_id == str(stage.target_squad_id or ""):
+                    used.append(f"quest:{quest.id}")
+    return ", ".join(dict.fromkeys(used)) or "—"
+
+
 def _summary(state: StudioState, node: dict[str, Any]) -> str:
     """Возвращает строку сводки карточки.
 
@@ -724,12 +820,13 @@ def _build_node_pins(
             _register_pin(node_id, pin, tag, "out")
         return
     if node_type in (NODE_DIALOG, NODE_FREE_DIALOG, NODE_COND_LIST):
-        with dpg.node_attribute(
-            attribute_type=dpg.mvNode_Attr_Input,
-            shape=dpg.mvNode_PinShape_Circle,
-        ) as tag:
-            dpg.add_text("Квест")
-        _register_pin(node_id, PIN_IN_QUEST, tag, "in")
+        if node_type != NODE_FREE_DIALOG:
+            with dpg.node_attribute(
+                attribute_type=dpg.mvNode_Attr_Input,
+                shape=dpg.mvNode_PinShape_Circle,
+            ) as tag:
+                dpg.add_text("Квест")
+            _register_pin(node_id, PIN_IN_QUEST, tag, "in")
         if node_type != NODE_COND_LIST:
             with dpg.node_attribute(
                 attribute_type=dpg.mvNode_Attr_Output,
@@ -1419,13 +1516,38 @@ def _build_card_fields(
         node_id (str): ID узла.
         data (dict[str, Any]): Данные узла.
     """
+    node = _active_node(state, node_id) or {}
+    node_type = str(node.get("type") or "")
     with _section("Данные", True):
         if not data:
             dpg.add_text("Нет данных", color=(150, 150, 150))
+        fields = None
+        if node_type == NODE_NPC_CARD:
+            fields = NPC_CARD_FIELDS
+        elif node_type == NODE_SQUAD_CARD:
+            fields = SQUAD_CARD_FIELDS
         for key, value in data.items():
             if key == "model_extra":
                 continue
+            if fields is not None and key not in fields:
+                continue
             _readonly(str(key), value)
+    if node_type in (NODE_NPC_CARD, NODE_SQUAD_CARD):
+        with _section("Связи", True):
+            _readonly(
+                "Используется в (in_used_by)",
+                _used_by_text(state, node_type, str(data.get("id") or "")),
+            )
+            if node_type == NODE_NPC_CARD:
+                _readonly("out_dialogs", data.get("actor_dialogs") or [])
+            else:
+                _readonly(
+                    "out_commander",
+                    (data.get("npc") or ["—"])[0]
+                    if data.get("npc")
+                    else "—",
+                )
+                _readonly("out_death_info", data.get("death_infos") or [])
 
 
 # ---------------------------------------------------------------------------
@@ -2614,13 +2736,263 @@ def refresh_code(tags: dict[str, int], state: StudioState) -> None:
         dpg.set_value(tag, state.live_python_code)
 
 
-def refresh_map(tags: dict[str, int], state: StudioState) -> None:
-    """Пересоздаёт обзор карты сюжета.
+def _add_free_dialog(state: StudioState | None = None) -> None:
+    """Создаёт свободный диалог и обновляет вкладки.
 
     Args:
-        tags (dict[str, int]): Теги, возвращённые :func:`build`.
+        state (StudioState | None): Состояние редактора.
+    """
+    state = state or _ACTIVE_STATE
+    if state is None:
+        return
+    try:
+        state.add_free_dialog()
+    except ValueError:
+        return
+    refresh_free_dialogs(None, state)
+    refresh_canvas(None, state, force=True, sync=False)
+
+
+def _free_dialog_nodes(state: StudioState) -> list[dict[str, Any]]:
+    """Собирает узлы свободных диалогов из всех графов.
+
+    Args:
+        state (StudioState): Состояние редактора.
+
+    Returns:
+        list[dict[str, Any]]: Узлы ``free_dialog``.
+    """
+    result: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for graph in state.quest_graphs.values():
+        if not isinstance(graph, dict):
+            continue
+        for node in graph.get("nodes") or []:
+            if node.get("type") != NODE_FREE_DIALOG:
+                continue
+            dialog_id = str((node.get("data") or {}).get("id") or node.get("id"))
+            if dialog_id in seen:
+                continue
+            seen.add(dialog_id)
+            result.append(node)
+    for dialog_id, dialog in state.project.dialogs.items():
+        if dialog.task_id is None and dialog_id not in seen:
+            seen.add(dialog_id)
+            result.append(
+                {
+                    "id": f"free::{dialog_id}",
+                    "type": NODE_FREE_DIALOG,
+                    "data": {
+                        "id": dialog_id,
+                        "npc_id": dialog.npc_id,
+                        "npc_location": dialog.npc_location,
+                        "npc_alias": dialog.npc_alias,
+                        "phrases": len(dialog.phrases),
+                    },
+                }
+            )
+    return result
+
+
+def refresh_free_dialogs(
+    tags: dict[str, int] | None, state: StudioState
+) -> None:
+    """Пересоздаёт карточки свободных диалогов.
+
+    Args:
+        tags (dict[str, int] | None): Теги панели.
         state (StudioState): Состояние редактора.
     """
+    tags = tags or _ACTIVE_TAGS or {}
+    container = tags.get("free_container") or FREE_CONTAINER_TAG
+    if not dpg.does_item_exist(container):
+        return
+    dpg.delete_item(container, children_only=True)
+    nodes = _free_dialog_nodes(state)
+    if not nodes:
+        dpg.add_text(
+            "Свободных диалогов нет.",
+            parent=container,
+            color=(150, 150, 150),
+        )
+        return
+    for node in nodes:
+        data = node.get("data") or {}
+        dialog_id = str(data.get("id") or node.get("id"))
+        in_quest = dialog_id in state.project.quests
+        with dpg.child_window(
+            tag=f"{FREE_CARD_PREFIX}{dialog_id}",
+            parent=container,
+            height=_px(132),
+            width=-1,
+            border=True,
+        ):
+            dpg.add_text(
+                f"Свободный диалог {dialog_id}",
+                color=NODE_COLORS[NODE_FREE_DIALOG],
+            )
+            dpg.add_text(
+                f"NPC: {data.get('npc_id') or data.get('npc_alias') or '—'}"
+                f" · локация: {data.get('npc_location') or '—'}"
+            )
+            dpg.add_text(
+                f"Реплик: {data.get('phrases', '—')} · "
+                f"в Quest.dialog_ids: {'да' if in_quest else 'нет'}"
+            )
+            with dpg.group(horizontal=True):
+                dpg.add_button(
+                    label="Удалить",
+                    user_data=dialog_id,
+                    callback=_on_delete_free_dialog,
+                )
+
+
+def _on_delete_free_dialog(
+    sender: int | str, app_data: Any, user_data: Any
+) -> None:
+    """Удаляет свободный диалог по кнопке.
+
+    Args:
+        sender (int | str): Тег кнопки.
+        app_data (Any): Данные Dear PyGui.
+        user_data (Any): ID диалога.
+    """
+    state = _ACTIVE_STATE
+    if state is None or not user_data:
+        return
+    state.delete_free_dialog(str(user_data))
+    refresh_free_dialogs(None, state)
+    refresh_canvas(None, state, force=True, sync=False)
+
+
+def refresh_references(
+    tags: dict[str, int] | None, state: StudioState
+) -> None:
+    """Пересоздаёт вкладку «Справочники» с полными карточками D1/D2.
+
+    Args:
+        tags (dict[str, int] | None): Теги панели.
+        state (StudioState): Состояние редактора.
+    """
+    tags = tags or _ACTIVE_TAGS or {}
+    container = tags.get("ref_container") or REF_CONTAINER_TAG
+    if not dpg.does_item_exist(container):
+        return
+    dpg.delete_item(container, children_only=True)
+    if not state.project.npcs and not state.project.squads:
+        dpg.add_text(
+            "Справочники пусты — создайте NPC или отряд.",
+            parent=container,
+            color=(150, 150, 150),
+        )
+        return
+    dpg.add_text(
+        f"NPC: {len(state.project.npcs)} · "
+        f"Отряды: {len(state.project.squads)}",
+        parent=container,
+        color=(170, 205, 245),
+    )
+    for npc_id, npc in state.project.npcs.items():
+        with dpg.collapsing_header(
+            label=f"NPC {npc_id} — {npc.name_ru or npc.name_en or ''}",
+            tag=f"{REF_CARD_PREFIX}{npc_id}",
+            parent=container,
+            default_open=True,
+        ):
+            _readonly("faction", npc.faction)
+            _readonly("story_id", npc.story_id or "—")
+            _readonly(
+                "Используется в (in_used_by)",
+                _used_by_text(state, NODE_NPC_CARD, npc_id),
+            )
+            _readonly("out_dialogs", npc.actor_dialogs)
+    for squad_id, squad in state.project.squads.items():
+        with dpg.collapsing_header(
+            label=f"Отряд {squad_id}",
+            tag=f"{REF_CARD_PREFIX}{squad_id}",
+            parent=container,
+            default_open=True,
+        ):
+            _readonly("faction", squad.faction)
+            _readonly("story_id", squad.story_id or "—")
+            _readonly(
+                "Используется в (in_used_by)",
+                _used_by_text(state, NODE_SQUAD_CARD, squad_id),
+            )
+            _readonly(
+                "out_commander", squad.npc[0] if squad.npc else "—"
+            )
+            _readonly("out_death_info", squad.death_infos)
+
+
+def _on_map_filter(value: str, state: StudioState | None = None) -> None:
+    """Меняет фильтр карты сюжета.
+
+    Args:
+        value (str): Выбранный фильтр.
+        state (StudioState | None): Состояние редактора.
+    """
+    global _MAP_FILTER
+    _MAP_FILTER = str(value or "Все")
+    refresh_map(None, state or _ACTIVE_STATE)
+
+
+def _as_infos(value: Any) -> list[str]:
+    """Приводит поле инфопоршня к списку строк.
+
+    Args:
+        value (Any): Строка, список или ``None``.
+
+    Returns:
+        list[str]: Непустые имена.
+    """
+    if isinstance(value, (list, tuple, set)):
+        return [str(item) for item in value if str(item)]
+    text = str(value or "").strip()
+    return [text] if text else []
+
+
+def _quest_map_links(state: StudioState) -> list[tuple[str, str, str]]:
+    """Вычисляет связи квестов по инфопоршням.
+
+    Args:
+        state (StudioState): Состояние редактора.
+
+    Returns:
+        list[tuple[str, str, str]]: ``(from, to, info)``.
+    """
+    produced: dict[str, list[str]] = {}
+    for quest in state.project.quests.values():
+        infos = [*_as_infos(quest.complete_info), *_as_infos(quest.done_info)]
+        produced[quest.id] = [info for info in infos if info]
+    links: list[tuple[str, str, str]] = []
+    for quest in state.project.quests.values():
+        required = [
+            *_as_infos(quest.available_info),
+            *_as_infos(quest.taken_info),
+        ]
+        for source, infos in produced.items():
+            if source == quest.id:
+                continue
+            for info in required:
+                if info and info in infos:
+                    links.append((source, quest.id, info))
+    return links
+
+
+def refresh_map(
+    tags: dict[str, int] | None, state: StudioState | None
+) -> None:
+    """Пересоздаёт карту сюжета из read-only ``quest_card``.
+
+    Args:
+        tags (dict[str, int] | None): Теги панели.
+        state (StudioState | None): Состояние редактора.
+    """
+    state = state or _ACTIVE_STATE
+    if state is None:
+        return
+    tags = tags or _ACTIVE_TAGS or {}
     container = tags.get("map_container")
     if not container or not dpg.does_item_exist(container):
         return
@@ -2637,6 +3009,17 @@ def refresh_map(tags: dict[str, int], state: StudioState) -> None:
         f"отрядов: {len(state.project.squads)}",
         parent=container,
     )
+    links = _quest_map_links(state)
+    dpg.add_text(
+        "Связи: "
+        + (
+            ", ".join(f"{a}→{b} ({info})" for a, b, info in links)
+            or "нет"
+        ),
+        parent=container,
+        color=(150, 190, 240),
+        wrap=_px(900),
+    )
     dpg.add_separator(parent=container)
     if not state.project.quests:
         dpg.add_text(
@@ -2646,15 +3029,62 @@ def refresh_map(tags: dict[str, int], state: StudioState) -> None:
         )
         return
     for quest_id, quest in state.project.quests.items():
+        kind = "Warfare" if quest.requires_warfare else (
+            "Story" if quest.is_storyline else "Freeplay"
+        )
+        if _MAP_FILTER not in ("Все", kind):
+            continue
+        color = {
+            "Warfare": (235, 130, 130),
+            "Story": (120, 210, 130),
+            "Freeplay": (220, 200, 120),
+        }.get(kind, (220, 220, 220))
         with dpg.collapsing_header(
             label=(
                 f"{quest_id} — "
                 f"{quest.title_ru or quest.title_en or 'без названия'}"
             ),
+            tag=f"{QUEST_CARD_PREFIX}{quest_id}",
             parent=container,
+            default_open=True,
         ):
-            dpg.add_text(f"Этапов: {len(quest.stages)}")
+            dpg.add_text(
+                f"{kind} · этапов: {len(quest.stages)}",
+                color=color,
+            )
+            dpg.add_text(
+                f"available_info: {', '.join(_as_infos(quest.available_info)) or '—'}"
+            )
+            dpg.add_text(
+                f"complete_info: {', '.join(_as_infos(quest.complete_info)) or '—'}"
+            )
             for stage_id, stage in quest.stages.items():
                 dpg.add_text(
                     f"  {stage_id}. {stage.title_ru or stage.title_en or '—'}"
                 )
+            dpg.add_button(
+                label="Открыть квест",
+                user_data=quest_id,
+                callback=_on_open_quest_from_map,
+            )
+
+
+def _on_open_quest_from_map(
+    sender: int | str, app_data: Any, user_data: Any
+) -> None:
+    """Переключает активный квест по двойному клику/кнопке карты.
+
+    Args:
+        sender (int | str): Тег кнопки.
+        app_data (Any): Данные Dear PyGui.
+        user_data (Any): ID квеста.
+    """
+    state = _ACTIVE_STATE
+    if state is None or not user_data:
+        return
+    quest_id = str(user_data)
+    if quest_id in state.project.quests:
+        state.active_quest = quest_id
+        state.active_tab = quest_id
+        state.graph_revision += 1
+        state.notify()

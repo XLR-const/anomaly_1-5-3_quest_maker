@@ -400,6 +400,10 @@ class TestProjectFormat(unittest.TestCase):
                     "settings",
                     "quest_graphs",
                     "info_portions",
+                    "free_dialog_ids",
+                    "chapter_sources",
+                    "auto_en",
+                    "graph_format_version",
                 },
             )
             document = load_project(path)

@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import json
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -134,6 +136,8 @@ class TestFullCoverage(unittest.TestCase):
             node for node in graph["nodes"] if node["type"] == NODE_SQUAD_CARD
         ]
         self.assertEqual(len(cards), 1)
+        for field in CustomSquad.model_fields:
+            self.assertIn(field, cards[0]["data"])
         self.assertEqual(cards[0]["data"]["story_id"], "relay_story_squad")
         self.assertEqual(
             cards[0]["data"]["death_infos"],
@@ -200,6 +204,8 @@ class TestFullCoverage(unittest.TestCase):
             node for node in graph["nodes"] if node["type"] == NODE_NPC_CARD
         ]
         self.assertEqual(len(cards), 1)
+        for field in CustomNpc.model_fields:
+            self.assertIn(field, cards[0]["data"])
         self.assertEqual(cards[0]["data"]["story_id"], "custom_guide_story")
         compiled, _dialogs = compile_quest_graph(
             "guide_q", graph, project.quests["guide_q"]
@@ -272,6 +278,73 @@ class TestFullCoverage(unittest.TestCase):
         duplicate = first.model_copy(deep=True)
         with self.assertRaises(ValueError):
             ModProject.merge(first, duplicate)
+
+        from aqm.validation import MergeValidator, ValidationReport
+        from desktop_app.state import StudioState
+
+        report = ValidationReport()
+        MergeValidator(report).validate_chapters(
+            [first, duplicate], target_slug="chapter"
+        )
+        codes = {str(issue.code) for issue in report.sorted()}
+        self.assertIn("MERGE-ID-001", codes)
+
+        state = StudioState(ModProject(name="Merge"))
+        state.add_chapter_source(first, path="chapter1.py")
+        state.add_chapter_source(second, path="chapter2.py")
+        state.merge_chapters("chapter")
+        ns_codes = {issue.code for issue in state.merge_issues}
+        self.assertIn("MERGE-NS-001", ns_codes)
+
+    def test_free_dialog_roundtrip(self) -> None:
+        """Свободный диалог, настройки и главы переживают .aqmproj."""
+        from desktop_app.project_io import load_project, save_project
+
+        quest = Quest(
+            id="fd_q",
+            stages={0: Stage(id=0, title_ru="Этап", title_en="Stage")},
+        )
+        free = _dialog("free_chat", None, "")
+        project = ModProject(
+            name="Free Roundtrip",
+            quests={"fd_q": quest},
+            dialogs={"free_chat": free},
+            required_mods=["Anomaly"],
+        )
+        from desktop_app.state import StudioState
+
+        state = StudioState(project)
+        state.add_chapter_source(second_chapter := ModProject(name="C2"), path="c2.py")
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "free.aqmproj"
+            save_project(
+                path,
+                project,
+                free_dialog_ids=state.free_dialog_ids,
+                chapter_sources=state.chapter_sources,
+                auto_en=False,
+                extra={"custom_unknown_key": {"keep": True}},
+            )
+            payload = json.loads(path.read_text(encoding="utf-8"))
+            self.assertEqual(payload["graph_format_version"], 2)
+            document = load_project(path)
+            self.assertIn("free_chat", document.free_dialog_ids)
+            self.assertFalse(document.auto_en)
+            self.assertEqual(
+                document.chapter_sources[0]["path"], "c2.py"
+            )
+            self.assertEqual(
+                document.extra["custom_unknown_key"], {"keep": True}
+            )
+            dialogue = document.project.dialogs["free_chat"]
+            self.assertIsNone(dialogue.task_id)
+            self.assertFalse(
+                any(
+                    "free_chat" in quest.dialog_ids
+                    for quest in document.project.quests.values()
+                )
+            )
+        self.assertIsNotNone(second_chapter)
 
 
 if __name__ == "__main__":

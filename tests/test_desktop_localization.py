@@ -10,7 +10,14 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from aqm import Dialog, ModProject, Phrase, Quest, Stage  # noqa: E402
+from aqm import (  # noqa: E402
+    CustomNpc,
+    Dialog,
+    ModProject,
+    Phrase,
+    Quest,
+    Stage,
+)
 from desktop_app.state import StudioState  # noqa: E402
 
 
@@ -129,6 +136,37 @@ class TestLocalization(unittest.TestCase):
         self.assertEqual(
             restored.dialogs["q_take"].phrases[1].text_en, "Existing answer"
         )
+
+    def test_npc_name_en_preserved(self) -> None:
+        """EN-имя NPC не затирается русским текстом формы."""
+        project = _project()
+        project.npcs["guide"] = CustomNpc(
+            id="guide",
+            faction="stalker",
+            template_npc_id="template",
+            name_ru="Проводник",
+            name_en="Guide",
+        )
+        state = StudioState(project)
+        state.normalize_localization()
+        self.assertEqual(state.project.npcs["guide"].name_en, "Guide")
+
+    def test_map_titles_en_preserved(self) -> None:
+        """EN-заголовки квестов карты остаются в модели и коде."""
+        project = _project()
+        state = StudioState(project)
+        state.update_graph_node(
+            next(
+                node["id"]
+                for node in state.quest_graph("q")["nodes"]
+                if node["type"] == "quest_root"
+            ),
+            title_ru="Новое русское имя",
+        )
+        self.assertEqual(
+            state.project.quests["q"].title_en, "Existing title"
+        )
+        self.assertIn("Existing title", state.live_python_code)
 
     def test_auto_en_disabled_keeps_empty(self) -> None:
         """При ``auto_en=False`` пустой EN не заполняется генератором."""

@@ -16,6 +16,10 @@ import dearpygui.dearpygui as dpg
 
 from desktop_app.state import StudioState
 
+#: Теги блока рисков наград и строк замечаний.
+REWARD_RISKS_TAG = "studio_reward_risks"
+ISSUE_ROW_PREFIX = "studio_issue_row::"
+
 #: Цвета уровней замечаний.
 _SEVERITY_COLORS: dict[str, tuple[int, int, int]] = {
     "error": (240, 110, 110),
@@ -85,46 +89,13 @@ def build(
             callback=lambda: _call(actions, "build_current"),
         )
         dpg.add_separator()
-        dpg.add_text("Настройки мода", color=(150, 190, 240))
-        with dpg.table(
-            header_row=False,
-            policy=dpg.mvTable_SizingStretchProp,
-        ):
-            dpg.add_table_column()
-            dpg.add_table_column(width_stretch=True)
-            with dpg.table_row():
-                dpg.add_text("name")
-                dpg.add_input_text(
-                    tag="setting_name",
-                    default_value=str(state.settings.get("name", "")),
-                    width=-1,
-                    on_enter=True,
-                    callback=lambda _s, value: state.set_setting(
-                        "name", value
-                    ),
-                )
-            with dpg.table_row():
-                dpg.add_text("mod_slug")
-                dpg.add_input_text(
-                    tag="setting_mod_slug",
-                    default_value=str(state.settings.get("mod_slug", "")),
-                    width=-1,
-                    on_enter=True,
-                    callback=lambda _s, value: state.set_setting(
-                        "mod_slug", value
-                    ),
-                )
-            with dpg.table_row():
-                dpg.add_text("author")
-                dpg.add_input_text(
-                    tag="setting_author",
-                    default_value=str(state.settings.get("author", "")),
-                    width=-1,
-                    on_enter=True,
-                    callback=lambda _s, value: state.set_setting(
-                        "author", value
-                    ),
-                )
+        dpg.add_text("Риски наград", color=(150, 190, 240))
+        tags["reward_risks"] = dpg.add_child_window(
+            tag=REWARD_RISKS_TAG,
+            height=96,
+            width=-1,
+            border=True,
+        )
         tags["status_text"] = dpg.add_text(
             "Готово. Проверка и сборка запускаются только кнопками.",
             color=(150, 150, 150),
@@ -136,7 +107,7 @@ def build(
         with dpg.tab_bar():
             with dpg.tab(label="Валидация"):
                 tags["issues_table"] = dpg.add_table(
-                    header_row=True,
+                    header_row=False,
                     row_background=True,
                     borders_innerH=True,
                     borders_innerV=True,
@@ -152,6 +123,64 @@ def build(
                 )
         refresh(tags, state)
     return tags
+
+
+def _on_issue_click(
+    sender: int | str, app_data: Any, user_data: Any
+) -> None:
+    """Фокусирует узел графа по клику на замечание ``R2``.
+
+    Args:
+        sender (int | str): Тег кнопки.
+        app_data (Any): Данные Dear PyGui.
+        user_data (Any): ``target_id`` замечания.
+    """
+    if not user_data:
+        return
+    node_id = str(user_data)
+    from desktop_app.panels import center_canvas
+
+    try:
+        center_canvas.focus_node(None, node_id)
+    except Exception:  # noqa: BLE001 - холст может быть не построен
+        pass
+
+
+def _refresh_reward_risks(
+    tags: dict[str, int], state: StudioState
+) -> None:
+    """Показывает ``find_phrase_reward_conflicts`` в блоке рисков.
+
+    Args:
+        tags (dict[str, int]): Теги панели.
+        state (StudioState): Состояние редактора.
+    """
+    container = tags.get("reward_risks") or REWARD_RISKS_TAG
+    if not dpg.does_item_exist(container):
+        return
+    dpg.delete_item(container, children_only=True)
+    try:
+        from aqm.core.models import find_phrase_reward_conflicts
+
+        conflicts = list(find_phrase_reward_conflicts(state.project))
+    except Exception as exc:  # noqa: BLE001 - блок не должен ломать UI
+        dpg.add_text(
+            f"Проверка недоступна: {exc}",
+            parent=container,
+            color=(240, 200, 100),
+            wrap=340,
+        )
+        return
+    if not conflicts:
+        dpg.add_text(
+            "Конфликтов наград не найдено.",
+            parent=container,
+            color=(150, 150, 150),
+        )
+        return
+    for conflict in conflicts:
+        dpg.add_text(f"! {conflict}", parent=container, wrap=340,
+                     color=(240, 200, 100))
 
 
 def _set_output_dir(state: StudioState, value: str) -> None:
@@ -175,7 +204,11 @@ def refresh(tags: dict[str, int], state: StudioState) -> None:
     table = tags.get("issues_table")
     if table and dpg.does_item_exist(table):
         dpg.delete_item(table, children_only=True)
+        for column in ("", "Уровень", "Код", "Объект", "Сообщение",
+                       "Подсказка"):
+            dpg.add_table_column(parent=table, label=column)
         with dpg.table_row(parent=table):
+            dpg.add_text("→")
             dpg.add_text("Уровень")
             dpg.add_text("Код")
             dpg.add_text("Объект")
@@ -186,11 +219,19 @@ def refresh(tags: dict[str, int], state: StudioState) -> None:
                 dpg.add_text("—")
                 dpg.add_text("—")
                 dpg.add_text("—")
+                dpg.add_text("—")
                 dpg.add_text("Замечаний нет.")
                 dpg.add_text("—")
         else:
-            for issue in state.issues:
+            for index, issue in enumerate(state.issues):
                 with dpg.table_row(parent=table):
+                    dpg.add_button(
+                        label="→",
+                        tag=f"{ISSUE_ROW_PREFIX}{index}",
+                        small=True,
+                        user_data=issue.target_id,
+                        callback=_on_issue_click,
+                    )
                     dpg.add_text(
                         issue.severity,
                         color=_SEVERITY_COLORS.get(
@@ -201,6 +242,7 @@ def refresh(tags: dict[str, int], state: StudioState) -> None:
                     dpg.add_text(issue.target_id)
                     dpg.add_text(issue.message, wrap=260)
                     dpg.add_text(issue.hint, wrap=260)
+    _refresh_reward_risks(tags, state)
     log = tags.get("build_log")
     if log and dpg.does_item_exist(log):
         dpg.set_value(log, state.build_log)

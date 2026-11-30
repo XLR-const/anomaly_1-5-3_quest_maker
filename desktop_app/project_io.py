@@ -33,7 +33,10 @@ from desktop_app.codegen import (
 from desktop_app.graph_model import normalize_quest_graphs
 
 #: Текущая версия формата ``.aqmproj``.
-AQMPROJ_VERSION = 1
+AQMPROJ_VERSION = 2
+
+#: Версия формата графов, сохраняемая в ``.aqmproj``.
+GRAPH_FORMAT_VERSION = 2
 
 #: Расширение файла проекта.
 AQMPROJ_SUFFIX = ".aqmproj"
@@ -53,6 +56,10 @@ class ProjectDocument:
         search_history (list[dict[str, Any]]): История поиска.
         quest_graphs (dict[str, dict]): Визуальные графы квестов.
         info_portions (list[str]): Инфопоршни проекта.
+        free_dialog_ids (list[str]): ID свободных диалогов.
+        chapter_sources (list[dict]): Главы для слияния.
+        auto_en (bool): Автозаполнение пустых EN из RU.
+        extra (dict[str, Any]): Неизвестные ключи файла (сохраняются).
     """
 
     project: ModProject
@@ -64,6 +71,10 @@ class ProjectDocument:
     search_history: list[dict[str, Any]] = field(default_factory=list)
     quest_graphs: dict[str, dict[str, Any]] = field(default_factory=dict)
     info_portions: list[str] = field(default_factory=list)
+    free_dialog_ids: list[str] = field(default_factory=list)
+    chapter_sources: list[dict[str, Any]] = field(default_factory=list)
+    auto_en: bool = True
+    extra: dict[str, Any] = field(default_factory=dict)
 
 
 def _ensure_suffix(path: str | Path, suffix: str) -> Path:
@@ -119,6 +130,10 @@ def build_project_payload(
     search_history: list[dict[str, Any]] | None = None,
     quest_graphs: dict[str, Any] | None = None,
     info_portions: list[str] | None = None,
+    free_dialog_ids: list[str] | set[str] | None = None,
+    chapter_sources: list[dict[str, Any]] | None = None,
+    auto_en: bool = True,
+    extra: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Собирает JSON-совместимый словарь проекта.
 
@@ -131,6 +146,10 @@ def build_project_payload(
         search_history (list[dict[str, Any]] | None): История поиска.
         quest_graphs (dict[str, Any] | None): Графы холста по квестам.
         info_portions (list[str] | None): Инфопоршни проекта.
+        free_dialog_ids (list[str] | set[str] | None): Свободные диалоги.
+        chapter_sources (list[dict] | None): Главы слияния.
+        auto_en (bool): Автозаполнение пустых EN из RU.
+        extra (dict[str, Any] | None): Неизвестные ключи для сохранения.
 
     Returns:
         dict[str, Any]: Данные для записи в ``.aqmproj``.
@@ -139,7 +158,7 @@ def build_project_payload(
         normalized_palette = default_palette(project)
     else:
         normalized_palette = normalize_palette(palette)
-    return {
+    payload: dict[str, Any] = {
         "version": AQMPROJ_VERSION,
         "python_script": (
             python_script
@@ -160,7 +179,23 @@ def build_project_payload(
             for value in (info_portions or [])
             if str(value).strip()
         ],
+        "free_dialog_ids": sorted(
+            {
+                str(value)
+                for value in (free_dialog_ids or [])
+                if str(value).strip()
+            }
+        ),
+        "chapter_sources": [
+            dict(item) for item in (chapter_sources or []) if isinstance(item, dict)
+        ],
+        "auto_en": bool(auto_en),
+        "graph_format_version": GRAPH_FORMAT_VERSION,
     }
+    if extra:
+        for key, value in extra.items():
+            payload.setdefault(key, value)
+    return payload
 
 
 def save_project(
@@ -172,6 +207,10 @@ def save_project(
     search_history: list[dict[str, Any]] | None = None,
     quest_graphs: dict[str, Any] | None = None,
     info_portions: list[str] | None = None,
+    free_dialog_ids: list[str] | set[str] | None = None,
+    chapter_sources: list[dict[str, Any]] | None = None,
+    auto_en: bool = True,
+    extra: dict[str, Any] | None = None,
 ) -> Path:
     """Сохраняет проект в файл ``.aqmproj``.
 
@@ -185,6 +224,10 @@ def save_project(
         search_history (list[dict[str, Any]] | None): История поиска.
         quest_graphs (dict[str, Any] | None): Графы холста по квестам.
         info_portions (list[str] | None): Инфопоршни проекта.
+        free_dialog_ids (list[str] | set[str] | None): Свободные диалоги.
+        chapter_sources (list[dict] | None): Главы слияния.
+        auto_en (bool): Автозаполнение пустых EN из RU.
+        extra (dict[str, Any] | None): Неизвестные ключи для сохранения.
 
     Returns:
         Path: Фактический путь записанного файла.
@@ -202,6 +245,10 @@ def save_project(
         search_history=search_history,
         quest_graphs=quest_graphs,
         info_portions=info_portions,
+        free_dialog_ids=free_dialog_ids,
+        chapter_sources=chapter_sources,
+        auto_en=auto_en,
+        extra=extra,
     )
     target.write_text(
         json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
@@ -324,6 +371,23 @@ def load_project(path: str | Path) -> ProjectDocument:
     project = project_from_script_source(script, filename=str(source))
     settings = payload.get("settings")
     history = payload.get("search_history")
+    known_keys = {
+        "version",
+        "python_script",
+        "palette",
+        "node_positions",
+        "search_history",
+        "settings",
+        "quest_graphs",
+        "info_portions",
+        "free_dialog_ids",
+        "chapter_sources",
+        "auto_en",
+        "graph_format_version",
+    }
+    extra = {
+        key: value for key, value in payload.items() if key not in known_keys
+    }
     return ProjectDocument(
         project=project,
         palette=normalize_palette(payload.get("palette")),
@@ -344,4 +408,16 @@ def load_project(path: str | Path) -> ProjectDocument:
             for value in (payload.get("info_portions") or [])
             if str(value).strip()
         ],
+        free_dialog_ids=[
+            str(value).strip()
+            for value in (payload.get("free_dialog_ids") or [])
+            if str(value).strip()
+        ],
+        chapter_sources=[
+            dict(item)
+            for item in (payload.get("chapter_sources") or [])
+            if isinstance(item, dict)
+        ],
+        auto_en=bool(payload.get("auto_en", True)),
+        extra=extra,
     )

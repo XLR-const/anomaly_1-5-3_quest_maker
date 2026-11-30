@@ -20,11 +20,33 @@ from typing import Any
 
 import dearpygui.dearpygui as dpg
 
-from desktop_app.state import StudioState
+from desktop_app.state import (
+    CODE_TAB,
+    FREE_TAB,
+    MAP_TAB,
+    MERGE_TAB,
+    NEW_QUEST_TAB,
+    REF_TAB,
+    StudioState,
+)
 from desktop_app.theme import get_dpi_scale
 
-MAP_TAB = "Карта всего сюжета"
-NEW_QUEST_TAB = "+ Новый квест"
+#: Теги формы P1 «Свойства проекта».
+MODAL_PROJECT_SETTINGS = "studio_modal_project_settings"
+SETTING_NAME = "studio_setting_name"
+SETTING_MOD_SLUG = "studio_setting_mod_slug"
+SETTING_AUTHOR = "studio_setting_author"
+SETTING_SLUG_FROM_NAME = "studio_setting_slug_from_name"
+REQUIRED_MODS_INPUT = "studio_required_mods_input"
+REQUIRED_MODS_ADD = "studio_required_mods_add"
+REQUIRED_MODS_LIST = "studio_required_mods_list"
+
+#: Теги вкладки D3 «Главы и слияние».
+MERGE_LIST = "studio_merge_list"
+MERGE_ADD = "studio_merge_add"
+MERGE_TABLE = "studio_merge_table"
+MERGE_STATUS = "studio_merge_status"
+MERGE_OPEN = "studio_merge_open"
 
 #: Шаг ручного масштабирования шрифта в меню «Вид».
 FONT_SCALE_STEP = 0.1
@@ -230,6 +252,59 @@ def refresh_tabs(
                 parent=tab_tag,
                 wrap=_px(900),
             )
+            with dpg.group(horizontal=True, parent=tab_tag):
+                dpg.add_button(
+                    label="Свойства проекта",
+                    callback=lambda: _open_project_settings(state),
+                )
+                dpg.add_button(
+                    label="Открыть карту",
+                    callback=lambda: _call(actions, "show_home"),
+                )
+        elif label == FREE_TAB:
+            free = [
+                str(key)
+                for key, dialog in state.project.dialogs.items()
+                if dialog.task_id is None
+            ]
+            dpg.add_text(
+                f"Свободных диалогов: {len(free)}",
+                parent=tab_tag,
+            )
+            dpg.add_text(
+                "Не входят в Quest.dialog_ids; карточки — на вкладке "
+                "«Свободные диалоги» центра.",
+                parent=tab_tag,
+                color=(150, 150, 150),
+                wrap=_px(900),
+            )
+            dpg.add_button(
+                label="+ Свободный диалог",
+                parent=tab_tag,
+                callback=lambda: _add_free_dialog(state, actions),
+            )
+        elif label == REF_TAB:
+            dpg.add_text(
+                f"NPC: {len(state.project.npcs)} · "
+                f"отряды: {len(state.project.squads)}",
+                parent=tab_tag,
+            )
+            dpg.add_text(
+                "Полные карточки — на вкладке «Справочники» центра.",
+                parent=tab_tag,
+                color=(150, 150, 150),
+            )
+        elif label == MERGE_TAB:
+            _build_merge_tab(tab_tag, state, actions)
+        elif label == CODE_TAB:
+            dpg.add_input_text(
+                parent=tab_tag,
+                multiline=True,
+                readonly=True,
+                width=-1,
+                height=_px(220),
+                default_value=state.live_python_code,
+            )
         elif label == NEW_QUEST_TAB:
             dpg.add_text(
                 "Создание нового квеста с автоматическим ID.",
@@ -326,13 +401,416 @@ def _on_tab_selected(
         state (StudioState): Состояние редактора.
         actions (Any): Колбэки приложения.
     """
-    if _label_from_selection(state, sender, app_data) != NEW_QUEST_TAB:
+    label = _label_from_selection(state, sender, app_data)
+    if label != NEW_QUEST_TAB:
+        if label:
+            state.active_tab = label
+            if label in state.project.quests:
+                state.active_quest = label
         return
     _open_new_quest_modal(state, actions)
     previous = state.active_tab
     previous_tag = state.tab_tags.get(previous) or state.tab_tags.get(MAP_TAB)
     if previous_tag is not None and dpg.does_item_exist(previous_tag):
         dpg.set_value(sender, previous_tag)
+
+
+def _add_free_dialog(state: StudioState, actions: Any = None) -> None:
+    """Создаёт свободный диалог из верхней панели.
+
+    Args:
+        state (StudioState): Состояние редактора.
+        actions (Any): Колбэки приложения.
+    """
+    try:
+        state.add_free_dialog()
+    except ValueError:
+        return
+    refresh_tabs(TOP_TAB_BAR, state, actions)
+
+
+def _refresh_required_mods(state: StudioState) -> None:
+    """Пересоздаёт список ``required_mods`` в P1.
+
+    Args:
+        state (StudioState): Состояние редактора.
+    """
+    if not dpg.does_item_exist(REQUIRED_MODS_LIST):
+        return
+    dpg.delete_item(REQUIRED_MODS_LIST, children_only=True)
+    mods = list(state.settings.get("required_mods") or [])
+    if not mods:
+        dpg.add_text(
+            "Список пуст.", parent=REQUIRED_MODS_LIST,
+            color=(140, 140, 140)
+        )
+        return
+    for mod in mods:
+        with dpg.group(horizontal=True, parent=REQUIRED_MODS_LIST):
+            dpg.add_text(str(mod), wrap=_px(360))
+            dpg.add_button(
+                label="X",
+                width=_px(26),
+                small=True,
+                user_data=str(mod),
+                callback=_on_remove_required_mod,
+            )
+
+
+def _on_add_required_mod(
+    sender: int | str, app_data: Any, user_data: Any
+) -> None:
+    """Добавляет обязательный мод из поля P1.
+
+    Args:
+        sender (int | str): Тег кнопки.
+        app_data (Any): Данные Dear PyGui.
+        user_data (Any): Состояние редактора.
+    """
+    state = user_data if isinstance(user_data, StudioState) else None
+    if state is None or not dpg.does_item_exist(REQUIRED_MODS_INPUT):
+        return
+    value = str(dpg.get_value(REQUIRED_MODS_INPUT) or "").strip()
+    if state.add_required_mod(value):
+        dpg.set_value(REQUIRED_MODS_INPUT, "")
+    _refresh_required_mods(state)
+
+
+def _on_remove_required_mod(
+    sender: int | str, app_data: Any, user_data: Any
+) -> None:
+    """Удаляет обязательный мод из P1.
+
+    Args:
+        sender (int | str): Тег кнопки.
+        app_data (Any): Данные Dear PyGui.
+        user_data (Any): Имя мода.
+    """
+    state = _ACTIVE_SETTINGS_STATE
+    if state is None or not user_data:
+        return
+    state.remove_required_mod(str(user_data))
+    _refresh_required_mods(state)
+
+
+def _slug_from_name(state: StudioState) -> None:
+    """Создаёт ``mod_slug`` из имени проекта.
+
+    Args:
+        state (StudioState): Состояние редактора.
+    """
+    name = str(dpg.get_value(SETTING_NAME) or "").strip()
+    slug = "".join(
+        char.lower() if char.isalnum() else "_" for char in name
+    ).strip("_")
+    while "__" in slug:
+        slug = slug.replace("__", "_")
+    dpg.set_value(SETTING_MOD_SLUG, slug)
+
+
+def _apply_project_settings(state: StudioState) -> None:
+    """Переносит поля P1 в модель проекта.
+
+    Args:
+        state (StudioState): Состояние редактора.
+    """
+    state.set_project_settings("name", dpg.get_value(SETTING_NAME))
+    state.set_project_settings(
+        "mod_slug", dpg.get_value(SETTING_MOD_SLUG)
+    )
+    state.set_project_settings("author", dpg.get_value(SETTING_AUTHOR))
+    dpg.configure_item(MODAL_PROJECT_SETTINGS, show=False)
+
+
+_ACTIVE_SETTINGS_STATE: StudioState | None = None
+
+
+def _ensure_project_settings(state: StudioState) -> None:
+    """Лениво создаёт форму P1 «Свойства проекта».
+
+    Args:
+        state (StudioState): Состояние редактора.
+    """
+    if dpg.does_item_exist(MODAL_PROJECT_SETTINGS):
+        return
+    with dpg.window(
+        tag=MODAL_PROJECT_SETTINGS,
+        label="Свойства проекта (P1)",
+        modal=True,
+        show=False,
+        width=_px(540),
+        height=_px(520),
+        no_resize=True,
+    ):
+        dpg.add_text("name")
+        dpg.add_input_text(tag=SETTING_NAME, width=-1)
+        dpg.add_text("mod_slug")
+        with dpg.group(horizontal=True):
+            dpg.add_input_text(tag=SETTING_MOD_SLUG, width=_px(360))
+            dpg.add_button(
+                label="Из имени",
+                tag=SETTING_SLUG_FROM_NAME,
+                callback=lambda: _slug_from_name(state),
+            )
+        dpg.add_text("author")
+        dpg.add_input_text(tag=SETTING_AUTHOR, width=-1)
+        dpg.add_text("required_mods")
+        with dpg.group(horizontal=True):
+            dpg.add_input_text(tag=REQUIRED_MODS_INPUT, width=_px(360))
+            dpg.add_button(
+                label="+ Добавить",
+                tag=REQUIRED_MODS_ADD,
+                user_data=state,
+                callback=_on_add_required_mod,
+            )
+        dpg.add_child_window(
+            tag=REQUIRED_MODS_LIST,
+            height=_px(120),
+            width=-1,
+            border=True,
+        )
+        with dpg.group(horizontal=True):
+            dpg.add_button(
+                label="Сохранить",
+                width=_px(150),
+                callback=lambda: _apply_project_settings(state),
+            )
+            dpg.add_button(
+                label="Отмена",
+                width=_px(150),
+                callback=lambda: dpg.configure_item(
+                    MODAL_PROJECT_SETTINGS, show=False
+                ),
+            )
+
+
+def _open_project_settings(state: StudioState) -> None:
+    """Открывает P1 со значениями проекта.
+
+    Args:
+        state (StudioState): Состояние редактора.
+    """
+    global _ACTIVE_SETTINGS_STATE
+    _ACTIVE_SETTINGS_STATE = state
+    _ensure_project_settings(state)
+    dpg.set_value(SETTING_NAME, str(state.settings.get("name", "")))
+    dpg.set_value(
+        SETTING_MOD_SLUG, str(state.settings.get("mod_slug", ""))
+    )
+    dpg.set_value(SETTING_AUTHOR, str(state.settings.get("author", "")))
+    dpg.set_value(REQUIRED_MODS_INPUT, "")
+    _refresh_required_mods(state)
+    dpg.configure_item(MODAL_PROJECT_SETTINGS, show=True)
+
+
+def _build_merge_tab(
+    parent: int | str, state: StudioState, actions: Any = None
+) -> None:
+    """Строит вкладку D3 «Главы и слияние».
+
+    Args:
+        parent (int | str): Тег вкладки.
+        state (StudioState): Состояние редактора.
+        actions (Any): Колбэки приложения.
+    """
+    global _ACTIVE_SETTINGS_STATE
+    _ACTIVE_SETTINGS_STATE = state
+    with dpg.group(horizontal=True, parent=parent):
+        dpg.add_button(
+            label="+ Добавить главу",
+            tag=MERGE_ADD,
+            callback=lambda: _on_add_chapter(state, actions),
+        )
+        dpg.add_button(
+            label="Объединить и проверить",
+            callback=lambda: _on_merge(state, actions),
+        )
+        dpg.add_button(
+            label="Открыть объединённый проект",
+            tag=MERGE_OPEN,
+            callback=lambda: _on_open_merged(state, actions),
+        )
+    dpg.add_child_window(
+        tag=MERGE_LIST,
+        parent=parent,
+        height=_px(160),
+        width=-1,
+        border=True,
+    )
+    _refresh_merge_list(state)
+    dpg.add_text(
+        f"Глав: {len(state.chapter_sources)}",
+        parent=parent,
+        tag=MERGE_STATUS,
+    )
+    dpg.add_child_window(
+        tag=MERGE_TABLE,
+        parent=parent,
+        height=_px(200),
+        width=-1,
+        border=True,
+    )
+    _refresh_merge_table(state)
+
+
+def _refresh_merge_list(state: StudioState) -> None:
+    """Пересоздаёт список глав D3.
+
+    Args:
+        state (StudioState): Состояние редактора.
+    """
+    if not dpg.does_item_exist(MERGE_LIST):
+        return
+    dpg.delete_item(MERGE_LIST, children_only=True)
+    if not state.chapter_sources:
+        dpg.add_text(
+            "Главы не добавлены.",
+            parent=MERGE_LIST,
+            color=(140, 140, 140),
+        )
+        return
+    for index, entry in enumerate(state.chapter_sources):
+        with dpg.group(horizontal=True, parent=MERGE_LIST):
+            dpg.add_text(
+                f"{index + 1}. {entry.get('path') or '—'} · "
+                f"{entry.get('mod_slug') or '—'} · "
+                f"{entry.get('quests', 0)} квестов",
+                wrap=_px(620),
+            )
+            for label, delta in (("↑", -1), ("↓", 1)):
+                dpg.add_button(
+                    label=label,
+                    width=_px(28),
+                    small=True,
+                    user_data=(index, delta),
+                    callback=_on_move_chapter,
+                )
+            dpg.add_button(
+                label="Удалить",
+                width=_px(70),
+                small=True,
+                user_data=index,
+                callback=_on_remove_chapter,
+            )
+
+
+def _refresh_merge_table(state: StudioState) -> None:
+    """Пересоздаёт таблицу ``MergeValidator``.
+
+    Args:
+        state (StudioState): Состояние редактора.
+    """
+    if not dpg.does_item_exist(MERGE_TABLE):
+        return
+    dpg.delete_item(MERGE_TABLE, children_only=True)
+    if not state.merge_issues:
+        dpg.add_text(
+            "Замечаний слияния нет.",
+            parent=MERGE_TABLE,
+            color=(150, 150, 150),
+        )
+        return
+    for issue in state.merge_issues:
+        dpg.add_text(
+            f"[{issue.severity}] {issue.code} {issue.target_id}: "
+            f"{issue.message}",
+            parent=MERGE_TABLE,
+            wrap=_px(900),
+            color=(240, 110, 110)
+            if issue.severity == "error"
+            else (240, 200, 100),
+        )
+
+
+def _on_add_chapter(state: StudioState, actions: Any = None) -> None:
+    """Добавляет текущий проект как главу (или открывает файл).
+
+    Args:
+        state (StudioState): Состояние редактора.
+        actions (Any): Колбэки приложения.
+    """
+    try:
+        state.add_chapter_source(
+            state.project.model_copy(deep=True),
+            path=str(state.project_path or state.project.name),
+            mod_slug=str(state.settings.get("mod_slug") or ""),
+        )
+    except Exception:
+        return
+    _refresh_merge_list(state)
+    _refresh_merge_table(state)
+
+
+def _on_remove_chapter(
+    sender: int | str, app_data: Any, user_data: Any
+) -> None:
+    """Удаляет главу из D3.
+
+    Args:
+        sender (int | str): Тег кнопки.
+        app_data (Any): Данные Dear PyGui.
+        user_data (Any): Индекс.
+    """
+    state = _ACTIVE_SETTINGS_STATE
+    if state is None:
+        return
+    state.remove_chapter_source(int(user_data))
+    _refresh_merge_list(state)
+
+
+def _on_move_chapter(
+    sender: int | str, app_data: Any, user_data: Any
+) -> None:
+    """Меняет порядок глав.
+
+    Args:
+        sender (int | str): Тег кнопки.
+        app_data (Any): Данные Dear PyGui.
+        user_data (Any): ``(index, delta)``.
+    """
+    state = _ACTIVE_SETTINGS_STATE
+    if state is None or not isinstance(user_data, (tuple, list)):
+        return
+    state.move_chapter_source(int(user_data[0]), int(user_data[1]))
+    _refresh_merge_list(state)
+
+
+def _on_merge(state: StudioState, actions: Any = None) -> None:
+    """Объединяет главы и показывает ``MergeValidator``.
+
+    Args:
+        state (StudioState): Состояние редактора.
+        actions (Any): Колбэки приложения.
+    """
+    try:
+        state.merge_chapters()
+    except Exception as exc:  # noqa: BLE001 - ошибка показывается в UI
+        state.merge_issues = [
+            item for item in state.merge_issues
+        ] or []
+        if dpg.does_item_exist(MERGE_STATUS):
+            dpg.set_value(MERGE_STATUS, f"Ошибка слияния: {exc}")
+        return
+    _refresh_merge_table(state)
+    if dpg.does_item_exist(MERGE_STATUS):
+        dpg.set_value(
+            MERGE_STATUS,
+            f"Объединено глав: {len(state.chapter_sources)}; "
+            f"квестов: {len(state.merged_project.quests) if state.merged_project else 0}",
+        )
+
+
+def _on_open_merged(state: StudioState, actions: Any = None) -> None:
+    """Открывает объединённый проект в редакторе.
+
+    Args:
+        state (StudioState): Состояние редактора.
+        actions (Any): Колбэки приложения.
+    """
+    if state.open_merged_project() is None:
+        return
+    _call(actions, "show_home")
+    refresh_tabs(TOP_TAB_BAR, state, actions)
 
 
 # ---------------------------------------------------------------------------
