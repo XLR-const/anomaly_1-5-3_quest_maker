@@ -477,9 +477,13 @@ class StudioApp:
             return
         try:
             project = import_python_script(path)
-            self.state.set_project(project, project_path=None)
+            self.state.set_project(
+                project, project_path=None, auto_layout=True
+            )
             self._rebuild_tabs()
             self._sync_setting_fields()
+            center_canvas.reset_view(self.state)
+            self._refresh_dynamic()
             self.status(f"Импортирован проект из {path}")
         except Exception as exc:  # noqa: BLE001 - ошибка показывается в UI
             self.status(f"Ошибка импорта: {exc}")

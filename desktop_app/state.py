@@ -248,6 +248,11 @@ class StudioState:
             else collect_info_portions(self.project)
         )
         self.graph_revision: int = 0
+        self.canvas_revision: int = 0
+        self.view_revision: int = 0
+        self.selection: set[str] = set()
+        self.selected_node_id: str | None = None
+        self.focus_node_id: str | None = None
         self.live_python_code: str = ""
         self.issues: list[StudioIssue] = []
         self.build_log: str = ""
@@ -1161,7 +1166,32 @@ class StudioState:
             auto_layout_graph(graph)
             self.quest_graphs[quest_id] = graph
         self.graph_revision += 1
+        self.canvas_revision += 1
         self.notify()
+
+    def select_node(self, node_id: str | None) -> None:
+        """Запоминает выбранный узел холста.
+
+        Args:
+            node_id (str | None): ID узла или ``None`` для снятия выбора.
+        """
+        self.selection = {str(node_id)} if node_id else set()
+        self.selected_node_id = str(node_id) if node_id else None
+
+    def focus_node(self, node_id: str | None) -> None:
+        """Помечает узел для фокуса из панели замечаний.
+
+        Args:
+            node_id (str | None): ID узла или ``None``.
+        """
+        self.select_node(node_id)
+        self.focus_node_id = self.selected_node_id
+        self.canvas_revision += 1
+        self.notify()
+
+    def clear_selection(self) -> None:
+        """Снимает выбор узлов холста."""
+        self.select_node(None)
 
     def add_free_dialog(
         self,

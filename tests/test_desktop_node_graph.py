@@ -752,7 +752,7 @@ class TestNodeEditorDpg(unittest.TestCase):
 
     def test_buttons_create_nodes_and_delete_removes_them(self) -> None:
         """Кнопки «+ Этап квеста» и реплик реально создают узлы DPG."""
-        label = "+ Этап квеста"
+        label = "+ Этап"
         button = _find_button(label, "graph_test_window")
         self.assertIsNotNone(button, "Кнопка добавления этапа не найдена")
         callback = dpg.get_item_callback(button)
@@ -824,43 +824,20 @@ class TestNodeEditorDpg(unittest.TestCase):
             restored.dialogs["q_graph_take"].phrases[0].next_phrases, [1, 2]
         )
 
-    def test_zoom_scales_positions_and_resets(self) -> None:
-        """Колёсико/кнопка меняют масштаб, сохраняя базовые координаты."""
+    def test_reset_view_keeps_model_and_recreates_editor(self) -> None:
+        """«Сбросить вид» пересоздаёт editor и раскладывает модель."""
         node_id = self.state.add_graph_node("stage")
         center_canvas.refresh_canvas(self.tags, self.state, force=True)
-        graph_nodes = self.state.quest_graph()["nodes"]
-        base = list(next(n for n in graph_nodes if n["id"] == node_id)["pos"])
-        xs = [float(n["pos"][0]) for n in graph_nodes]
-        ys = [float(n["pos"][1]) for n in graph_nodes]
-        pivot_x = (min(xs) + max(xs)) / 2.0
-        pivot_y = (min(ys) + max(ys)) / 2.0
-        self.assertTrue(dpg.does_item_exist(center_canvas.ZOOM_LABEL_TAG))
-        self.assertEqual(
-            dpg.get_value(center_canvas.ZOOM_LABEL_TAG), "Масштаб: 100%"
+        self.assertTrue(dpg.does_item_exist(center_canvas.NODE_EDITOR_TAG))
+        center_canvas.reset_view(self.state)
+        self.assertTrue(dpg.does_item_exist(center_canvas.NODE_EDITOR_TAG))
+        graph = self.state.quest_graph()
+        self.assertEqual(len(center_canvas._NODE_TAGS), len(graph["nodes"]))
+        self.assertTrue(
+            dpg.does_item_exist(center_canvas.get_node_tag(node_id))
         )
-        center_canvas.set_canvas_zoom(self.state, 1.4)
-        self.assertEqual(center_canvas._CANVAS_ZOOM, 1.4)
-        self.assertEqual(
-            dpg.get_value(center_canvas.ZOOM_LABEL_TAG), "Масштаб: 140%"
-        )
-        position = dpg.get_item_pos(center_canvas.get_node_tag(node_id))
-        self.assertAlmostEqual(
-            position[0], pivot_x + (base[0] - pivot_x) * 1.4, places=1
-        )
-        self.assertAlmostEqual(
-            position[1], pivot_y + (base[1] - pivot_y) * 1.4, places=1
-        )
-        self.assertIn(
-            f"graph_base:q_graph:{node_id}", self.state.node_positions
-        )
-        center_canvas._on_reset_zoom(None, None)
-        self.assertEqual(center_canvas._CANVAS_ZOOM, 1.0)
-        self.assertEqual(
-            dpg.get_value(center_canvas.ZOOM_LABEL_TAG), "Масштаб: 100%"
-        )
-        restored = dpg.get_item_pos(center_canvas.get_node_tag(node_id))
-        self.assertAlmostEqual(restored[0], base[0], places=1)
-        self.assertAlmostEqual(restored[1], base[1], places=1)
+        for node in graph["nodes"]:
+            self.assertEqual(len(node["pos"]), 2)
 
     def test_info_portions_button_adds_and_removes(self) -> None:
         """Секция «Инфопоршни проекта» добавляет и удаляет имена."""
@@ -879,20 +856,18 @@ class TestNodeEditorDpg(unittest.TestCase):
         callback(finder, None, dpg.get_item_user_data(finder))
         self.assertNotIn("pda_new_event", self.state.info_portions)
 
-    def test_middle_drag_moves_all_nodes(self) -> None:
-        """СКМ поверх ноды сдвигает все узлы холста."""
+    def test_auto_layout_keeps_editor_and_pan_handlers_absent(self) -> None:
+        """Авто-раскладка не сбрасывает зум и не использует самодельную камеру."""
         stage_id = self.state.add_graph_node("stage")
         center_canvas.refresh_canvas(self.tags, self.state, force=True)
-        before = dpg.get_item_pos(center_canvas.get_node_tag(stage_id))
-        with patch.object(
-            center_canvas.dpg, "get_mouse_pos", side_effect=[(10, 10), (60, 40)]
-        ), patch.object(center_canvas.dpg, "get_frame_count", return_value=1):
-            center_canvas._on_middle_down(None, None)
-            center_canvas._on_middle_drag(None, None, "canvas")
-        after = dpg.get_item_pos(center_canvas.get_node_tag(stage_id))
-        self.assertAlmostEqual(after[0] - before[0], 50.0, places=1)
-        self.assertAlmostEqual(after[1] - before[1], 30.0, places=1)
-        center_canvas._on_middle_release(None, None)
+        center_canvas.auto_layout_active(self.state)
+        self.assertTrue(dpg.does_item_exist(center_canvas.NODE_EDITOR_TAG))
+        self.assertTrue(
+            dpg.does_item_exist(center_canvas.get_node_tag(stage_id))
+        )
+        self.assertFalse(hasattr(center_canvas, "_on_middle_drag"))
+        self.assertFalse(hasattr(center_canvas, "set_canvas_zoom"))
+        self.assertFalse(hasattr(center_canvas, "CANVAS_WHEEL_REGISTRY"))
 
     def test_palette_refresh_updates_node_combos(self) -> None:
         """Обновление Палитры актуализирует списки выбора внутри узлов."""

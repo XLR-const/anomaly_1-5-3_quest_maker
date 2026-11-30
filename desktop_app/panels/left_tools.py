@@ -22,9 +22,10 @@ from desktop_app.theme import get_dpi_scale
 
 #: Рабочие кнопки добавления узлов и очистки холста.
 NODE_BUTTONS: tuple[tuple[str, str], ...] = (
-    ("stage", "+ Этап квеста"),
-    ("phrase_npc", "+ Реплика NPC"),
-    ("phrase_actor", "+ Реплика Игрока"),
+    ("stage", "+ Этап"),
+    ("dialog", "+ Диалог"),
+    ("phrase", "+ Реплика"),
+    ("condlist", "+ Правило"),
 )
 
 #: Тег кнопки очистки холста активного квеста.
@@ -183,7 +184,7 @@ def build(
                 )
             dpg.add_spacer(height=6)
             dpg.add_button(
-                label="Очистить холст квеста",
+                label="Очистить холст",
                 tag=CLEAR_CANVAS_BUTTON,
                 width=-1,
                 callback=_on_clear_canvas_button,
@@ -333,6 +334,12 @@ def add_node_to_canvas(state: StudioState, kind: str) -> str | None:
     try:
         if kind == "stage":
             node_id = state.add_graph_node("stage")
+        elif kind == "dialog":
+            node_id = state.add_graph_node("dialog")
+        elif kind == "condlist":
+            node_id = state.add_graph_node("condlist")
+        elif kind == "phrase":
+            node_id = state.add_graph_node("phrase", speaker="npc")
         elif kind == "phrase_npc":
             node_id = state.add_graph_node(
                 "phrase", speaker="npc", dialog_role="take"
