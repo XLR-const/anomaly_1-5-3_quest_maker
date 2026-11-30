@@ -15,7 +15,16 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
 
-from aqm import CustomNpc, CustomSquad, ModProject, ModBuilder, Quest, Stage
+from aqm import (
+    CustomNpc,
+    CustomSquad,
+    Dialog,
+    ModBuilder,
+    ModProject,
+    Phrase,
+    Quest,
+    Stage,
+)
 
 from desktop_app.codegen import (
     PALETTE_CATEGORIES,
@@ -24,15 +33,22 @@ from desktop_app.codegen import (
     normalize_palette,
 )
 from desktop_app.graph_model import (
+    NODE_DEFAULTS,
+    NODE_DIALOG,
+    NODE_FREE_DIALOG,
     NODE_PHRASE,
     NODE_QUEST_ROOT,
     NODE_STAGE,
+    NODE_TYPES,
     PIN_IN_PREV,
+    PIN_OUT_DIALOGS,
     PIN_OUT_NEXT,
     PIN_OUT_STAGES,
     ROLE_TAKE,
     apply_graph_to_project,
+    auto_layout_graph,
     collect_info_portions,
+    dialog_node,
     empty_graph,
     graphs_from_project,
     next_link_id,
@@ -175,6 +191,8 @@ class StudioState:
         search_history: list[dict[str, Any]] | None = None,
         quest_graphs: dict[str, Any] | None = None,
         info_portions: list[str] | None = None,
+        free_dialog_ids: set[str] | list[str] | None = None,
+        auto_en: bool = True,
     ) -> None:
         """Создаёт состояние с новым или переданным проектом.
 
@@ -187,8 +205,23 @@ class StudioState:
             search_history (list[dict[str, Any]] | None): История поиска.
             quest_graphs (dict[str, Any] | None): Графы холста по квестам.
             info_portions (list[str] | None): Инфопоршни проекта.
+            free_dialog_ids (set[str] | list[str] | None): ID свободных
+                диалогов, не входящих в ``Quest.dialog_ids``.
+            auto_en (bool): Автозаполнение пустых EN из RU.
         """
         self.project: ModProject = project or ModProject(name="Новый проект")
+        self.auto_en: bool = bool(auto_en)
+        self.free_dialog_ids: set[str] = {
+            str(item)
+            for item in (free_dialog_ids or [])
+            if str(item).strip()
+        }
+        if not self.free_dialog_ids:
+            self.free_dialog_ids = {
+                str(key)
+                for key, dialog in self.project.dialogs.items()
+                if dialog.task_id is None
+            }
         self.palette: dict[str, list[dict[str, Any]]] = (
             normalize_palette(palette)
             if palette is not None
@@ -516,6 +549,9 @@ class StudioState:
         search_history: list[dict[str, Any]] | None = None,
         quest_graphs: dict[str, Any] | None = None,
         info_portions: list[str] | None = None,
+        free_dialog_ids: set[str] | list[str] | None = None,
+        auto_en: bool | None = None,
+        auto_layout: bool = False,
     ) -> None:
         """Загружает новый проект в редактор.
 
@@ -528,8 +564,25 @@ class StudioState:
             search_history (list[dict[str, Any]] | None): История поиска.
             quest_graphs (dict[str, Any] | None): Графы холста по квестам.
             info_portions (list[str] | None): Инфопоршни проекта.
+            free_dialog_ids (set[str] | list[str] | None): ID свободных
+                диалогов.
+            auto_en (bool | None): Автозаполнение пустых EN из RU.
+            auto_layout (bool): Разложить импортированные ``.py``-графы.
         """
         self.project = project
+        self.auto_en = bool(self.auto_en if auto_en is None else auto_en)
+        if free_dialog_ids is None:
+            self.free_dialog_ids = {
+                str(key)
+                for key, dialog in project.dialogs.items()
+                if dialog.task_id is None
+            }
+        else:
+            self.free_dialog_ids = {
+                str(item)
+                for item in free_dialog_ids
+                if str(item).strip()
+            }
         self.palette = (
             normalize_palette(palette)
             if palette is not None
@@ -569,6 +622,8 @@ class StudioState:
         )
         self.issues = []
         self.build_log = ""
+        if auto_layout:
+            self.auto_layout_all()
         self.refresh_code()
 
     def new_project(self) -> ModProject:
@@ -808,8 +863,32 @@ class StudioState:
         except Exception:  # noqa: BLE001 - граф не должен ломать UI
             logger.exception("Не удалось скомпилировать граф квеста.")
             return False
+        self._collect_graph_issues(target)
         self.refresh_code()
         return True
+
+    def _collect_graph_issues(self, quest_id: str) -> None:
+        """Переносит ``GraphIssue`` графа в общий список замечаний.
+
+        Args:
+            quest_id (str): ID квеста.
+        """
+        graph = self.quest_graphs.get(quest_id) or {}
+        known = {(item.code, item.target_id) for item in self.issues}
+        for issue in graph.get("issues") or []:
+            key = (str(issue.code), str(issue.node_id))
+            if key in known:
+                continue
+            known.add(key)
+            self.issues.append(
+                StudioIssue(
+                    severity=str(issue.severity),
+                    code=str(issue.code),
+                    target_id=str(issue.node_id),
+                    message=str(issue.message),
+                    hint=str(issue.hint) or _hint_for(str(issue.code)),
+                )
+            )
 
     def apply_graph_change(self, quest_id: str | None = None) -> bool:
         """Применяет изменение поля узла и обновляет Python-код.
@@ -847,14 +926,19 @@ class StudioState:
         graph = self.quest_graph(target)
         if node_type == NODE_QUEST_ROOT:
             return graph["nodes"][0]["id"]
-        if node_type not in (NODE_STAGE, NODE_PHRASE):
+        if node_type not in NODE_TYPES:
             raise ValueError(f"Неизвестный тип узла: {node_type}")
         node_id = next_node_id(graph, node_type)
         offset = len(graph["nodes"])
-        pos = [420.0, 40.0 + 160.0 * offset]
         if node_type == NODE_STAGE:
-            node = stage_node(node_id, pos)
-        else:
+            node = stage_node(node_id, [420.0, 40.0 + 160.0 * offset])
+        elif node_type in (NODE_DIALOG, NODE_FREE_DIALOG):
+            node = dialog_node(
+                node_id,
+                [820.0, 40.0 + 160.0 * offset],
+                free=node_type == NODE_FREE_DIALOG,
+            )
+        elif node_type == NODE_PHRASE:
             speaker = str(data.pop("speaker", "npc") or "npc")
             data.pop("dialog_role", None)
             npc = str(data.pop("npc", "") or "")
@@ -867,7 +951,11 @@ class StudioState:
                     ),
                     None,
                 )
-                npc = str(((root or {}).get("data") or {}).get("giver_npc") or "")
+                npc = str(
+                    ((root or {}).get("data") or {}).get("giver_npc")
+                    or ((root or {}).get("data") or {}).get("giver_npc_id")
+                    or ""
+                )
             node = phrase_node(
                 node_id,
                 [820.0, 40.0 + 160.0 * offset],
@@ -876,7 +964,19 @@ class StudioState:
                 "",
                 npc,
             )
+        else:
+            defaults = NODE_DEFAULTS.get(node_type, {})
+            node = {
+                "id": node_id,
+                "type": node_type,
+                "pos": [820.0, 40.0 + 160.0 * offset],
+                "data": dict(defaults),
+            }
         node["data"].update({key: value for key, value in data.items()})
+        if node_type == NODE_FREE_DIALOG:
+            node["data"]["task_id"] = None
+            node["data"]["role"] = ""
+            self.free_dialog_ids.add(str(node["data"].get("id") or node_id))
         graph["nodes"].append(node)
         self.graph_revision += 1
         self.recompile_quest_graph(target)
@@ -1048,6 +1148,182 @@ class StudioState:
         node = self._graph_node(target, node_id)
         if node is not None:
             node["pos"] = [float(x), float(y)]
+
+    def auto_layout_all(self) -> None:
+        """Детерминированно раскладывает все графы проекта."""
+        for quest_id, graph in list(self.quest_graphs.items()):
+            if not isinstance(graph, dict):
+                continue
+            auto_layout_graph(graph)
+            self.quest_graphs[quest_id] = graph
+        self.graph_revision += 1
+        self.notify()
+
+    def add_free_dialog(
+        self,
+        quest_id: str | None = None,
+        dialog_id: str | None = None,
+        text_ru: str = "",
+        npc_alias: str = "",
+    ) -> str:
+        """Добавляет свободный диалог вне ``Quest.dialog_ids``.
+
+        Args:
+            quest_id (str | None): Граф, в который добавляется узел.
+            dialog_id (str | None): Желаемый ID диалога.
+            text_ru (str): Текст стартовой реплики актора.
+            npc_alias (str): Алиас NPC-собеседника.
+
+        Returns:
+            str: ID созданного свободного диалога.
+        """
+        target = str(quest_id or self.active_quest or "")
+        if not target:
+            raise ValueError("Активный квест не выбран.")
+        graph = self.quest_graph(target)
+        node_id = next_node_id(graph, NODE_FREE_DIALOG)
+        identifier = str(dialog_id or node_id)
+        node = dialog_node(
+            node_id, [820.0, 40.0 + 160.0 * len(graph["nodes"])], free=True
+        )
+        node["data"].update(
+            {
+                "id": identifier,
+                "npc_alias": str(npc_alias),
+                "task_id": None,
+                "role": "",
+            }
+        )
+        graph["nodes"].append(node)
+        phrase_id = next_node_id(graph, NODE_PHRASE)
+        phrase = phrase_node(
+            phrase_id,
+            [1250.0, 40.0 + 160.0 * len(graph["nodes"])],
+            "actor",
+            ROLE_TAKE,
+            str(text_ru),
+            str(npc_alias),
+        )
+        graph["nodes"].append(phrase)
+        root = next(
+            (
+                item
+                for item in graph["nodes"]
+                if item.get("type") == NODE_QUEST_ROOT
+            ),
+            None,
+        )
+        if root is not None:
+            self.add_graph_link(
+                root["id"], PIN_OUT_DIALOGS, node_id, "in_quest", target
+            )
+        self.add_graph_link(node_id, "out_start", phrase_id, PIN_IN_PREV, target)
+        self.free_dialog_ids.add(identifier)
+        try:
+            self.project.dialogs[identifier] = Dialog(
+                id=identifier,
+                npc_alias=str(npc_alias),
+                task_id=None,
+                role="",
+                phrases={
+                    0: Phrase(
+                        id=0,
+                        text_ru=str(text_ru),
+                        text_en=str(text_ru),
+                    )
+                },
+            )
+        except Exception:  # noqa: BLE001 - узел остаётся редактируемым
+            logger.exception("Не удалось создать свободный диалог.")
+        self.graph_revision += 1
+        self.refresh_code()
+        return identifier
+
+    def delete_free_dialog(self, dialog_id: str) -> bool:
+        """Удаляет свободный диалог и его узлы.
+
+        Args:
+            dialog_id (str): ID диалога или ID узла.
+
+        Returns:
+            bool: ``True``, если диалог удалён.
+        """
+        target = str(self.active_quest or "")
+        removed = False
+        for quest_id, graph in list(self.quest_graphs.items()):
+            nodes = list(graph.get("nodes") or [])
+            node = next(
+                (
+                    item
+                    for item in nodes
+                    if item.get("id") == str(dialog_id)
+                    or (
+                        item.get("type") == NODE_FREE_DIALOG
+                        and str((item.get("data") or {}).get("id"))
+                        == str(dialog_id)
+                    )
+                ),
+                None,
+            )
+            if node is None:
+                continue
+            identifier = str((node.get("data") or {}).get("id") or dialog_id)
+            graph["nodes"] = [
+                item for item in nodes if item.get("id") != node.get("id")
+            ]
+            graph["links"] = [
+                link
+                for link in graph.get("links", [])
+                if link.get("from") != node.get("id")
+                and link.get("to") != node.get("id")
+            ]
+            self.free_dialog_ids.discard(identifier)
+            self.free_dialog_ids.discard(str(dialog_id))
+            dialog = self.project.dialogs.get(identifier)
+            if dialog is not None and dialog.task_id is None:
+                del self.project.dialogs[identifier]
+            removed = True
+        if not removed and str(dialog_id) in self.project.dialogs:
+            dialog = self.project.dialogs[str(dialog_id)]
+            if dialog.task_id is None:
+                del self.project.dialogs[str(dialog_id)]
+                self.free_dialog_ids.discard(str(dialog_id))
+                removed = True
+        if removed:
+            self.graph_revision += 1
+            self.refresh_code()
+        return removed
+
+    def normalize_localization(self) -> int:
+        """Заполняет пустые EN из RU, не трогая непустой перевод.
+
+        Returns:
+            int: Количество заполненных полей.
+        """
+        filled = 0
+
+        def fill(owner: Any, ru_key: str, en_key: str) -> None:
+            nonlocal filled
+            ru = getattr(owner, ru_key, None)
+            en = getattr(owner, en_key, None)
+            if ru and not en:
+                setattr(owner, en_key, str(ru))
+                filled += 1
+
+        for quest in self.project.quests.values():
+            fill(quest, "title_ru", "title_en")
+            fill(quest, "descr_ru", "descr_en")
+            for stage in quest.stages.values():
+                fill(stage, "title_ru", "title_en")
+                fill(stage, "descr_ru", "descr_en")
+                for variant in stage.descr_variants:
+                    fill(variant, "text_ru", "text_en")
+        for dialog in self.project.dialogs.values():
+            for phrase in dialog.phrases.values():
+                fill(phrase, "text_ru", "text_en")
+        for npc in self.project.npcs.values():
+            fill(npc, "name_ru", "name_en")
+        return filled
 
     # ------------------------------------------------------------------
     # Валидация и сборка — только по кнопкам

@@ -309,6 +309,384 @@ class TestGraphModel(unittest.TestCase):
         self.assertEqual(errors, [])
 
 
+class TestLosslessNodeGraph(unittest.TestCase):
+    """Проверяет lossless-импорт и компиляцию всех полей ``aqm``."""
+
+    def _project(self, **quest_fields: Any) -> ModProject:
+        """Собирает проект с одним квестом и диалогом из фраз."""
+        from aqm import Dialog, Phrase, Quest, Stage
+
+        phrases = quest_fields.pop("phrases", None)
+        stages = quest_fields.pop("stages", None) or {
+            0: Stage(id=0, title_ru="Этап", title_en="Stage")
+        }
+        dialog = Dialog(
+            id="q_take",
+            npc_alias="npc_q",
+            task_id="q",
+            role="take",
+            phrases=phrases
+            or {
+                0: Phrase(id=0, text_ru="Вопрос", text_en="Question"),
+                1: Phrase(id=1, text_ru="Ответ", text_en="Answer"),
+            },
+        )
+        quest = Quest(
+            id="q",
+            title_ru="Квест",
+            title_en="Quest",
+            stages=stages,
+            dialog_id="q_take",
+            dialog_ids=["q_take"],
+            **quest_fields,
+        )
+        return ModProject(
+            name="Lossless", quests={"q": quest}, dialogs={"q_take": dialog}
+        )
+
+    def _roundtrip(self, project: ModProject) -> tuple[Any, dict[str, Any]]:
+        """Импортирует проект в граф и компилирует обратно."""
+        from desktop_app.graph_model import compile_quest_graph, graphs_from_project
+
+        graph = graphs_from_project(project)["q"]
+        quest, dialogs = compile_quest_graph("q", graph, project.quests["q"])
+        return quest, dialogs
+
+    def test_all_actions_roundtrip(self) -> None:
+        """Все 14 действий сохраняют класс, поля и порядок."""
+        from aqm import (
+            ClearSmart,
+            CompleteTask,
+            GiveInfo,
+            GiveItem,
+            GiveMoney,
+            GiveTask,
+            Phrase,
+            RemoveInfo,
+            RemoveItem,
+            RemoveSquad,
+            SetTarget,
+            SpawnNpcItem,
+            SpawnSquad,
+            TakeItem,
+            TakeMoney,
+        )
+
+        actions = [
+            GiveInfo(info="i1"),
+            RemoveInfo(info="i2"),
+            SpawnSquad(squad_alias="s1", smart_alias="sm1", mode="story"),
+            RemoveSquad(squad_alias="s2"),
+            SetTarget(squad_alias="s3", smart_alias="sm2"),
+            ClearSmart(smart_alias="sm3", faction="army", keep_story_ids=["k"]),
+            SpawnNpcItem(item_alias="it1", target_alias="npc", count=2),
+            GiveItem(item_alias="it2", count=3),
+            RemoveItem(item_alias="it3", count=4),
+            TakeItem(item_alias="it4", count=5),
+            GiveMoney(amount=600),
+            TakeMoney(amount=700),
+            GiveTask(task_id="q"),
+            CompleteTask(task_id="q"),
+        ]
+        project = self._project(
+            phrases={
+                0: Phrase(id=0, text_ru="Вопрос", actions=actions),
+                1: Phrase(id=1, text_ru="Ответ"),
+            }
+        )
+        quest, dialogs = self._roundtrip(project)
+        compiled = dialogs["q_take"].phrases[0].actions
+        self.assertEqual([type(item) for item in compiled], [type(item) for item in actions])
+        self.assertEqual(
+            [item.model_dump() for item in compiled],
+            [item.model_dump() for item in actions],
+        )
+        self.assertEqual(quest.model_dump(), project.quests["q"].model_dump())
+
+    def test_all_conditions_roundtrip(self) -> None:
+        """Пять условий сохраняются в реплике, диалоге и transfer_conditions."""
+        from aqm import (
+            Dialog,
+            DontHasInfo,
+            HasInfo,
+            HasItem,
+            HasMoney,
+            ModProject,
+            Phrase,
+            Quest,
+            SmartOwner,
+            Stage,
+        )
+
+        conditions = [
+            HasInfo(info="i1"),
+            DontHasInfo(info="i2"),
+            HasItem(item_alias="it", count=2),
+            HasMoney(amount=300),
+            SmartOwner(smart_alias="sm", faction="army"),
+        ]
+        project = ModProject(
+            name="Conditions",
+            quests={
+                "q": Quest(
+                    id="q",
+                    stages={0: Stage(id=0, title_ru="Этап", title_en="Stage")},
+                    transfer_conditions={0: {"complete": conditions[:2], "fail": conditions[2:]}},
+                    dialog_id="q_take",
+                    dialog_ids=["q_take"],
+                )
+            },
+            dialogs={
+                "q_take": Dialog(
+                    id="q_take",
+                    task_id="q",
+                    role="take",
+                    preconditions=conditions,
+                    phrases={
+                        0: Phrase(id=0, text_ru="Вопрос", preconditions=conditions),
+                        1: Phrase(id=1, text_ru="Ответ"),
+                    },
+                )
+            },
+        )
+        quest, dialogs = self._roundtrip(project)
+        self.assertEqual(
+            [item.model_dump() for item in dialogs["q_take"].preconditions],
+            [item.model_dump() for item in conditions],
+        )
+        self.assertEqual(
+            [item.model_dump() for item in dialogs["q_take"].phrases[0].preconditions],
+            [item.model_dump() for item in conditions],
+        )
+        transfer = quest.transfer_conditions[0]
+        self.assertEqual(
+            [item.model_dump() for item in transfer["complete"]],
+            [item.model_dump() for item in conditions[:2]],
+        )
+        self.assertEqual(
+            [item.model_dump() for item in transfer["fail"]],
+            [item.model_dump() for item in conditions[2:]],
+        )
+
+    def test_transfer_conditions_complete_and_fail(self) -> None:
+        """``fail`` не теряется и не сортируется."""
+        from aqm import HasInfo, Stage
+
+        project = self._project(
+            transfer_conditions={
+                0: {
+                    "complete": [HasInfo(info="done")],
+                    "fail": [HasInfo(info="dead")],
+                }
+            },
+            stages={0: Stage(id=0, title_ru="Этап", title_en="Stage")},
+        )
+        quest, _dialogs = self._roundtrip(project)
+        self.assertEqual(
+            [item.info for item in quest.transfer_conditions[0]["complete"]],
+            ["done"],
+        )
+        self.assertEqual(
+            [item.info for item in quest.transfer_conditions[0]["fail"]],
+            ["dead"],
+        )
+
+    def test_warfare_capture_and_requires_warfare(self) -> None:
+        """4 поля capture восстанавливаются, конфликт режимов даёт ошибку."""
+        from aqm import SpawnSquad, Stage, WarfareCapture
+        from desktop_app.graph_model import compile_quest_graph, graphs_from_project
+
+        capture = WarfareCapture(
+            smart_alias="smart",
+            enemy_squad_alias="enemy",
+            ally_squad_alias="ally",
+            ally_count=2,
+        )
+        project = self._project(
+            requires_warfare=True,
+            stages={
+                0: Stage(
+                    id=0,
+                    title_ru="Захват",
+                    title_en="Capture",
+                    warfare_capture=capture,
+                    on_start_actions=[
+                        SpawnSquad(
+                            squad_alias="squad",
+                            smart_alias="smart",
+                            mode="story",
+                        )
+                    ],
+                )
+            },
+        )
+        graph = graphs_from_project(project)["q"]
+        quest, _dialogs = compile_quest_graph("q", graph, project.quests["q"])
+        self.assertTrue(quest.requires_warfare)
+        self.assertEqual(
+            quest.stages[0].warfare_capture.model_dump(),
+            capture.model_dump(),
+        )
+        codes = {issue.code for issue in graph.get("issues", [])}
+        self.assertIn("GRAPH-MODE-001", codes)
+
+    def test_extra_condlists_and_fail_on_giver_death(self) -> None:
+        """Condlist-узлы сохраняют порядок, результат и флаг авто-провала."""
+        from aqm import HasInfo, HasItem, QuestCondlist
+        from desktop_app.graph_model import graphs_from_project
+
+        project = self._project(
+            fail_on_giver_death=True,
+            extra_condlists=[
+                QuestCondlist(when=[HasInfo(info="a")], result="complete"),
+                QuestCondlist(when=[HasItem(item_alias="it")], result="fail"),
+            ],
+        )
+        graph = graphs_from_project(project)["q"]
+        nodes = [node for node in graph["nodes"] if node["type"] == "condlist"]
+        self.assertEqual([node["data"]["index"] for node in nodes], [0, 1])
+        quest, _dialogs = self._roundtrip(project)
+        self.assertTrue(quest.fail_on_giver_death)
+        self.assertEqual(
+            [item.result for item in quest.extra_condlists],
+            ["complete", "fail"],
+        )
+        self.assertEqual(
+            [item.when[0].type for item in quest.extra_condlists],
+            ["has_info", "has_item"],
+        )
+
+    def test_descr_and_target_variants(self) -> None:
+        """Варианты описания/цели сохраняют порядок и RU/EN."""
+        from aqm import (
+            DescrVariant,
+            HasInfo,
+            HasMoney,
+            Stage,
+            TargetVariant,
+        )
+
+        project = self._project(
+            stages={
+                0: Stage(
+                    id=0,
+                    title_ru="Этап",
+                    title_en="Stage",
+                    descr_variants=[
+                        DescrVariant(
+                            when=[HasInfo(info="a")],
+                            text_ru="Первый",
+                            text_en="First",
+                        ),
+                        DescrVariant(
+                            when=[HasInfo(info="b")],
+                            text_ru="Второй",
+                            text_en="Second",
+                        ),
+                    ],
+                    target_variants=[
+                        TargetVariant(when=[HasMoney(amount=10)], value="one"),
+                        TargetVariant(when=[HasMoney(amount=20)], value="two"),
+                    ],
+                )
+            }
+        )
+        quest, _dialogs = self._roundtrip(project)
+        stage = quest.stages[0]
+        self.assertEqual(
+            [(item.text_ru, item.text_en) for item in stage.descr_variants],
+            [("Первый", "First"), ("Второй", "Second")],
+        )
+        self.assertEqual(
+            [item.value for item in stage.target_variants], ["one", "two"]
+        )
+
+    def test_cleanup_and_gates(self) -> None:
+        """Поля доступности, очистки и возврата не теряются."""
+        project = self._project(
+            taken_info="taken",
+            complete_info="complete",
+            cleanup_infos=["tmp1", "tmp2"],
+            available_info="available",
+            done_info="done",
+            requires_faction="army",
+            return_to_giver_stage=0,
+        )
+        quest, _dialogs = self._roundtrip(project)
+        self.assertEqual(quest.taken_info, "taken")
+        self.assertEqual(quest.complete_info, "complete")
+        self.assertEqual(quest.cleanup_infos, ["tmp1", "tmp2"])
+        self.assertEqual(quest.available_info, "available")
+        self.assertEqual(quest.done_info, "done")
+        self.assertEqual(quest.requires_faction, "army")
+        self.assertEqual(quest.return_to_giver_stage, 0)
+
+    def test_stage_order_cycle_and_orphan(self) -> None:
+        """Цикл и сирота дают предсказуемые GraphIssue."""
+        from desktop_app.graph_model import (
+            PIN_IN_PREV,
+            PIN_OUT_NEXT,
+            PIN_OUT_STAGES,
+            _stage_order,
+            root_node,
+            stage_node,
+        )
+
+        root = root_node()
+        first = stage_node("s1")
+        second = stage_node("s2")
+        orphan = stage_node("s3")
+        graph = {
+            "nodes": [root, first, second, orphan],
+            "links": [
+                {"id": "l1", "from": "root", "from_pin": PIN_OUT_STAGES, "to": "s1", "to_pin": PIN_IN_PREV},
+                {"id": "l2", "from": "s1", "from_pin": PIN_OUT_NEXT, "to": "s2", "to_pin": PIN_IN_PREV},
+                {"id": "l3", "from": "s2", "from_pin": PIN_OUT_NEXT, "to": "s1", "to_pin": PIN_IN_PREV},
+            ],
+        }
+        ordered = _stage_order(graph)
+        codes = {issue.code for issue in graph["issues"]}
+        self.assertIn("GRAPH-STAGE-CYCLE", codes)
+        self.assertIn("GRAPH-STAGE-ORPHAN", codes)
+        self.assertEqual(ordered[-1]["id"], "s3")
+        orphan_issue = next(
+            issue for issue in graph["issues"] if issue.code == "GRAPH-STAGE-ORPHAN"
+        )
+        self.assertEqual(orphan_issue.severity, "warning")
+
+    def test_phrase_parity_and_id_zero(self) -> None:
+        """id=0 не актор и нарушение чётности дают ошибки компиляции."""
+        from desktop_app.graph_model import (
+            PIN_IN_PREV,
+            PIN_IN_QUEST,
+            PIN_OUT_DIALOGS,
+            PIN_OUT_NEXT,
+            PIN_OUT_START,
+            compile_quest_graph,
+            dialog_node,
+            phrase_node,
+            root_node,
+        )
+
+        root = root_node()
+        dialog = dialog_node("d1")
+        dialog["data"].update({"id": "q_take", "task_id": "q", "role": "take"})
+        first = phrase_node("p1", speaker="npc")
+        second = phrase_node("p2", speaker="actor")
+        graph = {
+            "nodes": [root, dialog, first, second],
+            "links": [
+                {"id": "l1", "from": "root", "from_pin": PIN_OUT_DIALOGS, "to": "d1", "to_pin": PIN_IN_QUEST},
+                {"id": "l2", "from": "d1", "from_pin": PIN_OUT_START, "to": "p1", "to_pin": PIN_IN_PREV},
+                {"id": "l3", "from": "p1", "from_pin": PIN_OUT_NEXT, "to": "p2", "to_pin": PIN_IN_PREV},
+            ],
+        }
+        compile_quest_graph("q", graph)
+        codes = {issue.code for issue in graph.get("issues", [])}
+        self.assertIn("GRAPH-PARITY-000", codes)
+        self.assertIn("GRAPH-PARITY-001", codes)
+
+
 def _find_button(label: str, parent: int | str) -> int | None:
     """Рекурсивно ищет кнопку по подписи.
 
