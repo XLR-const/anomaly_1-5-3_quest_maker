@@ -17,7 +17,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from qt_studio.models import DialogDraft, PhraseNode
+from qt_studio.models import DialogDraft, PhraseNode, WorkspaceProject
 from qt_studio.widgets.rule_rows import ActionListWidget, ConditionListWidget
 
 
@@ -35,8 +35,13 @@ class PhraseTreeWidget(QWidget):
 
     changed = Signal()
 
-    def __init__(self, parent: QWidget | None = None) -> None:
+    def __init__(
+        self,
+        parent: QWidget | None = None,
+        workspace: WorkspaceProject | None = None,
+    ) -> None:
         super().__init__(parent)
+        self._workspace = workspace
         self._phrases: list[PhraseNode] = []
         self._loading = False
         self._selected: PhraseNode | None = None
@@ -87,8 +92,12 @@ class PhraseTreeWidget(QWidget):
         self.text_edit.setFixedHeight(78)
         editor_layout.addWidget(self.text_edit)
 
-        self.conditions = ConditionListWidget(editor_card)
-        self.actions = ActionListWidget(editor_card)
+        self.conditions = ConditionListWidget(
+            editor_card, workspace=self._workspace
+        )
+        self.actions = ActionListWidget(
+            editor_card, workspace=self._workspace
+        )
         editor_layout.addWidget(self._section("Условия показа", self.conditions))
         editor_layout.addWidget(self._section("Действия при выборе", self.actions))
         root.addWidget(editor_card, 1)

@@ -18,7 +18,14 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from qt_studio.models import DialogDraft, PhraseNode, QuestDraft, StageDraft
+from qt_studio.models import (
+    DialogDraft,
+    PhraseNode,
+    QuestDraft,
+    StageDraft,
+    WorkspaceProject,
+)
+from qt_studio.widgets.completion import attach_line_completer
 from qt_studio.widgets.phrase_tree import PhraseTreeWidget
 from qt_studio.widgets.rule_rows import ActionListWidget, ConditionListWidget
 
@@ -55,9 +62,15 @@ class SettingsForm(QWidget):
 
     changed = Signal()
 
-    def __init__(self, quest: QuestDraft, parent: QWidget | None = None) -> None:
+    def __init__(
+        self,
+        quest: QuestDraft,
+        parent: QWidget | None = None,
+        workspace: WorkspaceProject | None = None,
+    ) -> None:
         super().__init__(parent)
         self.quest = quest
+        self._workspace = workspace
         self._last_giver = quest.giver_npc
 
         root = QVBoxLayout(self)
@@ -87,6 +100,12 @@ class SettingsForm(QWidget):
         self.money_spin.setSuffix(" RU")
 
         self.item_edit = _line(card, quest.reward_item, "Секция предмета, например wpn_vssk")
+        attach_line_completer(
+            self.giver_edit, ("npcs",), workspace=self._workspace
+        )
+        attach_line_completer(
+            self.item_edit, ("items",), workspace=self._workspace
+        )
         self.item_count = QSpinBox(card)
         self.item_count.setRange(1, 10_000)
         self.item_count.setValue(max(1, quest.reward_item_count))
@@ -157,9 +176,15 @@ class TakeForm(QWidget):
 
     changed = Signal()
 
-    def __init__(self, quest: QuestDraft, parent: QWidget | None = None) -> None:
+    def __init__(
+        self,
+        quest: QuestDraft,
+        parent: QWidget | None = None,
+        workspace: WorkspaceProject | None = None,
+    ) -> None:
         super().__init__(parent)
         self.quest = quest
+        self._workspace = workspace
 
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
@@ -170,7 +195,7 @@ class TakeForm(QWidget):
             "Первая реплика принадлежит Игроку, ответ — NPC. "
             "Действие give_task добавляется автоматически.",
         )
-        self.tree = PhraseTreeWidget(card)
+        self.tree = PhraseTreeWidget(card, workspace=self._workspace)
         self.tree.set_dialog(quest.take_dialog)
         body.addWidget(self.tree)
         root.addWidget(card)
@@ -189,10 +214,12 @@ class StageForm(QWidget):
         stage: StageDraft,
         default_npc: str = "",
         parent: QWidget | None = None,
+        workspace: WorkspaceProject | None = None,
     ) -> None:
         super().__init__(parent)
         self.stage = stage
         self.default_npc = default_npc
+        self._workspace = workspace
         self._dialog_trees: list[PhraseTreeWidget] = []
 
         root = QVBoxLayout(self)
@@ -215,6 +242,11 @@ class StageForm(QWidget):
         self.target_edit = _line(
             task_card, stage.target_alias, "Например: zat_b7 или story id NPC"
         )
+        attach_line_completer(
+            self.target_edit,
+            ("smarts", "npcs", "squads"),
+            workspace=self._workspace,
+        )
         task_form.addRow("Заголовок", self.title_edit)
         task_form.addRow("Описание", self.descr_edit)
         task_form.addRow("Цель / метка", self.target_edit)
@@ -226,7 +258,9 @@ class StageForm(QWidget):
             "События при старте этапа",
             "Действия выполняются один раз при входе в этап.",
         )
-        self.start_actions = ActionListWidget(start_card)
+        self.start_actions = ActionListWidget(
+            start_card, workspace=self._workspace
+        )
         self.start_actions.set_items([dict(item) for item in stage.start_actions])
         start_body.addWidget(self.start_actions)
         root.addWidget(start_card)
@@ -261,7 +295,9 @@ class StageForm(QWidget):
             "Условие перехода на следующий этап",
             "Все условия должны быть истинны. Пустой список — переход без проверки.",
         )
-        self.transition_conditions = ConditionListWidget(transition_card)
+        self.transition_conditions = ConditionListWidget(
+            transition_card, workspace=self._workspace
+        )
         self.transition_conditions.set_items(
             [dict(item) for item in stage.transition_conditions]
         )
@@ -309,13 +345,16 @@ class StageForm(QWidget):
                 dialog.npc_id,
                 "ID профиля NPC; пусто — квестодатель",
             )
+            attach_line_completer(
+                npc_edit, ("npcs",), workspace=self._workspace
+            )
             npc_edit.textChanged.connect(
                 lambda text, current=dialog: self._on_npc_changed(current, text)
             )
             npc_row.addWidget(npc_edit, 1)
             layout.addLayout(npc_row)
 
-            tree = PhraseTreeWidget(page)
+            tree = PhraseTreeWidget(page, workspace=self._workspace)
             tree.set_dialog(dialog)
             tree.changed.connect(self.changed)
             layout.addWidget(tree)

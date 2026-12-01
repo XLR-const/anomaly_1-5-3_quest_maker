@@ -1,0 +1,236 @@
+"""Вкладка «Палитра и Поршни»: сохранённые ассеты и инфопоршни проекта."""
+
+from __future__ import annotations
+
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtWidgets import (
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QListWidget,
+    QListWidgetItem,
+    QPushButton,
+    QScrollArea,
+    QVBoxLayout,
+    QWidget,
+)
+
+from qt_studio.models import (
+    PALETTE_CATEGORIES,
+    PALETTE_CATEGORY_LABELS,
+    WorkspaceProject,
+)
+from qt_studio.widgets.completion import CompletionHub, get_completion_hub
+
+
+class PalettePanel(QWidget):
+    """Четыре секции палитры и отдельный список инфопоршней."""
+
+    changed = Signal()
+
+    def __init__(
+        self,
+        workspace: WorkspaceProject,
+        parent: QWidget | None = None,
+        hub: CompletionHub | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self.workspace = workspace
+        self.hub = hub or get_completion_hub()
+        self.lists: dict[str, QListWidget] = {}
+        self.list_widgets: dict[str, QListWidget] = {}
+
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+
+        scroll = QScrollArea(self)
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.NoFrame)
+        outer.addWidget(scroll, 1)
+
+        content = QWidget(scroll)
+        layout = QVBoxLayout(content)
+        layout.setContentsMargins(10, 10, 10, 10)
+        layout.setSpacing(8)
+        scroll.setWidget(content)
+
+        title = QLabel("Палитра и инфопоршни", content)
+        title.setObjectName("cardTitle")
+        layout.addWidget(title)
+        hint = QLabel(
+            "Элементы палитры попадают в автодополнение полей ID. "
+            "Инфопоршни — в поля условий и действий.",
+            content,
+        )
+        hint.setObjectName("mutedLabel")
+        hint.setWordWrap(True)
+        layout.addWidget(hint)
+
+        for category in PALETTE_CATEGORIES:
+            card = QFrame(content)
+            card.setObjectName("innerCard")
+            card_layout = QVBoxLayout(card)
+            card_layout.setContentsMargins(8, 7, 8, 8)
+            card_layout.setSpacing(4)
+            heading = QLabel(PALETTE_CATEGORY_LABELS[category], card)
+            heading.setObjectName("cardTitle")
+            card_layout.addWidget(heading)
+            list_widget = QListWidget(card)
+            list_widget.setObjectName(f"palette_{category}")
+            list_widget.setMinimumHeight(58)
+            list_widget.setMaximumHeight(110)
+            card_layout.addWidget(list_widget)
+            self.lists[category] = list_widget
+            self.list_widgets[category] = list_widget
+            layout.addWidget(card)
+
+        info_card = QFrame(content)
+        info_card.setObjectName("innerCard")
+        info_layout = QVBoxLayout(info_card)
+        info_layout.setContentsMargins(8, 7, 8, 8)
+        info_layout.setSpacing(5)
+        info_heading = QLabel("Инфопоршни проекта", info_card)
+        info_heading.setObjectName("cardTitle")
+        info_layout.addWidget(info_heading)
+
+        info_row = QHBoxLayout()
+        info_row.setSpacing(5)
+        self.info_edit = QLineEdit(info_card)
+        self.info_edit.setPlaceholderText("Имя инфопоршня, например quest_started")
+        self.info_edit.setClearButtonEnabled(True)
+        self.add_info_button = QPushButton("+ Добавить", info_card)
+        info_row.addWidget(self.info_edit, 1)
+        info_row.addWidget(self.add_info_button)
+        info_layout.addLayout(info_row)
+
+        self.info_list = QListWidget(info_card)
+        self.info_list.setObjectName("infoPortions")
+        self.info_list.setMinimumHeight(90)
+        info_layout.addWidget(self.info_list)
+        layout.addWidget(info_card)
+        layout.addStretch(1)
+
+        self.add_info_button.clicked.connect(self.add_info)
+        self.info_edit.returnPressed.connect(self.add_info)
+        self.category_lists = self.lists
+        self.refresh()
+
+    # ------------------------------------------------------------------
+    # Обновление
+    # ------------------------------------------------------------------
+
+    def _make_row(
+        self, text: str, on_remove
+    ) -> tuple[QWidget, QLabel]:
+        """Создаёт строку списка с подписью и кнопкой удаления."""
+        row = QWidget()
+        row_layout = QHBoxLayout(row)
+        row_layout.setContentsMargins(4, 1, 4, 1)
+        row_layout.setSpacing(4)
+        label = QLabel(text, row)
+        label.setToolTip(text)
+        label.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        remove = QPushButton("X", row)
+        remove.setObjectName("dangerButton")
+        remove.setFixedWidth(28)
+        remove.setToolTip("Удалить из палитры")
+        remove.clicked.connect(on_remove)
+        row_layout.addWidget(label, 1)
+        row_layout.addWidget(remove)
+        return row, label
+
+    def _fill_category(self, category: str) -> None:
+        list_widget = self.lists[category]
+        list_widget.clear()
+        records = list(self.workspace.palette.get(category, []))
+        for index, record in enumerate(records):
+            item_id = str(record.get("id") or "")
+            label = str(record.get("label") or item_id)
+            text = f"{label} ({item_id})"
+            item = QListWidgetItem(text, list_widget)
+            item.setData(Qt.UserRole, dict(record))
+            item.setToolTip(text)
+            row, _label = self._make_row(
+                text,
+                lambda _checked=False, cat=category, idx=index: (
+                    self.remove_palette_item(cat, idx)
+                ),
+            )
+            item.setSizeHint(row.sizeHint())
+            list_widget.setItemWidget(item, row)
+
+    def refresh(self) -> None:
+        """Перерисовывает палитру и инфопоршни из рабочей зоны."""
+        for category in PALETTE_CATEGORIES:
+            self._fill_category(category)
+        self.info_list.clear()
+        for index, info in enumerate(list(self.workspace.info_portions)):
+            item = QListWidgetItem(info, self.info_list)
+            item.setData(Qt.UserRole, info)
+            row, _label = self._make_row(
+                info,
+                lambda _checked=False, idx=index: self.remove_info(idx),
+            )
+            item.setSizeHint(row.sizeHint())
+            self.info_list.setItemWidget(item, row)
+
+    # ------------------------------------------------------------------
+    # Палитра
+    # ------------------------------------------------------------------
+
+    def add_palette_item(
+        self, category: str, item_id: str, label: str = ""
+    ) -> bool:
+        """Добавляет запись в палитру и обновляет подсказки."""
+        added = self.workspace.add_to_palette(category, item_id, label)
+        if added:
+            self.refresh()
+            self.hub.refresh()
+            self.changed.emit()
+        return added
+
+    def remove_palette_item(self, category: str, index: int) -> bool:
+        """Удаляет запись палитры по индексу."""
+        removed = self.workspace.remove_from_palette(category, index)
+        if removed:
+            self.refresh()
+            self.hub.refresh()
+            self.changed.emit()
+        return removed
+
+    # ------------------------------------------------------------------
+    # Инфопоршни
+    # ------------------------------------------------------------------
+
+    def add_info(self, name: str | None = None) -> bool:
+        """Добавляет инфопоршень (из поля или переданного значения)."""
+        value = self.info_edit.text() if name is None else name
+        added = self.workspace.add_info_portion(value)
+        if added:
+            self.info_edit.clear()
+            self.refresh()
+            self.hub.refresh()
+            self.changed.emit()
+        return added
+
+    def remove_info(self, index: int) -> bool:
+        """Удаляет инфопоршень по индексу."""
+        removed = self.workspace.remove_info_portion(index)
+        if removed:
+            self.refresh()
+            self.hub.refresh()
+            self.changed.emit()
+        return removed
+
+    def add_info_portion(self, name: str) -> bool:
+        """Совместимый псевдоним :meth:`add_info`."""
+        return self.add_info(name)
+
+    def remove_info_portion(self, index: int) -> bool:
+        """Совместимый псевдоним :meth:`remove_info`."""
+        return self.remove_info(index)
+
+
+__all__ = ["PalettePanel"]

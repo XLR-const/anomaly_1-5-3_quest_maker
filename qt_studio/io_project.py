@@ -1,0 +1,266 @@
+"""Сохранение и загрузка рабочей зоны Qt Studio в JSON.
+
+Формат намеренно «плоский»: dataclasses ``qt_studio.models`` сериализуются
+в обычные словари и списки. Это позволяет открыть проект в другом редакторе
+и не привязывает файл состояния к Pydantic-моделям ``aqm``.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+from qt_studio.models import (
+    PALETTE_CATEGORIES,
+    DialogDraft,
+    PhraseNode,
+    QuestDraft,
+    StageDraft,
+    WorkspaceProject,
+)
+
+#: Версия формата файла проекта.
+WORKSPACE_FORMAT_VERSION = 1
+
+
+# ---------------------------------------------------------------------------
+# Dataclass -> dict
+# ---------------------------------------------------------------------------
+
+
+def _phrase_to_dict(node: PhraseNode) -> dict[str, Any]:
+    """Сериализует реплику вместе с её дочерними ветками."""
+    return {
+        "id": node.id,
+        "speaker": node.speaker,
+        "text_ru": node.text_ru,
+        "conditions": [dict(item) for item in node.conditions],
+        "actions": [dict(item) for item in node.actions],
+        "children": [_phrase_to_dict(child) for child in node.children],
+    }
+
+
+def _dialog_to_dict(dialog: DialogDraft) -> dict[str, Any]:
+    """Сериализует черновик диалога."""
+    return {
+        "id": dialog.id,
+        "npc_id": dialog.npc_id,
+        "phrases": [_phrase_to_dict(node) for node in dialog.phrases],
+    }
+
+
+def _stage_to_dict(stage: StageDraft) -> dict[str, Any]:
+    """Сериализует черновик этапа."""
+    return {
+        "id": stage.id,
+        "title_ru": stage.title_ru,
+        "descr_ru": stage.descr_ru,
+        "target_alias": stage.target_alias,
+        "start_actions": [dict(item) for item in stage.start_actions],
+        "dialogs": [_dialog_to_dict(dialog) for dialog in stage.dialogs],
+        "transition_conditions": [
+            dict(item) for item in stage.transition_conditions
+        ],
+    }
+
+
+def _quest_to_dict(quest: QuestDraft) -> dict[str, Any]:
+    """Сериализует черновик квеста."""
+    return {
+        "id": quest.id,
+        "title_ru": quest.title_ru,
+        "descr_ru": quest.descr_ru,
+        "giver_npc": quest.giver_npc,
+        "reward_money": quest.reward_money,
+        "reward_item": quest.reward_item,
+        "reward_item_count": quest.reward_item_count,
+        "is_storyline": quest.is_storyline,
+        "requires_warfare": quest.requires_warfare,
+        "take_dialog": _dialog_to_dict(quest.take_dialog),
+        "stages": [_stage_to_dict(stage) for stage in quest.stages],
+    }
+
+
+def workspace_to_dict(workspace: WorkspaceProject) -> dict[str, Any]:
+    """Возвращает JSON-совместимое представление рабочей зоны."""
+    palette: dict[str, list[dict[str, str]]] = {}
+    for category in PALETTE_CATEGORIES:
+        palette[category] = [
+            {
+                "id": str(record.get("id") or ""),
+                "label": str(record.get("label") or record.get("id") or ""),
+            }
+            for record in (workspace.palette or {}).get(category, [])
+            if str(record.get("id") or "").strip()
+        ]
+    return {
+        "version": WORKSPACE_FORMAT_VERSION,
+        "workspace_name": workspace.workspace_name,
+        "palette": palette,
+        "info_portions": list(workspace.info_portions or []),
+        "quests": [_quest_to_dict(quest) for quest in workspace.quests],
+    }
+
+
+# ---------------------------------------------------------------------------
+# dict -> dataclass
+# ---------------------------------------------------------------------------
+
+
+def _phrase_from_dict(data: dict[str, Any]) -> PhraseNode:
+    """Восстанавливает реплику и её поддерево."""
+    return PhraseNode(
+        id=str(data.get("id") or "p0"),
+        speaker=str(data.get("speaker") or "actor"),
+        text_ru=str(data.get("text_ru") or ""),
+        conditions=[
+            dict(item) for item in data.get("conditions") or [] if isinstance(item, dict)
+        ],
+        actions=[
+            dict(item) for item in data.get("actions") or [] if isinstance(item, dict)
+        ],
+        children=[
+            _phrase_from_dict(child)
+            for child in data.get("children") or []
+            if isinstance(child, dict)
+        ],
+    )
+
+
+def _dialog_from_dict(data: dict[str, Any]) -> DialogDraft:
+    """Восстанавливает черновик диалога."""
+    phrases = [
+        _phrase_from_dict(item)
+        for item in data.get("phrases") or []
+        if isinstance(item, dict)
+    ]
+    return DialogDraft(
+        id=str(data.get("id") or "dialog"),
+        npc_id=str(data.get("npc_id") or ""),
+        phrases=phrases,
+    )
+
+
+def _stage_from_dict(data: dict[str, Any]) -> StageDraft:
+    """Восстанавливает черновик этапа."""
+    return StageDraft(
+        id=str(data.get("id") or "s1"),
+        title_ru=str(data.get("title_ru") or ""),
+        descr_ru=str(data.get("descr_ru") or ""),
+        target_alias=str(data.get("target_alias") or ""),
+        start_actions=[
+            dict(item)
+            for item in data.get("start_actions") or []
+            if isinstance(item, dict)
+        ],
+        dialogs=[
+            _dialog_from_dict(item)
+            for item in data.get("dialogs") or []
+            if isinstance(item, dict)
+        ],
+        transition_conditions=[
+            dict(item)
+            for item in data.get("transition_conditions") or []
+            if isinstance(item, dict)
+        ],
+    )
+
+
+def _quest_from_dict(data: dict[str, Any]) -> QuestDraft:
+    """Восстанавливает черновик квеста."""
+    take_data = data.get("take_dialog")
+    take_dialog = (
+        _dialog_from_dict(take_data)
+        if isinstance(take_data, dict)
+        else DialogDraft(id="take")
+    )
+    stages = [
+        _stage_from_dict(item)
+        for item in data.get("stages") or []
+        if isinstance(item, dict)
+    ]
+    return QuestDraft(
+        id=str(data.get("id") or "quest"),
+        title_ru=str(data.get("title_ru") or "Новый квест"),
+        descr_ru=str(data.get("descr_ru") or ""),
+        giver_npc=str(data.get("giver_npc") or ""),
+        reward_money=int(data.get("reward_money") or 0),
+        reward_item=str(data.get("reward_item") or ""),
+        reward_item_count=int(data.get("reward_item_count") or 1),
+        is_storyline=bool(data.get("is_storyline", True)),
+        requires_warfare=bool(data.get("requires_warfare", False)),
+        take_dialog=take_dialog,
+        stages=stages,
+    )
+
+
+def workspace_from_dict(data: dict[str, Any]) -> WorkspaceProject:
+    """Восстанавливает рабочую зону из словаря."""
+    palette_data = data.get("palette") or {}
+    palette: dict[str, list[dict[str, str]]] = {}
+    if isinstance(palette_data, dict):
+        for category in PALETTE_CATEGORIES:
+            records = palette_data.get(category) or []
+            palette[category] = [
+                {
+                    "id": str(record.get("id") or ""),
+                    "label": str(
+                        record.get("label") or record.get("id") or ""
+                    ),
+                }
+                for record in records
+                if isinstance(record, dict)
+                and str(record.get("id") or "").strip()
+            ]
+
+    quests = [
+        _quest_from_dict(item)
+        for item in data.get("quests") or []
+        if isinstance(item, dict)
+    ]
+    info_portions = [
+        str(item) for item in data.get("info_portions") or [] if str(item).strip()
+    ]
+    return WorkspaceProject(
+        workspace_name=str(data.get("workspace_name") or "my_story_mod"),
+        quests=quests,
+        palette=palette,
+        info_portions=info_portions,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Публичные функции
+# ---------------------------------------------------------------------------
+
+
+def save_workspace_json(workspace: WorkspaceProject, path: str | Path) -> Path:
+    """Сохраняет рабочую зону в JSON (UTF-8, без ASCII-escape кириллицы)."""
+    target = Path(path)
+    if target.parent and not target.parent.exists():
+        target.parent.mkdir(parents=True, exist_ok=True)
+    payload = workspace_to_dict(workspace)
+    target.write_text(
+        json.dumps(payload, ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
+    return target
+
+
+def load_workspace_json(path: str | Path) -> WorkspaceProject:
+    """Загружает рабочую зону из JSON, созданного :func:`save_workspace_json`."""
+    source = Path(path)
+    data = json.loads(source.read_text(encoding="utf-8"))
+    if not isinstance(data, dict):
+        raise ValueError("Файл проекта должен содержать JSON-объект.")
+    return workspace_from_dict(data)
+
+
+__all__ = [
+    "WORKSPACE_FORMAT_VERSION",
+    "load_workspace_json",
+    "save_workspace_json",
+    "workspace_from_dict",
+    "workspace_to_dict",
+]

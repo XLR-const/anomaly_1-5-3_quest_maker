@@ -23,6 +23,9 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from qt_studio.models import WorkspaceProject
+from qt_studio.widgets.completion import attach_line_completer
+
 # (человекочитаемая подпись, type из API)
 CONDITION_TYPES: list[tuple[str, str]] = [
     ("Есть инфопоршень", "has_info"),
@@ -113,6 +116,29 @@ ACTION_FIELDS: dict[str, list[FieldSpec]] = {
     "remove_squad": [("squad_alias", "ID отряда", "text", "")],
 }
 
+#: Источники автодополнения для полей ввода (тип правила, поле).
+FIELD_COMPLETION_CATEGORIES: dict[tuple[str, str], tuple[str, ...]] = {
+    ("has_info", "info"): ("info_portions",),
+    ("dont_has_info", "info"): ("info_portions",),
+    ("has_item", "item_alias"): ("items",),
+    ("smart_owner", "smart_alias"): ("smarts",),
+    ("squad_dead", "squad_id"): ("squads",),
+    ("squad_dead", "death_info"): ("info_portions",),
+    ("give_info", "info"): ("info_portions",),
+    ("remove_info", "info"): ("info_portions",),
+    ("give_item", "item_alias"): ("items",),
+    ("remove_item", "item_alias"): ("items",),
+    ("take_item", "item_alias"): ("items",),
+    ("spawn_squad", "squad_alias"): ("squads",),
+    ("spawn_squad", "smart_alias"): ("smarts",),
+    ("clear_smart", "smart_alias"): ("smarts",),
+    ("spawn_npc_item", "item_alias"): ("items",),
+    ("spawn_npc_item", "target_alias"): ("smarts", "npcs", "squads"),
+    ("set_target", "squad_alias"): ("squads",),
+    ("set_target", "smart_alias"): ("smarts",),
+    ("remove_squad", "squad_alias"): ("squads",),
+}
+
 
 class _RuleRowBase(QFrame):
     """Общая строка: выбор типа, поля выбранного типа и кнопка удаления."""
@@ -125,11 +151,13 @@ class _RuleRowBase(QFrame):
         types: list[tuple[str, str]],
         fields: dict[str, list[FieldSpec]],
         parent: QWidget | None = None,
+        workspace: WorkspaceProject | None = None,
     ) -> None:
         super().__init__(parent)
         self.setObjectName("ruleRow")
         self._types = types
         self._field_specs = fields
+        self._workspace = workspace
         self._editors: dict[str, QWidget] = {}
         self._pages: dict[str, QWidget] = {}
         self._loading = False
@@ -168,6 +196,13 @@ class _RuleRowBase(QFrame):
                 caption_label.setObjectName("fieldCaption")
                 editor = self._make_editor(kind, default, page)
                 self._editors[f"{type_name}.{field_name}"] = editor
+                completion = FIELD_COMPLETION_CATEGORIES.get(
+                    (type_name, field_name)
+                )
+                if completion and isinstance(editor, QLineEdit):
+                    attach_line_completer(
+                        editor, completion, workspace=self._workspace
+                    )
                 page_layout.addWidget(caption_label)
                 page_layout.addWidget(editor, 1)
             page_layout.addStretch(1)
@@ -296,16 +331,28 @@ class _RuleRowBase(QFrame):
 class ConditionRuleRow(_RuleRowBase):
     """Строка условия с полями из ``docs/API_v2.md``."""
 
-    def __init__(self, parent: QWidget | None = None) -> None:
-        super().__init__(CONDITION_TYPES, CONDITION_FIELDS, parent)
+    def __init__(
+        self,
+        parent: QWidget | None = None,
+        workspace: WorkspaceProject | None = None,
+    ) -> None:
+        super().__init__(
+            CONDITION_TYPES, CONDITION_FIELDS, parent, workspace=workspace
+        )
         self._connect_editors()
 
 
 class ActionRuleRow(_RuleRowBase):
     """Строка действия с полями из ``docs/API_v2.md``."""
 
-    def __init__(self, parent: QWidget | None = None) -> None:
-        super().__init__(ACTION_TYPES, ACTION_FIELDS, parent)
+    def __init__(
+        self,
+        parent: QWidget | None = None,
+        workspace: WorkspaceProject | None = None,
+    ) -> None:
+        super().__init__(
+            ACTION_TYPES, ACTION_FIELDS, parent, workspace=workspace
+        )
         self._connect_editors()
 
 
@@ -319,9 +366,11 @@ class _RuleListBase(QWidget):
         row_factory,
         add_label: str,
         parent: QWidget | None = None,
+        workspace: WorkspaceProject | None = None,
     ) -> None:
         super().__init__(parent)
         self._row_factory = row_factory
+        self._workspace = workspace
         self._rows: list[_RuleRowBase] = []
         self._loading = False
 
@@ -347,7 +396,7 @@ class _RuleListBase(QWidget):
 
     def add_row(self, data: dict[str, Any] | None = None, emit: bool = True):
         """Добавляет строку; при ``emit=False`` сигнал не испускается."""
-        row = self._row_factory(self)
+        row = self._row_factory(self, workspace=self._workspace)
         row.set_data(data or {})
         row.changed.connect(self._on_row_changed)
         row.remove_requested.connect(self._remove_row)
@@ -391,17 +440,33 @@ class _RuleListBase(QWidget):
 class ConditionListWidget(_RuleListBase):
     """Список контекстных условий."""
 
-    def __init__(self, parent: QWidget | None = None) -> None:
+    def __init__(
+        self,
+        parent: QWidget | None = None,
+        workspace: WorkspaceProject | None = None,
+    ) -> None:
         super().__init__(
-            ConditionRuleRow, "+ Добавить условие", parent
+            ConditionRuleRow,
+            "+ Добавить условие",
+            parent,
+            workspace=workspace,
         )
 
 
 class ActionListWidget(_RuleListBase):
     """Список контекстных действий."""
 
-    def __init__(self, parent: QWidget | None = None) -> None:
-        super().__init__(ActionRuleRow, "+ Добавить действие", parent)
+    def __init__(
+        self,
+        parent: QWidget | None = None,
+        workspace: WorkspaceProject | None = None,
+    ) -> None:
+        super().__init__(
+            ActionRuleRow,
+            "+ Добавить действие",
+            parent,
+            workspace=workspace,
+        )
 
 
 __all__ = [
@@ -413,4 +478,5 @@ __all__ = [
     "CONDITION_TYPES",
     "ConditionListWidget",
     "ConditionRuleRow",
+    "FIELD_COMPLETION_CATEGORIES",
 ]

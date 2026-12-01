@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -16,6 +17,10 @@ if str(PROJECT_ROOT) not in sys.path:
 from aqm import ModProject, SpawnSquad  # noqa: E402
 from aqm.core.validator import ProjectValidator as ModValidator  # noqa: E402
 from qt_studio.compiler import build_mod_project, generate_python_code  # noqa: E402
+from qt_studio.io_project import (  # noqa: E402
+    load_workspace_json,
+    save_workspace_json,
+)
 from qt_studio.models import (  # noqa: E402
     DialogDraft,
     PhraseNode,
@@ -251,6 +256,124 @@ class QtStudioWindowTests(unittest.TestCase):
         self.assertEqual(form.dialog_tabs.count(), 1)
         form.remove_dialog()
         self.assertEqual(stage.dialogs, [])
+
+
+class RightPanelAndPersistenceTests(unittest.TestCase):
+    """Поиск по БД, палитра, инфопоршни, JSON и сборка gamedata."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        from PySide6.QtWidgets import QApplication
+
+        cls.app = QApplication.instance() or QApplication([])
+
+    def test_database_search_and_palette_add(self) -> None:
+        from qt_studio.widgets.db_search import DatabaseSearchWidget
+        from qt_studio.widgets.palette_panel import PalettePanel
+
+        workspace = make_default_workspace("search_mod")
+        search = DatabaseSearchWidget(workspace)
+        palette = PalettePanel(workspace)
+        try:
+            self.assertIsNotNone(search.db)
+            ak_results = search.search("ак")
+            self.assertTrue(ak_results, "Поиск «ак» не нашёл ни одного ассета")
+            self.assertGreater(search.results_table.rowCount(), 0)
+            self.assertTrue(search.add_result_to_palette(0))
+
+            kordon_results = search.search("кордон")
+            self.assertTrue(
+                kordon_results, "Поиск «кордон» не нашёл ни одного ассета"
+            )
+            self.assertTrue(search.add_result_to_palette(0))
+
+            total = sum(len(items) for items in workspace.palette.values())
+            self.assertGreaterEqual(total, 2)
+            palette.refresh()
+            self.assertEqual(
+                total, sum(widget.count() for widget in palette.lists.values())
+            )
+        finally:
+            search.close()
+
+    def test_palette_info_portions_add_and_remove(self) -> None:
+        from qt_studio.widgets.palette_panel import PalettePanel
+
+        workspace = make_default_workspace("palette_mod")
+        panel = PalettePanel(workspace)
+        self.assertTrue(panel.add_info("quest_started"))
+        self.assertTrue(panel.add_info("quest_done"))
+        self.assertEqual(
+            workspace.info_portions, ["quest_started", "quest_done"]
+        )
+        self.assertEqual(panel.info_list.count(), 2)
+
+        self.assertTrue(panel.remove_info(0))
+        self.assertEqual(workspace.info_portions, ["quest_done"])
+        self.assertEqual(panel.info_list.count(), 1)
+
+        self.assertTrue(panel.add_palette_item("smarts", "zat_b7", "Затон"))
+        self.assertEqual(workspace.palette["smarts"][0]["id"], "zat_b7")
+        self.assertTrue(panel.remove_palette_item("smarts", 0))
+        self.assertEqual(workspace.palette["smarts"], [])
+
+    def test_workspace_json_roundtrip_with_palette_and_infos(self) -> None:
+        workspace = make_default_workspace("json_mod")
+        workspace.quests[0].title_ru = "Сохранённый квест"
+        workspace.quests[0].stages[0].descr_ru = "Описание после загрузки"
+        workspace.quests[0].take_dialog.phrases[0].text_ru = "Есть работа?"
+        workspace.add_to_palette("items", "itm_pda_common", "ПДА")
+        workspace.add_to_palette("npcs", "esc_2_12_stalker_wolf", "Волк")
+        workspace.add_info_portion("json_mod_started")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "project.json"
+            save_workspace_json(workspace, path)
+            self.assertTrue(path.is_file())
+            loaded = load_workspace_json(path)
+
+        self.assertEqual(loaded.workspace_name, "json_mod")
+        self.assertEqual(loaded.quests[0].title_ru, "Сохранённый квест")
+        self.assertEqual(
+            loaded.quests[0].stages[0].descr_ru, "Описание после загрузки"
+        )
+        self.assertEqual(
+            loaded.quests[0].take_dialog.phrases[0].text_ru, "Есть работа?"
+        )
+        self.assertEqual(loaded.palette["items"][0]["id"], "itm_pda_common")
+        self.assertEqual(loaded.palette["npcs"][0]["label"], "Волк")
+        self.assertEqual(loaded.info_portions, ["json_mod_started"])
+
+    def test_validate_and_build_panel(self) -> None:
+        from qt_studio.widgets.build_panel import BuildPanel
+
+        workspace = make_default_workspace("build_mod")
+        panel = BuildPanel(workspace)
+        with tempfile.TemporaryDirectory() as tmp:
+            panel.output_edit.setText(str(Path(tmp) / "out"))
+            self.assertTrue(panel.run_validation())
+            log = panel.log.toPlainText()
+            self.assertIn("[OK] Ошибок не обнаружено", log)
+
+            self.assertTrue(panel.run_build())
+            log = panel.log.toPlainText()
+            self.assertIn("[OK] Сборка завершена", log)
+            self.assertIsNotNone(panel.last_gamedata_dir)
+            self.assertTrue(panel.last_gamedata_dir.is_dir())
+
+            names = {path.name for path in panel.last_files}
+            self.assertIn("tm_build_mod.ltx", names)
+            self.assertIn("dialogs_build_mod.xml", names)
+            self.assertIn("build_mod_quests.script", names)
+            for relative in (
+                "configs/misc/task/tm_build_mod.ltx",
+                "configs/gameplay/dialogs_build_mod.xml",
+                "scripts/build_mod_quests.script",
+            ):
+                self.assertTrue(
+                    (panel.last_gamedata_dir / relative).is_file(),
+                    f"Не создан файл gamedata/{relative}",
+                )
 
 
 if __name__ == "__main__":

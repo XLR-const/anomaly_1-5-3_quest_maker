@@ -6,6 +6,7 @@ from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import (
     QApplication,
+    QFileDialog,
     QFrame,
     QHBoxLayout,
     QInputDialog,
@@ -25,9 +26,20 @@ from PySide6.QtWidgets import (
 )
 
 from qt_studio.compiler import generate_python_code
-from qt_studio.models import QuestDraft, make_default_workspace
+from qt_studio.io_project import load_workspace_json, save_workspace_json
+from qt_studio.models import (
+    QuestDraft,
+    WorkspaceProject,
+    make_default_workspace,
+)
 from qt_studio.theme import install_wheel_guard
+from qt_studio.widgets.completion import (
+    CompletionHub,
+    get_completion_hub,
+    set_completion_hub,
+)
 from qt_studio.widgets.forms import SettingsForm, StageForm, TakeForm
+from qt_studio.widgets.right_panel import RightStudioPanel
 
 
 class CodePage(QWidget):
@@ -81,13 +93,24 @@ class QuestEditor(QWidget):
 
     changed = Signal()
 
-    def __init__(self, quest: QuestDraft, parent: QWidget | None = None) -> None:
+    def __init__(
+        self,
+        quest: QuestDraft,
+        parent: QWidget | None = None,
+        workspace: WorkspaceProject | None = None,
+        hub: CompletionHub | None = None,
+    ) -> None:
         super().__init__(parent)
         self.quest = quest
+        self.workspace = workspace or WorkspaceProject(
+            workspace_name="", quests=[quest]
+        )
+        self.hub = hub or get_completion_hub()
         self._selected_row = -1
         self._updating_list = False
         self._form: QWidget | None = None
         self._stage_form: StageForm | None = None
+        self.right_panel: RightStudioPanel | None = None
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 4, 0, 0)
@@ -160,45 +183,19 @@ class QuestEditor(QWidget):
         return self.scroll
 
     def _build_right(self) -> QWidget:
-        panel = QFrame(self)
-        panel.setObjectName("sidePanel")
-        panel.setMinimumWidth(270)
-        panel.setMaximumWidth(340)
-        layout = QVBoxLayout(panel)
-        layout.setContentsMargins(14, 12, 14, 14)
-        layout.setSpacing(10)
-
-        title = QLabel("ИНСТРУМЕНТЫ", panel)
-        title.setObjectName("sideTitle")
-        layout.addWidget(title)
-
-        for heading, body in (
-            ("Поиск по БД Anomaly", "скоро"),
-            ("Палитра и поршни", "скоро"),
-            ("Сборка мода", "скоро"),
-        ):
-            card = QFrame(panel)
-            card.setObjectName("innerCard")
-            card_layout = QVBoxLayout(card)
-            card_layout.setContentsMargins(10, 9, 10, 9)
-            card_layout.setSpacing(3)
-            heading_label = QLabel(heading, card)
-            heading_label.setObjectName("cardTitle")
-            body_label = QLabel(body, card)
-            body_label.setObjectName("mutedLabel")
-            card_layout.addWidget(heading_label)
-            card_layout.addWidget(body_label)
-            layout.addWidget(card)
-
-        layout.addStretch(1)
-        hint = QLabel(
-            "MVP: изменения сразу отражаются во вкладке «Код (.py)».",
-            panel,
+        panel = RightStudioPanel(
+            self.workspace, self, hub=self.hub
         )
-        hint.setObjectName("mutedLabel")
-        hint.setWordWrap(True)
-        layout.addWidget(hint)
+        panel.setMinimumWidth(310)
+        panel.setMaximumWidth(430)
+        panel.palette_changed.connect(self._on_palette_changed)
+        self.right_panel = panel
         return panel
+
+    def _on_palette_changed(self) -> None:
+        """Палитра изменилась — обновляем формы и автодополнение."""
+        self.hub.refresh()
+        self._show_row(self._selected_row)
 
     # ------------------------------------------------------------------
     # Список блоков
@@ -266,12 +263,14 @@ class QuestEditor(QWidget):
         holder_layout.setSpacing(0)
 
         if row == 0:
-            form = SettingsForm(self.quest, holder)
+            form = SettingsForm(
+                self.quest, holder, workspace=self.workspace
+            )
             form.changed.connect(self._on_form_changed)
             self._form = form
             holder_layout.addWidget(form)
         elif row == 1:
-            form = TakeForm(self.quest, holder)
+            form = TakeForm(self.quest, holder, workspace=self.workspace)
             form.changed.connect(self._on_form_changed)
             self._form = form
             holder_layout.addWidget(form)
@@ -283,6 +282,7 @@ class QuestEditor(QWidget):
                 self.quest.stages[index],
                 default_npc=self.quest.giver_npc,
                 parent=holder,
+                workspace=self.workspace,
             )
             form.changed.connect(self._on_form_changed)
             self._form = form
@@ -356,6 +356,9 @@ class MainWindow(QMainWindow):
         if app is not None:
             install_wheel_guard(app)
         self.workspace = make_default_workspace()
+        self.completion_hub = set_completion_hub(
+            CompletionHub(self.workspace, self)
+        )
         self.editors: list[QuestEditor] = []
         self._last_valid_tab = 0
         self._building = True
@@ -367,6 +370,7 @@ class MainWindow(QMainWindow):
         root.setContentsMargins(12, 10, 12, 8)
         root.setSpacing(8)
         self.setCentralWidget(central)
+        self._build_menu()
 
         # Верхняя полоска рабочей зоны.
         top = QFrame(central)
@@ -414,6 +418,137 @@ class MainWindow(QMainWindow):
         self.refresh_code()
 
     # ------------------------------------------------------------------
+    # Меню «Файл»
+    # ------------------------------------------------------------------
+
+    def _build_menu(self) -> None:
+        """Создаёт верхнее меню ``Файл``."""
+        file_menu = self.menuBar().addMenu("Файл")
+        self.save_action = file_menu.addAction(
+            "Сохранить проект (.json)..."
+        )
+        self.open_action = file_menu.addAction("Открыть проект (.json)...")
+        self.export_action = file_menu.addAction(
+            "Экспортировать скрипт (.py)..."
+        )
+        self.save_action.triggered.connect(self.save_project_dialog)
+        self.open_action.triggered.connect(self.open_project_dialog)
+        self.export_action.triggered.connect(self.export_script_dialog)
+
+    def save_project_dialog(self) -> None:
+        """Спрашивает путь и сохраняет рабочую зону в JSON."""
+        path, _ = QFileDialog.getSaveFileName(
+            self,
+            "Сохранить проект",
+            f"{self.workspace.workspace_name or 'project'}.json",
+            "JSON (*.json)",
+        )
+        if path:
+            self.save_project_to(path)
+
+    def open_project_dialog(self) -> None:
+        """Спрашивает JSON-файл и загружает рабочую зону."""
+        path, _ = QFileDialog.getOpenFileName(
+            self,
+            "Открыть проект",
+            "",
+            "JSON (*.json)",
+        )
+        if path:
+            self.open_project_from(path)
+
+    def export_script_dialog(self) -> None:
+        """Спрашивает путь и экспортирует Python-скрипт проекта."""
+        path, _ = QFileDialog.getSaveFileName(
+            self,
+            "Экспортировать скрипт",
+            f"{self.workspace.workspace_name or 'project'}.py",
+            "Python (*.py)",
+        )
+        if path:
+            self.export_script_to(path)
+
+    def save_project_to(self, path: str) -> bool:
+        """Сохраняет рабочую зону по указанному пути."""
+        try:
+            target = save_workspace_json(self.workspace, path)
+        except Exception as exc:  # noqa: BLE001
+            QMessageBox.critical(self, "Сохранение", str(exc))
+            return False
+        self.statusBar().showMessage(f"Проект сохранён: {target}", 5000)
+        return True
+
+    def open_project_from(self, path: str) -> bool:
+        """Загружает рабочую зону из JSON и перестраивает окно."""
+        try:
+            workspace = load_workspace_json(path)
+        except Exception as exc:  # noqa: BLE001
+            QMessageBox.critical(self, "Открытие проекта", str(exc))
+            return False
+        self.set_workspace(workspace)
+        self.statusBar().showMessage(f"Проект открыт: {path}", 5000)
+        return True
+
+    def export_script_to(self, path: str) -> bool:
+        """Записывает сгенерированный Python-скрипт в файл."""
+        try:
+            from pathlib import Path
+
+            target = Path(path)
+            target.write_text(
+                generate_python_code(self.workspace), encoding="utf-8"
+            )
+        except Exception as exc:  # noqa: BLE001
+            QMessageBox.critical(self, "Экспорт", str(exc))
+            return False
+        self.statusBar().showMessage(f"Скрипт экспортирован: {target}", 5000)
+        return True
+
+    def set_workspace(self, workspace: WorkspaceProject) -> None:
+        """Полностью заменяет рабочую зону и пересоздаёт вкладки квестов."""
+        self._building = True
+        self.tabs.blockSignals(True)
+        try:
+            while self.tabs.count():
+                self.tabs.removeTab(0)
+            for editor in list(self.editors):
+                if editor.right_panel is not None:
+                    editor.right_panel.close_databases()
+                self.stack.removeWidget(editor)
+                editor.deleteLater()
+            self.editors.clear()
+
+            self.workspace = workspace
+            self.workspace_edit.blockSignals(True)
+            self.workspace_edit.setText(workspace.workspace_name)
+            self.workspace_edit.blockSignals(False)
+            self.completion_hub.set_workspace(workspace)
+
+            self._tabs_ready = False
+            for quest in workspace.quests:
+                self._append_quest_page(quest)
+            self.tabs.addTab("+")
+            if self.stack.indexOf(self.code_page) < 0:
+                self.stack.addWidget(self.code_page)
+            self.tabs.addTab("Код (.py)")
+            self._tabs_ready = True
+            self._last_valid_tab = 0
+            self.tabs.setCurrentIndex(0)
+            self.stack.setCurrentIndex(0)
+        finally:
+            self.tabs.blockSignals(False)
+            self._building = False
+        self.refresh_code()
+
+    @property
+    def right_panel(self) -> RightStudioPanel | None:
+        """Правая панель текущего редактора квеста."""
+        if not self.editors:
+            return None
+        index = min(max(self.tabs.currentIndex(), 0), len(self.editors) - 1)
+        return self.editors[index].right_panel
+
+    # ------------------------------------------------------------------
     # Вкладки
     # ------------------------------------------------------------------
 
@@ -428,7 +563,12 @@ class MainWindow(QMainWindow):
         self.stack.setCurrentIndex(0)
 
     def _append_quest_page(self, quest: QuestDraft) -> QuestEditor:
-        editor = QuestEditor(quest, self.stack)
+        editor = QuestEditor(
+            quest,
+            self.stack,
+            workspace=self.workspace,
+            hub=self.completion_hub,
+        )
         editor.changed.connect(self._on_quest_changed)
         code_stack_index = self.stack.indexOf(self.code_page)
         insert_at = (
@@ -538,6 +678,14 @@ class MainWindow(QMainWindow):
                 f"Ошибка компиляции: {exc}", 5000
             )
         self.code_page.set_code(code)
+
+    def closeEvent(self, event) -> None:
+        """Закрывает SQLite-соединения правых панелей."""
+        for editor in self.editors:
+            panel = editor.right_panel
+            if panel is not None:
+                panel.close_databases()
+        super().closeEvent(event)
 
 
 __all__ = ["CodePage", "MainWindow", "QuestEditor"]

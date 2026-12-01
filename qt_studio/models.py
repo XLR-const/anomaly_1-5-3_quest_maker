@@ -15,6 +15,22 @@ from typing import Any
 #: Допустимые значения поля ``PhraseNode.speaker``.
 SPEAKERS = ("actor", "npc")
 
+#: Строгие категории палитры рабочей зоны.
+PALETTE_CATEGORIES = ("smarts", "npcs", "squads", "items")
+
+#: Человекочитаемые подписи категорий палитры.
+PALETTE_CATEGORY_LABELS = {
+    "smarts": "Смарты",
+    "npcs": "NPC",
+    "squads": "Отряды",
+    "items": "Предметы",
+}
+
+
+def _empty_palette() -> dict[str, list[dict[str, str]]]:
+    """Возвращает пустую палитру со всеми четырьмя категориями."""
+    return {category: [] for category in PALETTE_CATEGORIES}
+
 
 def _next_free_id(prefix: str, used: set[str]) -> str:
     """Возвращает первый свободный ID вида ``prefixN``."""
@@ -147,14 +163,82 @@ class QuestDraft:
 
 @dataclass
 class WorkspaceProject:
-    """Рабочая зона: имя папки проекта и набор квестов."""
+    """Рабочая зона: имя папки проекта, квесты, палитра и инфопоршни."""
 
     workspace_name: str
     quests: list[QuestDraft] = field(default_factory=list)
+    palette: dict[str, list[dict[str, str]]] = field(
+        default_factory=_empty_palette
+    )
+    info_portions: list[str] = field(default_factory=list)
 
     def __post_init__(self) -> None:
         if not self.quests:
             self.quests.append(make_default_quest(self.workspace_name))
+        normalized: dict[str, list[dict[str, str]]] = _empty_palette()
+        palette_source = self.palette if isinstance(self.palette, dict) else {}
+        for category, records in palette_source.items():
+            if category not in PALETTE_CATEGORIES:
+                continue
+            for record in records or []:
+                if not isinstance(record, dict):
+                    continue
+                item_id = str(record.get("id") or "").strip()
+                if not item_id:
+                    continue
+                label = str(record.get("label") or item_id).strip() or item_id
+                if any(
+                    existing.get("id") == item_id
+                    for existing in normalized[category]
+                ):
+                    continue
+                normalized[category].append({"id": item_id, "label": label})
+        self.palette = normalized
+
+        unique_infos: list[str] = []
+        for info in self.info_portions or []:
+            value = str(info or "").strip()
+            if value and value not in unique_infos:
+                unique_infos.append(value)
+        self.info_portions = unique_infos
+
+    def add_to_palette(
+        self, category: str, item_id: str, label: str = ""
+    ) -> bool:
+        """Добавляет запись в палитру; возвращает ``True`` при изменении."""
+        if category not in PALETTE_CATEGORIES:
+            raise ValueError(f"Неизвестная категория палитры: {category!r}")
+        value = str(item_id or "").strip()
+        if not value:
+            return False
+        bucket = self.palette.setdefault(category, [])
+        if any(str(record.get("id")) == value for record in bucket):
+            return False
+        bucket.append({"id": value, "label": str(label or value).strip() or value})
+        return True
+
+    def remove_from_palette(self, category: str, index: int) -> bool:
+        """Удаляет запись палитры по индексу."""
+        bucket = self.palette.get(category)
+        if not bucket or not 0 <= index < len(bucket):
+            return False
+        del bucket[index]
+        return True
+
+    def add_info_portion(self, name: str) -> bool:
+        """Добавляет уникальный инфопоршень проекта."""
+        value = str(name or "").strip()
+        if not value or value in self.info_portions:
+            return False
+        self.info_portions.append(value)
+        return True
+
+    def remove_info_portion(self, index: int) -> bool:
+        """Удаляет инфопоршень по индексу."""
+        if not 0 <= index < len(self.info_portions):
+            return False
+        del self.info_portions[index]
+        return True
 
     def next_quest_id(self, title: str) -> str:
         """Подбирает уникальный Lua-совместимый ID для нового квеста."""
@@ -283,6 +367,8 @@ def make_default_workspace(name: str = "my_story_mod") -> WorkspaceProject:
 
 __all__ = [
     "DialogDraft",
+    "PALETTE_CATEGORIES",
+    "PALETTE_CATEGORY_LABELS",
     "PhraseNode",
     "QuestDraft",
     "SPEAKERS",
