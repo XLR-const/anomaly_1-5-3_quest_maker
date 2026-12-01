@@ -13,11 +13,13 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from aqm import ModProject  # noqa: E402
+from aqm import ModProject, SpawnSquad  # noqa: E402
 from aqm.core.validator import ProjectValidator as ModValidator  # noqa: E402
 from qt_studio.compiler import build_mod_project, generate_python_code  # noqa: E402
 from qt_studio.models import (  # noqa: E402
+    DialogDraft,
     PhraseNode,
+    StageDraft,
     make_default_workspace,
 )
 
@@ -38,6 +40,10 @@ class WorkspaceModelTests(unittest.TestCase):
         self.assertEqual(
             quest.take_dialog.phrases[0].children[0].actions[0]["type"],
             "give_task",
+        )
+        self.assertEqual(
+            [dialog.id for dialog in quest.stages[0].dialogs],
+            ["starter_quest_turnin"],
         )
 
     def test_edit_and_reorder_stages(self) -> None:
@@ -79,6 +85,38 @@ class WorkspaceModelTests(unittest.TestCase):
         self.assertEqual(dialog.phrases[1].next_phrases, [2])
         self.assertEqual(dialog.phrases[2].text_ru, "Ветка игрока")
         self.assertTrue(all(key == phrase.id for key, phrase in dialog.phrases.items()))
+
+    def test_squad_death_condition_registers_custom_squad(self) -> None:
+        workspace = make_default_workspace("squad_mod")
+        stage = workspace.quests[0].stages[0]
+        stage.start_actions.append(
+            {
+                "type": "spawn_squad",
+                "squad_alias": "bandit_squad",
+                "smart_alias": "zat_b7",
+            }
+        )
+        stage.transition_conditions.append(
+            {
+                "type": "squad_dead",
+                "squad_id": "bandit_squad",
+                "death_info": "bandits_dead",
+            }
+        )
+
+        project = build_mod_project(workspace)
+        built = project.quests["starter_quest"].stages[0]
+        self.assertIsNotNone(built.target_squad_id)
+        self.assertNotEqual(built.target_squad_id, "bandit_squad")
+        self.assertNotIn("complete", project.quests["starter_quest"].transfer_conditions.get(0, {}))
+
+        squad = project.squads[built.target_squad_id]
+        self.assertEqual(squad.template_squad_id, "bandit_squad")
+        self.assertEqual(squad.death_infos, ["bandits_dead"])
+
+        spawn = built.on_start_actions[0]
+        self.assertIsInstance(spawn, SpawnSquad)
+        self.assertEqual(spawn.squad_alias, built.target_squad_id)
 
     def test_generated_code_executes_and_validates(self) -> None:
         workspace = make_default_workspace("code_mod")
@@ -165,6 +203,54 @@ class QtStudioWindowTests(unittest.TestCase):
         self.assertIsNotNone(branch)
         self.assertEqual(len(dialog.phrases[0].children), 1)
         self.assertEqual(dialog.phrases[0].children[0].speaker, "npc")
+
+    def test_wheel_guard_blocks_closed_combo_and_spin(self) -> None:
+        from PySide6.QtCore import QPoint, QPointF, Qt
+        from PySide6.QtGui import QWheelEvent
+        from PySide6.QtWidgets import QApplication, QComboBox, QSpinBox
+
+        from qt_studio.theme import install_wheel_guard
+
+        install_wheel_guard(self.app)
+
+        def wheel_event() -> QWheelEvent:
+            return QWheelEvent(
+                QPointF(1, 1),
+                QPointF(1, 1),
+                QPoint(0, 0),
+                QPoint(0, 120),
+                Qt.NoButton,
+                Qt.NoModifier,
+                Qt.NoScrollPhase,
+                False,
+            )
+
+        combo = QComboBox()
+        combo.addItems(["a", "b"])
+        combo.setCurrentIndex(0)
+        QApplication.sendEvent(combo, wheel_event())
+        self.assertEqual(combo.currentIndex(), 0)
+
+        spin = QSpinBox()
+        spin.setRange(0, 10)
+        spin.setValue(5)
+        QApplication.sendEvent(spin, wheel_event())
+        self.assertEqual(spin.value(), 5)
+
+    def test_remove_current_stage_dialog(self) -> None:
+        from qt_studio.widgets.forms import StageForm
+
+        stage = StageDraft(
+            id="s1",
+            dialogs=[DialogDraft(id="d1"), DialogDraft(id="d2")],
+        )
+        form = StageForm(stage)
+        form.dialog_tabs.setCurrentIndex(0)
+        form.remove_dialog()
+        self.assertEqual([dialog.id for dialog in stage.dialogs], ["d2"])
+        self.assertEqual(form.dialog_tabs.count(), 1)
+        form.remove_dialog()
+        self.assertEqual(stage.dialogs, [])
 
 
 if __name__ == "__main__":

@@ -26,6 +26,7 @@ from PySide6.QtWidgets import (
 
 from qt_studio.compiler import generate_python_code
 from qt_studio.models import QuestDraft, make_default_workspace
+from qt_studio.theme import install_wheel_guard
 from qt_studio.widgets.forms import SettingsForm, StageForm, TakeForm
 
 
@@ -351,6 +352,9 @@ class MainWindow(QMainWindow):
         super().__init__(parent)
         self.setWindowTitle("Qt Studio — редактор квестов Anomaly 1.5.3")
         self.resize(1440, 900)
+        app = QApplication.instance()
+        if app is not None:
+            install_wheel_guard(app)
         self.workspace = make_default_workspace()
         self.editors: list[QuestEditor] = []
         self._last_valid_tab = 0

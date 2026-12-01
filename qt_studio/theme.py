@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+from PySide6.QtCore import QEvent, QObject
 from PySide6.QtGui import QFont
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QComboBox, QSpinBox
 
 STYLESHEET = """
 QWidget {
@@ -236,6 +237,40 @@ def apply_theme(app: QApplication) -> None:
     """Применяет шрифт и тёмную палитру ко всему приложению."""
     app.setFont(QFont("Segoe UI", 11))
     app.setStyleSheet(STYLESHEET)
+    install_wheel_guard(app)
 
 
-__all__ = ["STYLESHEET", "apply_theme"]
+class WheelGuard(QObject):
+    """Не даёт колесу мыши менять значения закрытых списков и чисел.
+
+    Событие ``QEvent.Wheel`` над нераскрытым ``QComboBox`` или ``QSpinBox``
+    игнорируется и не доходит до виджета, поэтому прокрутка ``QScrollArea``
+    не меняет случайно выбранные действия, условия и числа.
+    """
+
+    def eventFilter(self, obj: QObject, event: QEvent) -> bool:
+        """Фильтрует колесо мыши для списков и числовых полей."""
+        if event.type() == QEvent.Wheel:
+            if isinstance(obj, QComboBox):
+                view = obj.view()
+                if view is None or not view.isVisible():
+                    event.ignore()
+                    return True
+            elif isinstance(obj, QSpinBox):
+                event.ignore()
+                return True
+        return super().eventFilter(obj, event)
+
+
+def install_wheel_guard(app: QApplication) -> WheelGuard:
+    """Устанавливает единственный глобальный ``WheelGuard`` на приложение."""
+    existing = getattr(app, "_qt_studio_wheel_guard", None)
+    if isinstance(existing, WheelGuard):
+        return existing
+    guard = WheelGuard(app)
+    app.installEventFilter(guard)
+    app._qt_studio_wheel_guard = guard
+    return guard
+
+
+__all__ = ["STYLESHEET", "apply_theme", "install_wheel_guard", "WheelGuard"]

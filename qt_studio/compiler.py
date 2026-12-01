@@ -16,6 +16,7 @@ from typing import Any, Iterable
 from aqm import (
     ClearSmart,
     CompleteTask,
+    CustomSquad,
     Dialog,
     DontHasInfo,
     GiveInfo,
@@ -122,10 +123,15 @@ def _condition_from_dict(raw: dict[str, Any]) -> Any | None:
     return None
 
 
-def _action_from_dict(raw: dict[str, Any], quest_id: str) -> Any | None:
+def _action_from_dict(
+    raw: dict[str, Any],
+    quest_id: str,
+    squad_aliases: dict[str, str] | None = None,
+) -> Any | None:
     """Собирает Pydantic-действие; task_id автоматически привязан к квесту."""
     if not isinstance(raw, dict):
         return None
+    aliases = squad_aliases or {}
     kind = _text(raw.get("type"))
     try:
         if kind == "give_task":
@@ -158,7 +164,7 @@ def _action_from_dict(raw: dict[str, Any], quest_id: str) -> Any | None:
             return cls(amount=amount)
 
         if kind == "spawn_squad":
-            squad = _text(raw.get("squad_alias"))
+            squad = aliases.get(_text(raw.get("squad_alias")), _text(raw.get("squad_alias")))
             smart = _text(raw.get("smart_alias"))
             if not squad or not smart:
                 return None
@@ -215,11 +221,15 @@ def _conditions(raw_items: Iterable[dict[str, Any]]) -> list[Any]:
     return result
 
 
-def _actions(raw_items: Iterable[dict[str, Any]], quest_id: str) -> list[Any]:
+def _actions(
+    raw_items: Iterable[dict[str, Any]],
+    quest_id: str,
+    squad_aliases: dict[str, str] | None = None,
+) -> list[Any]:
     """Преобразует список словарей в валидные действия."""
     result: list[Any] = []
     for raw in raw_items or []:
-        action = _action_from_dict(raw, quest_id)
+        action = _action_from_dict(raw, quest_id, squad_aliases)
         if action is not None:
             result.append(action)
     return result
@@ -322,11 +332,44 @@ def _dialog_has_complete(draft: DialogDraft) -> bool:
 # ---------------------------------------------------------------------------
 
 
+def _faction_for_squad(squad_id: str) -> str:
+    """Угадывает фракцию по ID отряда, иначе возвращает ``stalker``."""
+    lowered = _text(squad_id).lower()
+    for token, faction in (
+        ("bandit", "bandit"),
+        ("dolg", "dolg"),
+        ("freedom", "freedom"),
+        ("csky", "csky"),
+        ("monolith", "monolith"),
+        ("killer", "killer"),
+        ("ecolog", "ecolog"),
+        ("renegade", "renegade"),
+        ("military", "military"),
+        ("army", "army"),
+        ("zombie", "zombied"),
+    ):
+        if token in lowered:
+            return faction
+    return "stalker"
+
+
+def _death_squad_id(
+    quest_id: str, stage_index: int, squad_id: str, used: set[str]
+) -> str:
+    """Собирает уникальный ID кастомного отряда с ``on_death``."""
+    base = make_identifier(
+        f"{quest_id}_{stage_index}_{squad_id}_dead", fallback="squad_dead"
+    )
+    return _unique(base, used, "squad_dead")
+
+
 def _build_stage(
     draft: StageDraft,
     stage_id: int,
     quest_id: str,
     giver_npc: str,
+    target_squad_id: str | None = None,
+    squad_aliases: dict[str, str] | None = None,
 ) -> Stage:
     """Собирает один ``Stage`` и его диалоги через общий реестр проекта."""
     return Stage(
@@ -336,7 +379,8 @@ def _build_stage(
         descr_ru=draft.descr_ru,
         descr_en=draft.descr_ru,
         target_alias=_text(draft.target_alias),
-        on_start_actions=_actions(draft.start_actions, quest_id),
+        target_squad_id=target_squad_id,
+        on_start_actions=_actions(draft.start_actions, quest_id, squad_aliases),
     )
 
 
@@ -344,7 +388,7 @@ def _build_quest(
     draft: QuestDraft,
     quest_id: str,
     used_dialog_ids: set[str],
-) -> tuple[Quest, list[Dialog]]:
+) -> tuple[Quest, list[Dialog], dict[str, CustomSquad]]:
     """Собирает квест и все связанные с ним диалоги."""
     giver = _text(draft.giver_npc)
     npc_location = _infer_npc_location(giver)
@@ -352,6 +396,8 @@ def _build_quest(
 
     dialogs: list[Dialog] = []
     dialog_ids: list[str] = []
+    squads: dict[str, CustomSquad] = {}
+    used_squad_ids: set[str] = set()
 
     take_id = _unique(
         make_identifier(draft.take_dialog.id, fallback=f"{quest_id}_take"),
@@ -373,7 +419,38 @@ def _build_quest(
     transfer_conditions: dict[int, dict[str, list[Any]]] = {}
 
     for stage_index, stage_draft in enumerate(stage_drafts):
-        stage = _build_stage(stage_draft, stage_index, quest_id, giver)
+        target_squad_id: str | None = None
+        squad_aliases: dict[str, str] = {}
+        transition_items: list[dict[str, Any]] = []
+        for raw in stage_draft.transition_conditions or []:
+            if isinstance(raw, dict) and _text(raw.get("type")) == "squad_dead":
+                squad_id = _text(raw.get("squad_id"))
+                death_info = _text(raw.get("death_info"))
+                if squad_id:
+                    target_squad_id = squad_id
+                    if death_info:
+                        custom_id = _death_squad_id(
+                            quest_id, stage_index, squad_id, used_squad_ids
+                        )
+                        squads[custom_id] = CustomSquad(
+                            id=custom_id,
+                            faction=_faction_for_squad(squad_id),
+                            template_squad_id=squad_id,
+                            death_infos=[death_info],
+                        )
+                        target_squad_id = custom_id
+                        squad_aliases[squad_id] = custom_id
+            else:
+                transition_items.append(raw)
+
+        stage = _build_stage(
+            stage_draft,
+            stage_index,
+            quest_id,
+            giver,
+            target_squad_id=target_squad_id,
+            squad_aliases=squad_aliases,
+        )
         stages[stage_index] = stage
 
         for dialog_index, dialog_draft in enumerate(stage_draft.dialogs, start=1):
@@ -396,7 +473,7 @@ def _build_quest(
             )
             dialog_ids.append(dialog_id)
 
-        transition = _conditions(stage_draft.transition_conditions)
+        transition = _conditions(transition_items)
         if transition:
             transfer_conditions[stage_index] = {"complete": transition}
 
@@ -420,13 +497,14 @@ def _build_quest(
         stages=stages,
         transfer_conditions=transfer_conditions,
     )
-    return quest, dialogs
+    return quest, dialogs, squads
 
 
 def build_mod_project(workspace: WorkspaceProject) -> ModProject:
     """Детерминированно собирает реальный ``ModProject`` из черновика."""
     quests: dict[str, Quest] = {}
     dialogs: dict[str, Dialog] = {}
+    squads: dict[str, CustomSquad] = {}
     used_quest_ids: set[str] = set()
     used_dialog_ids: set[str] = set()
 
@@ -438,8 +516,11 @@ def build_mod_project(workspace: WorkspaceProject) -> ModProject:
             used_quest_ids,
             f"quest_{index}",
         )
-        quest, quest_dialogs = _build_quest(draft, quest_id, used_dialog_ids)
+        quest, quest_dialogs, quest_squads = _build_quest(
+            draft, quest_id, used_dialog_ids
+        )
         quests[quest_id] = quest
+        squads.update(quest_squads)
         for dialog in quest_dialogs:
             dialogs[dialog.id] = dialog
 
@@ -448,6 +529,7 @@ def build_mod_project(workspace: WorkspaceProject) -> ModProject:
         required_mods=[],
         quests=quests,
         dialogs=dialogs,
+        squads=squads,
     )
 
 
@@ -593,6 +675,23 @@ def _render_dialog(dialog: Dialog, variable: str) -> str:
     return "\n".join(lines)
 
 
+def _render_squad(squad: CustomSquad, variable: str) -> str:
+    """Печатает конструктор ``CustomSquad``."""
+    lines = [
+        f"{variable} = CustomSquad(",
+        f"    id={_render_value(squad.id)},",
+        f"    faction={_render_value(squad.faction)},",
+    ]
+    if squad.template_squad_id:
+        lines.append(
+            f"    template_squad_id={_render_value(squad.template_squad_id)},"
+        )
+    if squad.death_infos:
+        lines.append(f"    death_infos={squad.death_infos!r},")
+    lines.append(")")
+    return "\n".join(lines)
+
+
 def _render_stage(stage: Stage, indent: str) -> str:
     """Печатает конструктор ``Stage``."""
     inner = indent + "    "
@@ -606,6 +705,10 @@ def _render_stage(stage: Stage, indent: str) -> str:
     ]
     if stage.target_alias:
         lines.append(f"{inner}target_alias={_render_value(stage.target_alias)},")
+    if stage.target_squad_id:
+        lines.append(
+            f"{inner}target_squad_id={_render_value(stage.target_squad_id)},"
+        )
     if stage.on_start_actions:
         rendered = _render_list(
             list(stage.on_start_actions), _render_action, inner
@@ -673,6 +776,8 @@ def _render_quest(quest: Quest, variable: str) -> str:
 def _collect_imports(project: ModProject) -> set[str]:
     """Собирает имена классов, нужные сгенерированному скрипту."""
     names = {"Dialog", "ModProject", "Phrase", "Quest", "Stage"}
+    if project.squads:
+        names.add("CustomSquad")
     for quest in project.quests.values():
         for stage in quest.stages.values():
             for action in stage.on_start_actions:
@@ -715,6 +820,14 @@ def generate_python_code(workspace: WorkspaceProject) -> str:
         lines.append("")
         lines.extend(textwrap.indent(block, "    ").splitlines())
 
+    squad_variables: dict[str, str] = {}
+    for index, squad_id in enumerate(project.squads, start=1):
+        variable = f"squad_{index}"
+        squad_variables[squad_id] = variable
+        block = _render_squad(project.squads[squad_id], variable)
+        lines.append("")
+        lines.extend(textwrap.indent(block, "    ").splitlines())
+
     quest_variables: dict[str, str] = {}
     for index, quest_id in enumerate(project.quests, start=1):
         variable = f"quest_{index}"
@@ -737,9 +850,14 @@ def generate_python_code(workspace: WorkspaceProject) -> str:
     lines.extend(["        },", "        dialogs={"])
     for dialog_id, variable in dialog_variables.items():
         lines.append(f"            {variable}.id: {variable},")
+    lines.append("        },")
+    if squad_variables:
+        lines.append("        squads={")
+        for squad_id, variable in squad_variables.items():
+            lines.append(f"            {variable}.id: {variable},")
+        lines.append("        },")
     lines.extend(
         [
-            "        },",
             "    )",
             "    return project",
             "",

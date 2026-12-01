@@ -30,6 +30,7 @@ CONDITION_TYPES: list[tuple[str, str]] = [
     ("Есть предмет", "has_item"),
     ("Есть деньги", "has_money"),
     ("Владелец смарта", "smart_owner"),
+    ("Отряд / цель уничтожен", "squad_dead"),
 ]
 
 ACTION_TYPES: list[tuple[str, str]] = [
@@ -63,6 +64,15 @@ CONDITION_FIELDS: dict[str, list[FieldSpec]] = {
     "smart_owner": [
         ("smart_alias", "ID смарта", "text", ""),
         ("faction", "Фракция", "text", ""),
+    ],
+    "squad_dead": [
+        ("squad_id", "ID отряда", "text", ""),
+        (
+            "death_info",
+            "Выдать поршень при гибели (для диалогов)",
+            "text",
+            "",
+        ),
     ],
 }
 

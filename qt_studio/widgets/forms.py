@@ -109,6 +109,13 @@ class SettingsForm(QWidget):
         form.addRow("Квестодатель", self.giver_edit)
         form.addRow("Награда: деньги", self.money_spin)
         form.addRow("Награда: предмет", reward_row)
+        reward_hint = QLabel(
+            'Награда выдаётся автоматически при срабатывании "Завершить квест"',
+            card,
+        )
+        reward_hint.setObjectName("mutedLabel")
+        reward_hint.setWordWrap(True)
+        form.addRow("", reward_hint)
         form.addRow("", self.story_check)
         form.addRow("", self.warfare_check)
         body.addLayout(form)
@@ -231,6 +238,12 @@ class StageForm(QWidget):
         )
         header = QHBoxLayout()
         header.addStretch(1)
+        self.delete_dialog_button = QPushButton(
+            "Удалить текущий диалог", dialogs_card
+        )
+        self.delete_dialog_button.setObjectName("dangerButton")
+        self.delete_dialog_button.setToolTip("Удалить выбранный диалог этапа")
+        header.addWidget(self.delete_dialog_button)
         self.add_dialog_button = QPushButton("+", dialogs_card)
         self.add_dialog_button.setObjectName("secondaryButton")
         self.add_dialog_button.setFixedWidth(38)
@@ -262,6 +275,7 @@ class StageForm(QWidget):
         self.start_actions.changed.connect(self._sync)
         self.transition_conditions.changed.connect(self._sync)
         self.add_dialog_button.clicked.connect(self.add_dialog)
+        self.delete_dialog_button.clicked.connect(self.remove_dialog)
 
         self._build_dialog_tabs()
 
@@ -334,6 +348,19 @@ class StageForm(QWidget):
         self.stage.dialogs.append(dialog)
         self._build_dialog_tabs()
         self.dialog_tabs.setCurrentIndex(self.dialog_tabs.count() - 1)
+        self.changed.emit()
+
+    def remove_dialog(self) -> None:
+        """Удаляет текущий диалог этапа, если он существует."""
+        index = self.dialog_tabs.currentIndex()
+        if not 0 <= index < len(self.stage.dialogs):
+            return
+        del self.stage.dialogs[index]
+        self._build_dialog_tabs()
+        if self.dialog_tabs.count():
+            self.dialog_tabs.setCurrentIndex(
+                min(index, self.dialog_tabs.count() - 1)
+            )
         self.changed.emit()
 
 
