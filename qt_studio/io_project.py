@@ -35,6 +35,7 @@ def _phrase_to_dict(node: PhraseNode) -> dict[str, Any]:
         "id": node.id,
         "speaker": node.speaker,
         "text_ru": node.text_ru,
+        "text_en": node.text_en,
         "conditions": [dict(item) for item in node.conditions],
         "actions": [dict(item) for item in node.actions],
         "children": [_phrase_to_dict(child) for child in node.children],
@@ -55,7 +56,9 @@ def _stage_to_dict(stage: StageDraft) -> dict[str, Any]:
     return {
         "id": stage.id,
         "title_ru": stage.title_ru,
+        "title_en": stage.title_en,
         "descr_ru": stage.descr_ru,
+        "descr_en": stage.descr_en,
         "target_alias": stage.target_alias,
         "start_actions": [dict(item) for item in stage.start_actions],
         "dialogs": [_dialog_to_dict(dialog) for dialog in stage.dialogs],
@@ -70,7 +73,9 @@ def _quest_to_dict(quest: QuestDraft) -> dict[str, Any]:
     return {
         "id": quest.id,
         "title_ru": quest.title_ru,
+        "title_en": quest.title_en,
         "descr_ru": quest.descr_ru,
+        "descr_en": quest.descr_en,
         "giver_npc": quest.giver_npc,
         "reward_money": quest.reward_money,
         "reward_item": quest.reward_item,
@@ -118,6 +123,7 @@ def _phrase_from_dict(data: dict[str, Any]) -> PhraseNode:
         id=str(data.get("id") or "p0"),
         speaker=str(data.get("speaker") or "actor"),
         text_ru=str(data.get("text_ru") or ""),
+        text_en=str(data.get("text_en") or ""),
         conditions=[
             dict(item) for item in data.get("conditions") or [] if isinstance(item, dict)
         ],
@@ -151,7 +157,9 @@ def _stage_from_dict(data: dict[str, Any]) -> StageDraft:
     return StageDraft(
         id=str(data.get("id") or "s1"),
         title_ru=str(data.get("title_ru") or ""),
+        title_en=str(data.get("title_en") or ""),
         descr_ru=str(data.get("descr_ru") or ""),
+        descr_en=str(data.get("descr_en") or ""),
         target_alias=str(data.get("target_alias") or ""),
         start_actions=[
             dict(item)
@@ -187,7 +195,9 @@ def _quest_from_dict(data: dict[str, Any]) -> QuestDraft:
     return QuestDraft(
         id=str(data.get("id") or "quest"),
         title_ru=str(data.get("title_ru") or "Новый квест"),
+        title_en=str(data.get("title_en") or ""),
         descr_ru=str(data.get("descr_ru") or ""),
+        descr_en=str(data.get("descr_en") or ""),
         giver_npc=str(data.get("giver_npc") or ""),
         reward_money=int(data.get("reward_money") or 0),
         reward_item=str(data.get("reward_item") or ""),

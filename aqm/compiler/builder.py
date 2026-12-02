@@ -52,6 +52,7 @@ from aqm.paths import (
     find_workspace_root,
     get_default_db_path,
     get_default_vanilla_dir,
+    get_default_vanilla_root,
     load_workspace_config,
 )
 
@@ -212,17 +213,17 @@ class ModBuilder:
         db_client (GameDatabase | None): Клиент SQLite. Если не передан,
             автоматически открывается вшитая база пакета.
         db_path (Path | None): Альтернативный путь к SQLite вместо вшитой.
-        vanilla_root (Path | None): Корень распакованной ванильной игры. По
-            умолчанию ``_unpacked``; если каталога нет, сборка продолжается
-            автономно. ``None`` создаёт минимальный ``system.ltx`` и не
-            патчит ванильные ``character_desc_*.xml``.
+        vanilla_root (Path | None): Корень распакованной ванильной игры.
+            ``None`` автоматически подставляет встроенный
+            ``aqm/data/unpacked``. Пользовательский путь, который не читается,
+            мягко откатывается на встроенные конфиги с записью в лог.
     """
 
     def __init__(
         self,
         output_dir: Path | None = None,
         db_client: "GameDatabase | None" = None,
-        vanilla_root: Path | None = Path("_unpacked"),
+        vanilla_root: Path | str | None = None,
         db_path: Path | None = None,
         db: "GameDatabase | None" = None,
     ) -> None:
@@ -235,8 +236,8 @@ class ModBuilder:
                 Клиент БД для :class:`LuaGenerator`. При ``None`` открывается
                 вшитая ``aqm/data/anomaly_db.sqlite``.
             vanilla_root (Path | None):
-                Каталог ``_unpacked`` с ванильными ``configs``. Может быть
-                подменён временным деревом или отключён через ``None``.
+                Каталог с ванильными ``configs``. ``None`` включает
+                встроенные конфиги Anomaly 1.5.3 из ``aqm/data/unpacked``.
             db_path (Path | None):
                 Путь к SQLite вместо вшитой базы (если нет ``db_client``).
 
@@ -276,23 +277,44 @@ class ModBuilder:
 
             db_client = GameDatabase(self.db_path)
         self.db_client = db_client
-        if vanilla_root is not None and Path(vanilla_root) == Path("_unpacked"):
+        self._fallback_vanilla_root = get_default_vanilla_root()
+        explicit_vanilla = vanilla_root is not None
+        if vanilla_root is None:
             configured_vanilla = workspace_config.get("vanilla_dir")
             if configured_vanilla:
                 vanilla_root = Path(str(configured_vanilla))
                 if not vanilla_root.is_absolute():
                     vanilla_root = workspace_root / vanilla_root
             else:
-                default_vanilla = get_default_vanilla_dir()
-                if default_vanilla.is_dir():
-                    vanilla_root = default_vanilla
+                # Автоматически используем вшитые конфиги Anomaly 1.5.3.
+                vanilla_root = self._fallback_vanilla_root
+        else:
+            vanilla_root = Path(vanilla_root)
+            if vanilla_root == Path("_unpacked"):
+                configured_vanilla = workspace_config.get("vanilla_dir")
+                if configured_vanilla:
+                    vanilla_root = Path(str(configured_vanilla))
+                    if not vanilla_root.is_absolute():
+                        vanilla_root = workspace_root / vanilla_root
+                else:
+                    default_vanilla = get_default_vanilla_dir()
+                    if default_vanilla.is_dir():
+                        vanilla_root = default_vanilla
         if vanilla_root is not None and not Path(vanilla_root).is_dir():
-            logger.info(
-                "Каталог vanilla_root '%s' не найден: сборка выполняется "
-                "автономно без патча ванильных конфигов.",
-                vanilla_root,
-            )
-            vanilla_root = None
+            if explicit_vanilla:
+                logger.warning(
+                    "Каталог vanilla_root '%s' не найден: при чтении будет "
+                    "выполнен откат на встроенные конфиги '%s'.",
+                    vanilla_root,
+                    self._fallback_vanilla_root,
+                )
+            else:
+                logger.info(
+                    "Каталог vanilla_root '%s' не найден: сборка выполняется "
+                    "автономно без патча ванильных конфигов.",
+                    vanilla_root,
+                )
+                vanilla_root = None
         self.vanilla_root = (
             Path(vanilla_root) if vanilla_root is not None else None
         )
@@ -323,6 +345,42 @@ class ModBuilder:
             self.close()
         except Exception:  # noqa: BLE001
             pass
+
+    def _read_vanilla_file(self, relative: str | Path) -> tuple[str, bool]:
+        """Читает ванильный файл с мягким откатом на встроенные конфиги.
+
+        Args:
+            relative (str | Path): Путь относительно корня ``vanilla_root``.
+
+        Returns:
+            tuple[str, bool]: Текст в cp1251 и флаг исходного BOM.
+
+        Raises:
+            FileNotFoundError: Если файла нет ни в пользовательском корне,
+                ни во встроенном ``aqm/data/unpacked``.
+            OSError: Если файл не читается.
+        """
+        root = self.vanilla_root
+        fallback = self._fallback_vanilla_root
+        try:
+            if root is None:
+                raise FileNotFoundError("vanilla_root не задан")
+            return read_file_cp1251(Path(root) / relative)
+        except (FileNotFoundError, OSError) as exc:
+            if fallback is None or (
+                root is not None and Path(root) == Path(fallback)
+            ):
+                raise
+            logger.warning(
+                "Не удалось прочитать '%s' из '%s' (%s): использую "
+                "встроенные конфиги Anomaly '%s'.",
+                relative,
+                root,
+                exc,
+                fallback,
+            )
+            self.vanilla_root = Path(fallback)
+            return read_file_cp1251(Path(fallback) / relative)
 
     # ------------------------------------------------------------------
     # Публичная точка входа
@@ -998,11 +1056,14 @@ class ModBuilder:
             lines.append(f"specific_characters_files = {descr_files}")
             return "\n".join(lines) + "\n", False
         source = self.vanilla_root / "configs" / "system.ltx"
-        if not source.is_file():
+        try:
+            text, has_bom = self._read_vanilla_file(
+                Path("configs") / "system.ltx"
+            )
+        except (FileNotFoundError, OSError) as exc:
             raise BuildError(
                 f"Ванильный system.ltx не найден: '{source}'."
-            )
-        text, has_bom = read_file_cp1251(source)
+            ) from exc
         patched = self.patch_system_ltx(text, slug, character_desc_files)
         if register_npc_profile:
             try:
@@ -1058,9 +1119,11 @@ class ModBuilder:
             / "squad_descr"
             / "squad_descr.ltx"
         )
-        if source.is_file():
-            text, has_bom = read_file_cp1251(source)
-        else:
+        try:
+            text, has_bom = self._read_vanilla_file(
+                Path("configs") / "misc" / "squad_descr" / "squad_descr.ltx"
+            )
+        except (FileNotFoundError, OSError):
             logger.warning(
                 "Ванильный индекс '%s' не найден: создаётся минимальный "
                 "squad_descr.ltx только с файлом мода '%s'.",
@@ -1199,6 +1262,22 @@ class ModBuilder:
                 resolved[npc.id] = resolve_npc_template(
                     npc, self.db_client, self.vanilla_root
                 )
+            except (FileNotFoundError, OSError) as exc:
+                fallback = self._fallback_vanilla_root
+                if fallback is None or fallback == self.vanilla_root:
+                    raise BuildError(str(exc)) from exc
+                logger.warning(
+                    "Не удалось прочитать шаблон NPC '%s' из '%s' (%s): "
+                    "использую встроенные конфиги '%s'.",
+                    npc.id,
+                    self.vanilla_root,
+                    exc,
+                    fallback,
+                )
+                self.vanilla_root = Path(fallback)
+                resolved[npc.id] = resolve_npc_template(
+                    npc, self.db_client, self.vanilla_root
+                )
             except ValueError as exc:
                 raise BuildError(str(exc)) from exc
         return resolved
@@ -1278,9 +1357,11 @@ class ModBuilder:
             / "creatures"
             / "spawn_sections.ltx"
         )
-        if source.is_file():
-            text, has_bom = read_file_cp1251(source)
-        else:
+        try:
+            text, has_bom = self._read_vanilla_file(
+                Path("configs") / "creatures" / "spawn_sections.ltx"
+            )
+        except (FileNotFoundError, OSError):
             logger.warning(
                 "Ванильный индекс '%s' не найден: создаётся минимальный "
                 "spawn_sections.ltx только с файлом мода '%s'.",
@@ -1362,10 +1443,14 @@ class ModBuilder:
         Returns:
             set[str]: ID всех ``<specific_character>`` в ванильном дереве.
         """
-        if self.vanilla_root is None:
-            return set()
-        gameplay = self.vanilla_root / "configs" / "gameplay"
-        if not gameplay.is_dir():
+        root = self.vanilla_root
+        gameplay = root / "configs" / "gameplay" if root else None
+        if gameplay is None or not gameplay.is_dir():
+            fallback = self._fallback_vanilla_root
+            gameplay = (
+                fallback / "configs" / "gameplay" if fallback else None
+            )
+        if gameplay is None or not gameplay.is_dir():
             return set()
 
         pattern = re.compile(
@@ -1556,12 +1641,16 @@ class ModBuilder:
                 / "gameplay"
                 / f"character_desc_{level}.xml"
             )
-            if not source.is_file():
+            try:
+                text, has_bom = self._read_vanilla_file(
+                    Path("configs") / "gameplay"
+                    / f"character_desc_{level}.xml"
+                )
+            except (FileNotFoundError, OSError) as exc:
                 raise BuildError(
                     "Ванильный файл профилей не найден: "
                     f"'{source}' (npc_location={level!r})."
-                )
-            text, has_bom = read_file_cp1251(source)
+                ) from exc
             for npc_id, dialog_ids in npc_map.items():
                 text = self.patch_character_desc(
                     text, npc_id, dialog_ids

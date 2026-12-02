@@ -47,6 +47,7 @@ class PhraseNode:
     id: str
     speaker: str = "actor"
     text_ru: str = ""
+    text_en: str = ""
     conditions: list[dict[str, Any]] = field(default_factory=list)
     actions: list[dict[str, Any]] = field(default_factory=list)
     children: list["PhraseNode"] = field(default_factory=list)
@@ -92,7 +93,9 @@ class StageDraft:
 
     id: str
     title_ru: str = ""
+    title_en: str = ""
     descr_ru: str = ""
+    descr_en: str = ""
     target_alias: str = ""
     start_actions: list[dict[str, Any]] = field(default_factory=list)
     dialogs: list[DialogDraft] = field(default_factory=list)
@@ -105,7 +108,9 @@ class QuestDraft:
 
     id: str
     title_ru: str = "Новый квест"
+    title_en: str = ""
     descr_ru: str = ""
+    descr_en: str = ""
     giver_npc: str = ""
     reward_money: int = 0
     reward_item: str = ""
@@ -452,7 +457,19 @@ def make_default_quest(
                         id="p1",
                         speaker="npc",
                         text_ru="Есть. Возьмёшься?",
-                        actions=[{"type": "give_task"}],
+                        children=[
+                            PhraseNode(
+                                id="p2",
+                                speaker="actor",
+                                text_ru="Да",
+                                actions=[{"type": "give_task"}],
+                            ),
+                            PhraseNode(
+                                id="p3",
+                                speaker="actor",
+                                text_ru="Нет",
+                            ),
+                        ],
                     )
                 ],
             )

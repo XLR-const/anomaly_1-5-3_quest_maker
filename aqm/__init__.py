@@ -44,6 +44,7 @@ from aqm.core.models import (
 from aqm.paths import (
     find_workspace_root,
     get_default_db_path,
+    get_default_vanilla_root,
     get_package_dir,
     load_workspace_config,
 )
@@ -86,6 +87,7 @@ __all__ = [
     "WarfareCapture",
     "find_workspace_root",
     "get_default_db_path",
+    "get_default_vanilla_root",
     "get_package_dir",
     "load_workspace_config",
 ]

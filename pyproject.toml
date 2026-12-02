@@ -29,5 +29,6 @@ aqm = [
     "data/vanilla/**/*",
     "data/vanilla/configs/*.ltx",
     "data/vanilla/configs/*/*.ltx",
+    "data/unpacked/**/*",
     "templates/*",
 ]

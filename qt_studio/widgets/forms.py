@@ -26,6 +26,7 @@ from qt_studio.models import (
     StageDraft,
     WorkspaceProject,
 )
+from qt_studio.widgets.eng_text import EngTextField
 from qt_studio.widgets.phrase_tree import PhraseTreeWidget
 from qt_studio.widgets.rule_rows import (
     ActionListWidget,
@@ -90,10 +91,23 @@ class SettingsForm(QWidget):
         form.setFieldGrowthPolicy(QFormLayout.AllNonFixedFieldsGrow)
 
         self.title_edit = _line(card, quest.title_ru, "Название квеста")
+        self.title_en_field = EngTextField(
+            quest.title_en,
+            card,
+            placeholder="English quest title (optional)",
+        )
+        self.title_en_edit = self.title_en_field.edit
         self.descr_edit = QPlainTextEdit(card)
         self.descr_edit.setPlainText(quest.descr_ru)
         self.descr_edit.setPlaceholderText("Описание задания в КПК...")
         self.descr_edit.setFixedHeight(96)
+        self.descr_en_field = EngTextField(
+            quest.descr_en,
+            card,
+            multiline=True,
+            placeholder="English quest description (optional)",
+        )
+        self.descr_en_edit = self.descr_en_field.edit
         self.giver_edit = PaletteComboBox(
             "npcs",
             self._workspace,
@@ -132,7 +146,9 @@ class SettingsForm(QWidget):
         self.warfare_check.setChecked(quest.requires_warfare)
 
         form.addRow("Название", self.title_edit)
+        form.addRow("", self.title_en_field)
         form.addRow("Описание в КПК", self.descr_edit)
+        form.addRow("", self.descr_en_field)
         form.addRow("Квестодатель", self.giver_edit)
         form.addRow("Награда: деньги", self.money_spin)
         form.addRow("Награда: предмет", reward_row)
@@ -150,7 +166,9 @@ class SettingsForm(QWidget):
         root.addStretch(1)
 
         self.title_edit.textChanged.connect(self._sync)
+        self.title_en_field.changed.connect(self._sync)
         self.descr_edit.textChanged.connect(self._sync)
+        self.descr_en_field.changed.connect(self._sync)
         self.giver_edit.currentTextChanged.connect(self._sync)
         self.money_spin.valueChanged.connect(self._sync)
         self.item_edit.currentTextChanged.connect(self._sync)
@@ -169,7 +187,9 @@ class SettingsForm(QWidget):
                     dialog.npc_id = new_giver
             self._last_giver = new_giver
         self.quest.title_ru = self.title_edit.text()
+        self.quest.title_en = self.title_en_field.text()
         self.quest.descr_ru = self.descr_edit.toPlainText()
+        self.quest.descr_en = self.descr_en_field.text()
         self.quest.giver_npc = new_giver
         self.quest.reward_money = self.money_spin.value()
         self.quest.reward_item = self.item_edit.get_value()
@@ -243,10 +263,23 @@ class StageForm(QWidget):
         task_form.setSpacing(8)
         task_form.setFieldGrowthPolicy(QFormLayout.AllNonFixedFieldsGrow)
         self.title_edit = _line(task_card, stage.title_ru, "Заголовок этапа")
+        self.title_en_field = EngTextField(
+            stage.title_en,
+            task_card,
+            placeholder="English stage title (optional)",
+        )
+        self.title_en_edit = self.title_en_field.edit
         self.descr_edit = QPlainTextEdit(task_card)
         self.descr_edit.setPlainText(stage.descr_ru)
         self.descr_edit.setPlaceholderText("Что игрок должен сделать на этапе...")
         self.descr_edit.setFixedHeight(84)
+        self.descr_en_field = EngTextField(
+            stage.descr_en,
+            task_card,
+            multiline=True,
+            placeholder="English stage description (optional)",
+        )
+        self.descr_en_edit = self.descr_en_field.edit
         self.target_edit = PaletteComboBox(
             "all_targets",
             self._workspace,
@@ -255,7 +288,9 @@ class StageForm(QWidget):
             placeholder="Например: zat_b7 или story id NPC",
         )
         task_form.addRow("Заголовок", self.title_edit)
+        task_form.addRow("", self.title_en_field)
         task_form.addRow("Описание", self.descr_edit)
+        task_form.addRow("", self.descr_en_field)
         task_form.addRow("Цель / метка", self.target_edit)
         task_body.addLayout(task_form)
         root.addWidget(task_card)
@@ -316,7 +351,9 @@ class StageForm(QWidget):
         root.addStretch(1)
 
         self.title_edit.textChanged.connect(self._sync)
+        self.title_en_field.changed.connect(self._sync)
         self.descr_edit.textChanged.connect(self._sync)
+        self.descr_en_field.changed.connect(self._sync)
         self.target_edit.currentTextChanged.connect(self._sync)
         self.start_actions.changed.connect(self._sync)
         self.transition_conditions.changed.connect(self._sync)
@@ -327,7 +364,9 @@ class StageForm(QWidget):
 
     def _sync(self, *_args) -> None:
         self.stage.title_ru = self.title_edit.text()
+        self.stage.title_en = self.title_en_field.text()
         self.stage.descr_ru = self.descr_edit.toPlainText()
+        self.stage.descr_en = self.descr_en_field.text()
         self.stage.target_alias = self.target_edit.get_value()
         self.stage.start_actions = self.start_actions.items()
         self.stage.transition_conditions = self.transition_conditions.items()

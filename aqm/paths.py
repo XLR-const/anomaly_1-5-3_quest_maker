@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import json
+import sys
 from pathlib import Path
 
 #: Имя файла-маркера рабочего пространства.
@@ -45,6 +46,33 @@ def get_default_vanilla_dir() -> Path:
         Path: ``<package>/data/vanilla``.
     """
     return get_package_dir() / "data" / "vanilla"
+
+
+def get_default_vanilla_root() -> Path | None:
+    """Возвращает корень встроенных ванильных конфигов Anomaly 1.5.3.
+
+    Поддерживает и обычный запуск из исходников, и упаковку PyInstaller:
+    в замороженном приложении ресурсы лежат в ``sys._MEIPASS``. Возвращает
+    ``None``, если каталог ``data/unpacked`` отсутствует.
+
+    Returns:
+        Path | None: ``<package>/data/unpacked`` либо ``None``.
+    """
+    candidates: list[Path] = []
+    frozen_root = getattr(sys, "_MEIPASS", None)
+    if frozen_root:
+        base = Path(frozen_root)
+        candidates.extend(
+            (
+                base / "aqm" / "data" / "unpacked",
+                base / "data" / "unpacked",
+            )
+        )
+    candidates.append(get_package_dir() / "data" / "unpacked")
+    for candidate in candidates:
+        if candidate.is_dir():
+            return candidate
+    return None
 
 
 def get_templates_dir() -> Path:
@@ -113,6 +141,7 @@ __all__ = [
     "find_workspace_root",
     "get_default_db_path",
     "get_default_vanilla_dir",
+    "get_default_vanilla_root",
     "get_package_dir",
     "get_templates_dir",
     "load_workspace_config",

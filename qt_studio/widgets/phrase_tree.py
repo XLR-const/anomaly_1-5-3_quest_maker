@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
 )
 
 from qt_studio.models import DialogDraft, PhraseNode, WorkspaceProject
+from qt_studio.widgets.eng_text import EngTextField
 from qt_studio.widgets.rule_rows import ActionListWidget, ConditionListWidget
 
 
@@ -96,6 +97,15 @@ class PhraseTreeWidget(QWidget):
         self.text_edit.setFixedHeight(78)
         editor_layout.addWidget(self.text_edit)
 
+        self.text_en_field = EngTextField(
+            "",
+            editor_card,
+            multiline=True,
+            placeholder="English phrase text (optional)",
+        )
+        self.text_en_edit = self.text_en_field.edit
+        editor_layout.addWidget(self.text_en_field)
+
         self.conditions = ConditionListWidget(
             editor_card, workspace=self._workspace
         )
@@ -113,6 +123,7 @@ class PhraseTreeWidget(QWidget):
 
         self.tree.currentItemChanged.connect(self._on_selection_changed)
         self.text_edit.textChanged.connect(self._on_text_changed)
+        self.text_en_field.changed.connect(self._on_eng_changed)
         self.conditions.changed.connect(self._on_conditions_changed)
         self.actions.changed.connect(self._on_actions_changed)
         self._load_selected()
@@ -205,16 +216,20 @@ class PhraseTreeWidget(QWidget):
         self._loading = True
         if node is None:
             self.text_edit.clear()
+            self.text_en_field.set_value("")
             self.conditions.set_items([])
             self.actions.set_items([])
             self.text_edit.setEnabled(False)
+            self.text_en_field.setEnabled(False)
             self.conditions.setEnabled(False)
             self.actions.setEnabled(False)
         else:
             self.text_edit.setEnabled(True)
+            self.text_en_field.setEnabled(True)
             self.conditions.setEnabled(True)
             self.actions.setEnabled(True)
             self.text_edit.setPlainText(node.text_ru)
+            self.text_en_field.set_value(node.text_en)
             self.conditions.set_items([dict(item) for item in node.conditions])
             self.actions.set_items([dict(item) for item in node.actions])
         self._loading = False
@@ -248,6 +263,15 @@ class PhraseTreeWidget(QWidget):
         if item is not None:
             item.setText(0, _label_for(node))
             item.setToolTip(0, node.text_ru or "(без текста)")
+        self.changed.emit()
+
+    def _on_eng_changed(self) -> None:
+        if self._loading:
+            return
+        node = self.selected_node()
+        if node is None:
+            return
+        node.text_en = self.text_en_field.text()
         self.changed.emit()
 
     def _on_conditions_changed(self) -> None:

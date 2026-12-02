@@ -15,3 +15,7 @@ Set-Content -Path .gitignore -Value $gitignore -Encoding UTF8
 logs/
 *.txt
 *.egg-info/
+
+# Встроенные ванильные конфиги SDK должны попадать в репозиторий.
+!aqm/data/unpacked/
+!aqm/data/unpacked/**

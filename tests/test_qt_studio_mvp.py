@@ -14,7 +14,13 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from aqm import ModProject, SpawnNpcItem, SpawnSquad  # noqa: E402
+from aqm import (  # noqa: E402
+    ModBuilder,
+    ModProject,
+    SpawnNpcItem,
+    SpawnSquad,
+    get_default_vanilla_root,
+)
 from aqm.core.validator import ProjectValidator as ModValidator  # noqa: E402
 from qt_studio.compiler import build_mod_project, generate_python_code  # noqa: E402
 from qt_studio.io_project import (  # noqa: E402
@@ -42,10 +48,16 @@ class WorkspaceModelTests(unittest.TestCase):
         self.assertTrue(quest.stages)
         self.assertTrue(quest.take_dialog.phrases)
         self.assertEqual(quest.take_dialog.phrases[0].speaker, "actor")
-        self.assertEqual(
-            quest.take_dialog.phrases[0].children[0].actions[0]["type"],
-            "give_task",
+        offer = quest.take_dialog.phrases[0].children[0]
+        self.assertEqual(offer.actions, [])
+        yes_node = next(
+            child for child in offer.children if child.text_ru == "Да"
         )
+        no_node = next(
+            child for child in offer.children if child.text_ru == "Нет"
+        )
+        self.assertEqual(yes_node.actions, [{"type": "give_task"}])
+        self.assertEqual(no_node.actions, [])
         self.assertEqual(
             [dialog.id for dialog in quest.stages[0].dialogs],
             ["starter_quest_turnin"],
@@ -87,8 +99,8 @@ class WorkspaceModelTests(unittest.TestCase):
         dialog = project.dialogs["starter_quest_take"]
 
         self.assertEqual(dialog.phrases[0].next_phrases, [1])
-        self.assertEqual(dialog.phrases[1].next_phrases, [2])
-        self.assertEqual(dialog.phrases[2].text_ru, "Ветка игрока")
+        self.assertEqual(dialog.phrases[1].next_phrases, [2, 3, 4])
+        self.assertEqual(dialog.phrases[4].text_ru, "Ветка игрока")
         self.assertTrue(all(key == phrase.id for key, phrase in dialog.phrases.items()))
 
     def test_squad_death_condition_registers_custom_squad(self) -> None:
@@ -231,6 +243,135 @@ class WorkspaceModelTests(unittest.TestCase):
 
         validator = ModValidator(None)  # type: ignore[arg-type]
         self.assertTrue(validator.validate_project(project))
+
+    def test_english_fields_roundtrip_and_compile_fallback(self) -> None:
+        workspace = make_default_workspace("en_mod")
+        quest = workspace.quests[0]
+        stage = quest.stages[0]
+        phrase = quest.take_dialog.phrases[0]
+        quest.title_en = "English title"
+        quest.descr_en = "English quest description"
+        stage.title_en = "English stage"
+        stage.descr_en = "English stage description"
+        phrase.text_en = "Do you have a job?"
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "en.json"
+            save_workspace_json(workspace, path)
+            loaded = load_workspace_json(path)
+
+        self.assertEqual(loaded.quests[0].title_en, "English title")
+        self.assertEqual(
+            loaded.quests[0].descr_en, "English quest description"
+        )
+        self.assertEqual(
+            loaded.quests[0].stages[0].title_en, "English stage"
+        )
+        self.assertEqual(
+            loaded.quests[0].stages[0].descr_en,
+            "English stage description",
+        )
+        self.assertEqual(
+            loaded.quests[0].take_dialog.phrases[0].text_en,
+            "Do you have a job?",
+        )
+
+        project = build_mod_project(workspace)
+        built = project.quests["starter_quest"]
+        self.assertEqual(built.title_en, "English title")
+        self.assertEqual(built.descr_en, "English quest description")
+        self.assertEqual(built.stages[0].title_en, "English stage")
+        self.assertEqual(
+            built.stages[0].descr_en, "English stage description"
+        )
+        self.assertEqual(
+            project.dialogs["starter_quest_take"].phrases[0].text_en,
+            "Do you have a job?",
+        )
+
+        # Пустой EN автоматически получает русский текст.
+        fallback = make_default_workspace("ru_only_mod")
+        fallback_quest = fallback.quests[0]
+        fallback_stage = fallback_quest.stages[0]
+        built_fallback = build_mod_project(fallback).quests["starter_quest"]
+        self.assertEqual(built_fallback.title_en, fallback_quest.title_ru)
+        self.assertEqual(built_fallback.descr_en, fallback_quest.descr_ru)
+        self.assertEqual(
+            built_fallback.stages[0].title_en, fallback_stage.title_ru
+        )
+        self.assertEqual(
+            built_fallback.stages[0].descr_en, fallback_stage.descr_ru
+        )
+
+    def test_squad_death_wrapper_syncs_spawn_npc_item_target(self) -> None:
+        workspace = make_default_workspace("sync_squad_mod")
+        stage = workspace.quests[0].stages[0]
+        stage.start_actions.append(
+            {
+                "type": "spawn_npc_item",
+                "item_alias": "itm_pda_common",
+                "target_alias": "bandit_squad",
+                "count": 1,
+            }
+        )
+        stage.transition_conditions.append(
+            {
+                "type": "squad_dead",
+                "squad_id": "bandit_squad",
+                "death_info": "bandits_dead",
+            }
+        )
+
+        built = build_mod_project(workspace).quests["starter_quest"].stages[0]
+        action = next(
+            item
+            for item in built.on_start_actions
+            if isinstance(item, SpawnNpcItem)
+        )
+        self.assertEqual(action.target_alias, built.target_squad_id)
+        self.assertNotEqual(action.target_alias, "bandit_squad")
+
+    def test_embedded_vanilla_root_is_used_by_default_and_on_fallback(
+        self,
+    ) -> None:
+        from qt_studio.compiler import build_mod_project
+
+        root = get_default_vanilla_root()
+        self.assertIsNotNone(root)
+        assert root is not None
+        self.assertTrue((root / "configs" / "system.ltx").is_file())
+
+        project = build_mod_project(make_default_workspace("embedded_mod"))
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp) / "embedded"
+            builder = ModBuilder(output_dir=output, vanilla_root=None)
+            try:
+                self.assertEqual(builder.vanilla_root, root)
+                self.assertTrue(builder.build_project(project, validate=False))
+            finally:
+                builder.close()
+            system = (
+                output
+                / "embedded_mod"
+                / "gamedata"
+                / "configs"
+                / "system.ltx"
+            )
+            self.assertTrue(system.is_file())
+            text = system.read_text(encoding="cp1251")
+            self.assertIn("dialogs_embedded_mod", text)
+
+            fallback_output = Path(tmp) / "fallback"
+            builder = ModBuilder(
+                output_dir=fallback_output,
+                vanilla_root=Path(tmp) / "missing_vanilla",
+            )
+            try:
+                self.assertNotEqual(builder.vanilla_root, root)
+                self.assertTrue(builder.build_project(project, validate=False))
+                self.assertEqual(builder.vanilla_root, root)
+            finally:
+                builder.close()
 
 
 class QtStudioWindowTests(unittest.TestCase):
@@ -792,12 +933,24 @@ class RightPanelAndPersistenceTests(unittest.TestCase):
         try:
             with panel.capture_logs():
                 logging.getLogger("aqm.test").info("info from compiler")
-                logging.getLogger("aqm.test").warning("warning from compiler")
+                logging.getLogger("aqm.test").warning(
+                    "warning from compiler's source"
+                )
             log = panel.log.toPlainText()
             self.assertIn("info from compiler", log)
-            self.assertIn("[INFO]", log)
-            self.assertIn("warning from compiler", log)
-            self.assertIn("[WARNING]", log)
+            self.assertIn("INFO", log)
+            self.assertIn("warning from compiler's source", log)
+            self.assertIn("WARNING", log)
+            self.assertNotIn("&#x27;", log)
+            self.assertRegex(log, r"\[\d{2}:\d{2}:\d{2}\] INFO ")
+            self.assertRegex(log, r"\[\d{2}:\d{2}:\d{2}\] WARNING ")
+            self.assertEqual(panel.clear_log_button.text(), "Очистить лог")
+            panel.clear_log_button.click()
+            self.assertEqual(panel.log.toPlainText(), "")
+            self.assertIn(
+                "Используются встроенные конфиги Anomaly 1.5.3",
+                panel.vanilla_edit.placeholderText(),
+            )
 
             with tempfile.TemporaryDirectory() as tmp:
                 vanilla = Path(tmp) / "vanilla"

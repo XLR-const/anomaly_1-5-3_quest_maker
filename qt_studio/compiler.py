@@ -188,7 +188,8 @@ def _action_from_dict(
 
         if kind == "spawn_npc_item":
             item = _text(raw.get("item_alias"))
-            target = _text(raw.get("target_alias"))
+            raw_target = _text(raw.get("target_alias"))
+            target = aliases.get(raw_target, raw_target)
             if not item or not target:
                 return None
             return SpawnNpcItem(
@@ -283,7 +284,7 @@ def _build_dialog(
         phrases[number] = Phrase(
             id=number,
             text_ru=node.text_ru,
-            text_en=node.text_ru,
+            text_en=_text(node.text_en) or node.text_ru,
             next_phrases=next_ids,
             preconditions=_conditions(node.conditions),
             actions=_actions(node.actions, quest_id),
@@ -376,9 +377,9 @@ def _build_stage(
     return Stage(
         id=stage_id,
         title_ru=draft.title_ru,
-        title_en=draft.title_ru,
+        title_en=_text(draft.title_en) or draft.title_ru,
         descr_ru=draft.descr_ru,
-        descr_en=draft.descr_ru,
+        descr_en=_text(draft.descr_en) or draft.descr_ru,
         target_alias=_text(draft.target_alias),
         target_squad_id=target_squad_id,
         on_start_actions=_actions(draft.start_actions, quest_id, squad_aliases),
@@ -487,9 +488,13 @@ def _build_quest(
         dialog_id=dialog_ids[0] if dialog_ids else None,
         dialog_ids=dialog_ids,
         title_ru=draft.title_ru or "Без названия",
-        title_en=draft.title_ru or "Untitled",
+        title_en=(
+            _text(draft.title_en)
+            or draft.title_ru
+            or "Untitled"
+        ),
         descr_ru=draft.descr_ru,
-        descr_en=draft.descr_ru,
+        descr_en=_text(draft.descr_en) or draft.descr_ru,
         is_storyline=draft.is_storyline,
         requires_warfare=draft.requires_warfare,
         reward_money=draft.reward_money if draft.reward_money > 0 else None,

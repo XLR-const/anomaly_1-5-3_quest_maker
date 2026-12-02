@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
-import html
 import logging
 from contextlib import contextmanager
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Iterator
 
 from PySide6.QtCore import Signal
+from PySide6.QtGui import QColor, QFont, QTextCharFormat, QTextCursor
 from PySide6.QtWidgets import (
     QFileDialog,
     QHBoxLayout,
@@ -49,10 +50,12 @@ class _BuildLogHandler(logging.Handler):
     """Пишет сообщения компилятора прямо в окно логов панели «Сборка»."""
 
     COLORS = {
-        "WARNING": "#f4c66a",
-        "ERROR": "#ff7b86",
-        "CRITICAL": "#ff7b86",
+        "INFO": "#9cdcfe",
+        "WARNING": "#e5c07b",
+        "ERROR": "#f14c4c",
+        "CRITICAL": "#f14c4c",
         "DEBUG": "#9aa4b2",
+        "OK": "#4ec9b0",
     }
 
     def __init__(self, panel: "BuildPanel") -> None:
@@ -70,8 +73,9 @@ class _BuildLogHandler(logging.Handler):
                     f"{formatter.formatException(record.exc_info)}"
                 )
             self._panel._append(
-                f"[{record.levelname}] {message}",
+                message,
                 self.COLORS.get(record.levelname),
+                level=record.levelname,
             )
         except Exception:  # noqa: BLE001 - логирование не должно ломать сборку
             self.handleError(record)
@@ -128,9 +132,10 @@ class BuildPanel(QWidget):
         )
         self.vanilla_edit = QLineEdit(self)
         self.vanilla_edit.setPlaceholderText(
-            "Необязательно: корень распакованной игры (_unpacked)"
+            "Используются встроенные конфиги Anomaly 1.5.3 "
+            "(свой путь — только для GAMMA/EFP/модпаков)"
         )
-        self.vanilla_edit.setText(self.default_vanilla_root())
+        self.vanilla_edit.setText("")
         self.vanilla_browse_button = QPushButton("Обзор...", self)
         self.vanilla_browse_button.setToolTip(
             "Выбрать папку распакованных конфигов"
@@ -155,10 +160,42 @@ class BuildPanel(QWidget):
             buttons.addWidget(button, 1)
         layout.addLayout(buttons)
 
+        log_header = QHBoxLayout()
+        log_header.setSpacing(6)
+        log_caption = QLabel("Журнал сборки", self)
+        log_caption.setObjectName("fieldCaption")
+        self.clear_log_button = QPushButton("Очистить лог", self)
+        self.clear_log_button.setObjectName("secondaryButton")
+        self.clear_log_button.setSizePolicy(
+            QSizePolicy.Preferred, QSizePolicy.Fixed
+        )
+        log_header.addWidget(log_caption)
+        log_header.addStretch(1)
+        log_header.addWidget(self.clear_log_button)
+        layout.addLayout(log_header)
+
         self.log = QTextEdit(self)
         self.log.setReadOnly(True)
-        self.log.setObjectName("codeEditor")
+        self.log.setObjectName("buildLog")
         self.log.setPlaceholderText("Журнал проверки и сборки...")
+        self.log.setStyleSheet(
+            "QTextEdit#buildLog {"
+            " background-color: #18181b;"
+            " color: #d4d4d4;"
+            " border: 1px solid #2b2b31;"
+            " border-radius: 6px;"
+            " padding: 8px;"
+            " selection-background-color: #264f78;"
+            "}"
+        )
+        log_font = QFont("Consolas", 10)
+        log_font.setFamilies(
+            ["Cascadia Code", "Consolas", "Courier New", "monospace"]
+        )
+        log_font.setStyleHint(QFont.Monospace)
+        log_font.setFixedPitch(True)
+        self.log.setFont(log_font)
+        self._log_font = log_font
         self.log_edit = self.log
         self.log_view = self.log
         self.output_path_edit = self.output_edit
@@ -168,6 +205,7 @@ class BuildPanel(QWidget):
         self.build_button.clicked.connect(self.run_build)
         self.browse_button.clicked.connect(self.choose_output_dir)
         self.vanilla_browse_button.clicked.connect(self.choose_vanilla_dir)
+        self.clear_log_button.clicked.connect(self.clear_log)
 
     # ------------------------------------------------------------------
     # Пути и журнал
@@ -179,9 +217,8 @@ class BuildPanel(QWidget):
         return str(Path("output") / name)
 
     def default_vanilla_root(self) -> str:
-        """Подставляет ``./_unpacked``, если папка существует."""
-        candidate = Path("_unpacked")
-        return str(candidate) if candidate.is_dir() else ""
+        """Возвращает пустую строку: SDK сам использует встроенные конфиги."""
+        return ""
 
     def choose_output_dir(self) -> None:
         """Диалог выбора папки вывода."""
@@ -220,15 +257,49 @@ class BuildPanel(QWidget):
             aqm_logger.setLevel(old_aqm_level)
             handler.close()
 
-    def _append(self, text: str, color: str | None = None) -> None:
-        """Дописывает строку в журнал (с опциональным цветом)."""
-        escaped = html.escape(text).replace("\n", "<br>")
-        if color:
-            self.log.append(
-                f'<span style="color:{color};">{escaped}</span>'
-            )
-        else:
-            self.log.append(escaped)
+    _LEVEL_TOKENS = (
+        ("[CRITICAL]", "CRITICAL"),
+        ("[WARNING]", "WARNING"),
+        ("[ERROR]", "ERROR"),
+        ("[DEBUG]", "DEBUG"),
+        ("[INFO]", "INFO"),
+        ("[OK]", "OK"),
+    )
+
+    def _append(
+        self,
+        text: str,
+        color: str | None = None,
+        level: str | None = None,
+    ) -> None:
+        """Дописывает plain-text строку в журнал в стиле терминала VS Code."""
+        raw = str(text)
+        if level is None:
+            for token, name in self._LEVEL_TOKENS:
+                if raw.startswith(token):
+                    level = name
+                    raw = raw[len(token):].lstrip()
+                    break
+        level = (level or "INFO").upper()
+        if level == "WARN":
+            level = "WARNING"
+        color = color or _BuildLogHandler.COLORS.get(level, "#d4d4d4")
+        stamp = datetime.now().strftime("%H:%M:%S")
+        display = "[OK]" if level == "OK" else level
+        prefix = f"[{stamp}] {display} "
+
+        fmt = QTextCharFormat()
+        fmt.setForeground(QColor(color))
+        fmt.setFont(self._log_font)
+        cursor = self.log.textCursor()
+        cursor.movePosition(QTextCursor.End)
+        self.log.setTextCursor(cursor)
+        self.log.setCurrentCharFormat(fmt)
+        for index, line in enumerate(raw.splitlines() or [""]):
+            if index == 0:
+                self.log.insertPlainText(f"{prefix}{line}\n")
+            else:
+                self.log.insertPlainText(f"{' ' * len(prefix)}{line}\n")
 
     def clear_log(self) -> None:
         """Очищает журнал."""
