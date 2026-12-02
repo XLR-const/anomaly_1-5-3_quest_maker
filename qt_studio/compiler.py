@@ -847,32 +847,9 @@ def _render_dialog(dialog: Dialog, variable: str) -> str:
 
 
 def _render_squad(squad: CustomSquad, variable: str) -> str:
-    """Печатает конструктор ``CustomSquad``."""
-    lines = [
-        f"{variable} = CustomSquad(",
-        f"    id={_render_value(squad.id)},",
-        f"    faction={_render_value(squad.faction)},",
-    ]
-    if squad.template_squad_id:
-        lines.append(
-            f"    template_squad_id={_render_value(squad.template_squad_id)},"
-        )
-    if squad.npc:
-        lines.append(f"    npc={squad.npc!r},")
-    if squad.npc_random:
-        lines.append(f"    npc_random={squad.npc_random!r},")
-    if squad.npc_in_squad:
-        lines.append(f"    npc_in_squad={squad.npc_in_squad!r},")
-    if squad.target_smart:
-        lines.append(
-            f"    target_smart={_render_value(squad.target_smart)},"
-        )
-    if squad.story_id:
-        lines.append(f"    story_id={_render_value(squad.story_id)},")
-    if squad.death_infos:
-        lines.append(f"    death_infos={squad.death_infos!r},")
-    lines.append(")")
-    return "\n".join(lines)
+    """Печатает конструктор ``CustomSquad`` со всеми полями модели."""
+    payload = squad.model_dump(exclude_none=True, by_alias=False)
+    return f"{variable} = CustomSquad(**{payload!r})"
 
 
 def _render_npc(npc: CustomNpc, variable: str) -> str:

@@ -1288,6 +1288,552 @@ class LosslessImportAuditTests(unittest.TestCase):
                 f"{script}: потеря при экспорте .py",
             )
 
+    def test_live_main_window_shows_imported_stage_rules(self) -> None:
+        """Живое окно показывает все действия старта и условия перехода."""
+        from importlib.util import module_from_spec, spec_from_file_location
+
+        from PySide6.QtWidgets import QLabel
+
+        from qt_studio.app import MainWindow
+        from qt_studio.widgets.rule_rows import (
+            ActionRuleRow,
+            ConditionRuleRow,
+        )
+
+        for script, factory in (
+            ("build_golden_test.py", "create_golden_shield_project"),
+            ("build_story_relay.py", "build_project"),
+        ):
+            path = PROJECT_ROOT / "examples" / script
+            spec = spec_from_file_location(f"live_{script[:-3]}", path)
+            self.assertIsNotNone(spec)
+            assert spec is not None and spec.loader is not None
+            module = module_from_spec(spec)
+            spec.loader.exec_module(module)
+            source = getattr(module, factory)()
+
+            window = MainWindow()
+            try:
+                self.assertTrue(window._on_import_py(path))
+                self.assertEqual(window.quest_count, len(source.quests))
+                for tab_index, editor in enumerate(window.editors):
+                    window.tabs.setCurrentIndex(tab_index)
+                    self.app.processEvents()
+                    source_quest = source.quests[editor.quest.id]
+                    source_stages = sorted(
+                        source_quest.stages.values(), key=lambda item: item.id
+                    )
+                    self.assertEqual(
+                        len(editor.quest.stages), len(source_stages)
+                    )
+                    for stage_index, source_stage in enumerate(source_stages):
+                        editor.block_list.setCurrentRow(
+                            editor.row_for_stage(stage_index)
+                        )
+                        self.app.processEvents()
+                        form = editor._stage_form
+                        self.assertIsNotNone(form)
+                        assert form is not None
+
+                        card_titles = {
+                            label.text()
+                            for label in form.findChildren(QLabel)
+                            if label.objectName() == "cardTitle"
+                        }
+                        self.assertNotIn("Warfare-захват смарта", card_titles)
+
+                        action_rows = form.start_actions.findChildren(
+                            ActionRuleRow
+                        )
+                        self.assertEqual(
+                            len(action_rows),
+                            len(source_stage.on_start_actions),
+                        )
+                        self.assertEqual(
+                            form.start_actions.rows_layout.count(),
+                            len(source_stage.on_start_actions),
+                        )
+                        for row, action in zip(
+                            action_rows, source_stage.on_start_actions
+                        ):
+                            self.assertEqual(row.data()["type"], action.type)
+
+                        rules = source_quest.transfer_conditions.get(
+                            source_stage.id
+                        ) or {}
+                        expected_conditions = list(
+                            rules.get("complete") or []
+                        )
+                        expected_capture = source_stage.warfare_capture
+                        condition_rows = (
+                            form.transition_conditions.findChildren(
+                                ConditionRuleRow
+                            )
+                        )
+                        self.assertEqual(
+                            len(condition_rows),
+                            len(expected_conditions)
+                            + (1 if expected_capture else 0),
+                        )
+                        self.assertEqual(
+                            form.transition_conditions.rows_layout.count(),
+                            len(condition_rows),
+                        )
+
+                        data_rows = [row.data() for row in condition_rows]
+                        normal_rows = [
+                            row
+                            for row in data_rows
+                            if row.get("type") != "warfare_capture"
+                        ]
+                        capture_rows = [
+                            row
+                            for row in data_rows
+                            if row.get("type") == "warfare_capture"
+                        ]
+                        self.assertEqual(
+                            [row["type"] for row in normal_rows],
+                            [condition.type for condition in expected_conditions],
+                        )
+                        if expected_capture is None:
+                            self.assertEqual(capture_rows, [])
+                        else:
+                            self.assertEqual(len(capture_rows), 1)
+                            capture_row = capture_rows[0]
+                            self.assertEqual(
+                                capture_row["smart_alias"],
+                                expected_capture.smart_alias,
+                            )
+                            self.assertEqual(
+                                capture_row["enemy_squad_alias"],
+                                expected_capture.enemy_squad_alias,
+                            )
+                            self.assertEqual(
+                                capture_row["ally_squad_alias"] or None,
+                                expected_capture.ally_squad_alias,
+                            )
+                            self.assertEqual(
+                                capture_row["ally_count"],
+                                expected_capture.ally_count,
+                            )
+
+                code = generate_python_code(window.workspace)
+                namespace: dict[str, object] = {}
+                exec(code, namespace)  # noqa: S102 - проверяем экспорт
+                exported = namespace["create_project"]()
+                for quest_id, source_quest in source.quests.items():
+                    exported_quest = exported.quests[quest_id]
+                    source_stages = sorted(
+                        source_quest.stages.values(), key=lambda item: item.id
+                    )
+                    exported_stages = sorted(
+                        exported_quest.stages.values(), key=lambda item: item.id
+                    )
+                    self.assertEqual(
+                        len(exported_stages), len(source_stages), quest_id
+                    )
+                    for exported_stage, source_stage in zip(
+                        exported_stages, source_stages
+                    ):
+                        self.assertEqual(
+                            len(exported_stage.on_start_actions),
+                            len(source_stage.on_start_actions),
+                        )
+                        rules = source_quest.transfer_conditions.get(
+                            source_stage.id
+                        ) or {}
+                        self.assertEqual(
+                            len(exported_quest.transfer_conditions.get(
+                                source_stage.id, {}
+                            ).get("complete", [])),
+                            len(rules.get("complete") or []),
+                        )
+                        if source_stage.warfare_capture is None:
+                            self.assertIsNone(exported_stage.warfare_capture)
+                        else:
+                            self.assertEqual(
+                                exported_stage.warfare_capture.model_dump(
+                                    exclude_none=True
+                                ),
+                                source_stage.warfare_capture.model_dump(
+                                    exclude_none=True
+                                ),
+                            )
+            finally:
+                window.close()
+
+    def test_live_main_window_lossless_story_and_warfare(self) -> None:
+        """Все 3 эталона: действия, диалоги, кастомные сущности и экспорт."""
+        from collections import Counter
+        from importlib.util import module_from_spec, spec_from_file_location
+
+        from qt_studio.app import MainWindow
+        from qt_studio.widgets.forms import SettingsForm
+        from qt_studio.widgets.rule_rows import (
+            ActionRuleRow,
+            ConditionRuleRow,
+        )
+
+        def load_source(file_name: str, factory: str):
+            path = PROJECT_ROOT / "examples" / file_name
+            spec = spec_from_file_location(f"lossless_{path.stem}", path)
+            self.assertIsNotNone(spec)
+            assert spec is not None and spec.loader is not None
+            module = module_from_spec(spec)
+            spec.loader.exec_module(module)
+            return path, getattr(module, factory)()
+
+        def walk_draft_phrases(node, seen: set[int]):
+            if id(node) in seen:
+                return
+            seen.add(id(node))
+            yield node
+            for child in node.children:
+                yield from walk_draft_phrases(child, seen)
+
+        def draft_rows(dialog) -> list:
+            rows = []
+            seen: set[int] = set()
+            for root in dialog.phrases:
+                rows.extend(walk_draft_phrases(root, seen))
+            return rows
+
+        def dump_actions(items) -> Counter:
+            return Counter(
+                repr(item.model_dump(exclude_none=True)) for item in items
+            )
+
+        def dump_conditions(items) -> Counter:
+            return Counter(
+                repr(item.model_dump(exclude_none=True)) for item in items
+            )
+
+        def draft_actions(dialog) -> Counter:
+            return Counter(
+                repr(dict(action))
+                for phrase in draft_rows(dialog)
+                for action in phrase.actions
+            )
+
+        def draft_conditions(dialog) -> Counter:
+            return Counter(
+                repr(dict(condition))
+                for phrase in draft_rows(dialog)
+                for condition in phrase.conditions
+            )
+
+        for script, factory in (
+            ("build_story_relay.py", "build_project"),
+            ("custom_npc_quest.py", "create_project"),
+            ("build_golden_test.py", "create_golden_shield_project"),
+        ):
+            path, source = load_source(script, factory)
+            window = MainWindow()
+            try:
+                self.assertTrue(window._on_import_py(path))
+                self.assertEqual(window.quest_count, len(source.quests))
+                editors = {editor.quest.id: editor for editor in window.editors}
+                self.assertEqual(set(editors), set(source.quests))
+
+                for quest_id, source_quest in source.quests.items():
+                    editor = editors[quest_id]
+                    window.tabs.setCurrentIndex(window.editors.index(editor))
+                    self.app.processEvents()
+
+                    # Действия уровня квеста доступны в форме настроек.
+                    editor.block_list.setCurrentRow(0)
+                    self.app.processEvents()
+                    settings = editor._form
+                    self.assertIsInstance(settings, SettingsForm)
+                    for field_name in (
+                        "on_init_actions",
+                        "on_complete_actions",
+                        "on_fail_actions",
+                    ):
+                        widget = getattr(settings, field_name)
+                        expected = list(getattr(source_quest, field_name))
+                        rows = widget.findChildren(ActionRuleRow)
+                        self.assertEqual(len(rows), len(expected), field_name)
+                        self.assertEqual(widget.rows_layout.count(), len(expected))
+                        for row, action in zip(rows, expected):
+                            self.assertEqual(
+                                row.data(),
+                                action.model_dump(exclude_none=True),
+                            )
+
+                    # Все диалоги квеста перенесены в take_dialog/stages.
+                    drafts = {editor.quest.take_dialog.id: editor.quest.take_dialog}
+                    for stage in editor.quest.stages:
+                        for dialog in stage.dialogs:
+                            drafts[dialog.id] = dialog
+                    expected_dialogs = {
+                        dialog_id: source.dialogs[dialog_id]
+                        for dialog_id in source_quest.dialog_ids
+                    }
+                    self.assertEqual(set(drafts), set(expected_dialogs))
+                    for dialog_id, source_dialog in expected_dialogs.items():
+                        self.assertEqual(
+                            Counter(
+                                repr(dict(condition))
+                                for condition in drafts[
+                                    dialog_id
+                                ].preconditions
+                            ),
+                            dump_conditions(source_dialog.preconditions),
+                            f"{script}: dialog preconditions in {dialog_id}",
+                        )
+                        self.assertEqual(
+                            draft_actions(drafts[dialog_id]),
+                            dump_actions(
+                                action
+                                for phrase in source_dialog.phrases.values()
+                                for action in phrase.actions
+                            ),
+                            f"{script}: actions in {dialog_id}",
+                        )
+                        self.assertEqual(
+                            draft_conditions(drafts[dialog_id]),
+                            dump_conditions(
+                                condition
+                                for phrase in source_dialog.phrases.values()
+                                for condition in phrase.preconditions
+                            ),
+                            f"{script}: conditions in {dialog_id}",
+                        )
+
+                    source_stages = sorted(
+                        source_quest.stages.values(), key=lambda item: item.id
+                    )
+                    self.assertEqual(len(editor.quest.stages), len(source_stages))
+                    for stage_index, source_stage in enumerate(source_stages):
+                        editor.block_list.setCurrentRow(
+                            editor.row_for_stage(stage_index)
+                        )
+                        self.app.processEvents()
+                        form = editor._stage_form
+                        self.assertIsNotNone(form)
+                        assert form is not None
+
+                        action_rows = form.start_actions.findChildren(
+                            ActionRuleRow
+                        )
+                        self.assertEqual(
+                            len(action_rows),
+                            len(source_stage.on_start_actions),
+                            f"{script}: stage {source_stage.id} start",
+                        )
+                        for row, action in zip(
+                            action_rows, source_stage.on_start_actions
+                        ):
+                            self.assertEqual(
+                                row.data(),
+                                action.model_dump(exclude_none=True),
+                            )
+
+                        rules = source_quest.transfer_conditions.get(
+                            source_stage.id
+                        ) or {}
+                        expected_conditions = list(
+                            rules.get("complete") or []
+                        )
+                        expected_capture = source_stage.warfare_capture
+                        condition_rows = (
+                            form.transition_conditions.findChildren(
+                                ConditionRuleRow
+                            )
+                        )
+                        self.assertEqual(
+                            len(condition_rows),
+                            len(expected_conditions)
+                            + (1 if expected_capture else 0),
+                        )
+                        data_rows = [row.data() for row in condition_rows]
+                        normal_rows = [
+                            row
+                            for row in data_rows
+                            if row.get("type") != "warfare_capture"
+                        ]
+                        self.assertEqual(
+                            [row["type"] for row in normal_rows],
+                            [
+                                condition.type
+                                for condition in expected_conditions
+                            ],
+                        )
+                        if expected_capture is not None:
+                            capture_row = next(
+                                row
+                                for row in data_rows
+                                if row.get("type") == "warfare_capture"
+                            )
+                            expected = expected_capture.model_dump(
+                                exclude_none=True
+                            )
+                            for key, value in expected.items():
+                                self.assertEqual(capture_row[key], value)
+
+                        self.assertEqual(
+                            form.dialog_tabs.count(),
+                            len(editor.quest.stages[stage_index].dialogs),
+                        )
+
+                    # Кастомные NPC/отряды: данные, Палитра и обратный .py.
+                    custom_npcs = {
+                        record["id"]: record
+                        for record in window.workspace.custom_npcs
+                    }
+                    custom_squads = {
+                        record["id"]: record
+                        for record in window.workspace.custom_squads
+                    }
+                    self.assertEqual(
+                        custom_npcs,
+                        {
+                            npc_id: npc.model_dump(exclude_none=True)
+                            for npc_id, npc in source.npcs.items()
+                        },
+                    )
+                    self.assertEqual(
+                        custom_squads,
+                        {
+                            squad_id: squad.model_dump(exclude_none=True)
+                            for squad_id, squad in source.squads.items()
+                        },
+                    )
+                    for entity_id in custom_npcs:
+                        palette = next(
+                            record
+                            for record in window.workspace.palette["npcs"]
+                            if record["id"] == entity_id
+                        )
+                        self.assertIn("[Custom]", palette["label"])
+                    for entity_id in custom_squads:
+                        palette = next(
+                            record
+                            for record in window.workspace.palette["squads"]
+                            if record["id"] == entity_id
+                        )
+                        self.assertIn("[Custom]", palette["label"])
+
+                code = generate_python_code(window.workspace)
+                namespace: dict[str, object] = {}
+                exec(code, namespace)  # noqa: S102 - проверяем экспорт
+                exported = namespace["create_project"]()
+                for quest_id, source_quest in source.quests.items():
+                    exported_quest = exported.quests[quest_id]
+                    for field_name in (
+                        "on_init_actions",
+                        "on_complete_actions",
+                        "on_fail_actions",
+                    ):
+                        self.assertEqual(
+                            [
+                                item.model_dump(exclude_none=True)
+                                for item in getattr(exported_quest, field_name)
+                            ],
+                            [
+                                item.model_dump(exclude_none=True)
+                                for item in getattr(source_quest, field_name)
+                            ],
+                            f"{script}: export {quest_id}.{field_name}",
+                        )
+                    source_stages = sorted(
+                        source_quest.stages.values(), key=lambda item: item.id
+                    )
+                    for source_stage in source_stages:
+                        exported_stage = exported_quest.stages[
+                            source_stage.id
+                        ]
+                        self.assertEqual(
+                            [
+                                item.model_dump(exclude_none=True)
+                                for item in exported_stage.on_start_actions
+                            ],
+                            [
+                                item.model_dump(exclude_none=True)
+                                for item in source_stage.on_start_actions
+                            ],
+                        )
+                        if source_stage.warfare_capture is None:
+                            self.assertIsNone(exported_stage.warfare_capture)
+                        else:
+                            self.assertEqual(
+                                exported_stage.warfare_capture.model_dump(
+                                    exclude_none=True
+                                ),
+                                source_stage.warfare_capture.model_dump(
+                                    exclude_none=True
+                                ),
+                            )
+                self.assertEqual(
+                    {
+                        npc_id: npc.model_dump(exclude_none=True)
+                        for npc_id, npc in exported.npcs.items()
+                    },
+                    {
+                        npc_id: npc.model_dump(exclude_none=True)
+                        for npc_id, npc in source.npcs.items()
+                    },
+                    f"{script}: export npcs",
+                )
+                self.assertEqual(
+                    {
+                        squad_id: squad.model_dump(exclude_none=True)
+                        for squad_id, squad in exported.squads.items()
+                    },
+                    {
+                        squad_id: squad.model_dump(exclude_none=True)
+                        for squad_id, squad in source.squads.items()
+                    },
+                    f"{script}: export squads",
+                )
+                exported_actions = Counter(
+                    action.model_dump(exclude_none=True)["type"]
+                    for dialog in exported.dialogs.values()
+                    for phrase in dialog.phrases.values()
+                    for action in phrase.actions
+                )
+                source_actions = Counter(
+                    action.model_dump(exclude_none=True)["type"]
+                    for dialog in source.dialogs.values()
+                    for phrase in dialog.phrases.values()
+                    for action in phrase.actions
+                )
+                self.assertEqual(exported_actions, source_actions)
+
+                def project_conditions(project):
+                    counter = Counter()
+                    for dialog in project.dialogs.values():
+                        for condition in dialog.preconditions:
+                            counter[condition.type] += 1
+                        for phrase in dialog.phrases.values():
+                            for condition in phrase.preconditions:
+                                counter[condition.type] += 1
+                    for quest in project.quests.values():
+                        for rules in quest.transfer_conditions.values():
+                            for key in ("complete", "fail"):
+                                for condition in rules.get(key, []):
+                                    counter[condition.type] += 1
+                        for stage in quest.stages.values():
+                            for variant in stage.descr_variants:
+                                for condition in variant.when:
+                                    counter[condition.type] += 1
+                            for variant in stage.target_variants:
+                                for condition in variant.when:
+                                    counter[condition.type] += 1
+                        for condlist in quest.extra_condlists:
+                            for condition in condlist.when:
+                                counter[condition.type] += 1
+                    return counter
+
+                self.assertEqual(
+                    project_conditions(exported),
+                    project_conditions(source),
+                    f"{script}: export conditions",
+                )
+            finally:
+                window.close()
+
     def test_all_condition_and_action_types_survive_import_and_ui(self) -> None:
         from qt_studio.importer import import_python_script
         from qt_studio.widgets.rule_rows import (

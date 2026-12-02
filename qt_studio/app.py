@@ -669,6 +669,20 @@ class MainWindow(QMainWindow):
     # Файл: импорт и экспорт .py
     # ------------------------------------------------------------------
 
+    def _on_import_py(self, path: str | Path) -> bool:
+        """Импортирует ``.py`` в рабочую зону и перестраивает живые формы."""
+        try:
+            workspace = import_python_script(path)
+        except Exception as exc:  # noqa: BLE001
+            QMessageBox.critical(self, "Импорт", str(exc))
+            return False
+        self.set_workspace(workspace)
+        self.current_project_path = None
+        self.is_dirty = True
+        self.update_window_title()
+        self.statusBar().showMessage(f"Импортирован скрипт: {path}", 5000)
+        return True
+
     def import_script_dialog(self) -> None:
         """Импортирует готовый Python-скрипт в рабочую зону."""
         path, _ = QFileDialog.getOpenFileName(
@@ -677,18 +691,8 @@ class MainWindow(QMainWindow):
             str(get_default_projects_dir()),
             "Python (*.py)",
         )
-        if not path:
-            return
-        try:
-            workspace = import_python_script(path)
-        except Exception as exc:  # noqa: BLE001
-            QMessageBox.critical(self, "Импорт", str(exc))
-            return
-        self.set_workspace(workspace)
-        self.current_project_path = None
-        self.is_dirty = True
-        self.update_window_title()
-        self.statusBar().showMessage(f"Импортирован скрипт: {path}", 5000)
+        if path:
+            self._on_import_py(path)
 
     def export_current_quest_dialog(self) -> None:
         """Экспортирует только активный квест в отдельный ``.py``."""

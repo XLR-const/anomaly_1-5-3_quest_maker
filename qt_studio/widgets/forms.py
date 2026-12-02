@@ -163,6 +163,39 @@ class SettingsForm(QWidget):
         form.addRow("", self.warfare_check)
         body.addLayout(form)
         root.addWidget(card)
+
+        events_card, events_body = _make_card(
+            "События при старте / завершении квеста",
+            "Действия уровня квеста: старт, награда и провал/отмена.",
+        )
+        self.on_init_actions = ActionListWidget(
+            events_card, workspace=self._workspace
+        )
+        self.on_init_actions.set_items(
+            [dict(item) for item in quest.on_init_actions]
+        )
+        self.on_complete_actions = ActionListWidget(
+            events_card, workspace=self._workspace
+        )
+        self.on_complete_actions.set_items(
+            [dict(item) for item in quest.on_complete_actions]
+        )
+        self.on_fail_actions = ActionListWidget(
+            events_card, workspace=self._workspace
+        )
+        self.on_fail_actions.set_items(
+            [dict(item) for item in quest.on_fail_actions]
+        )
+        for title, widget in (
+            ("При старте (on_init_actions)", self.on_init_actions),
+            ("При завершении (on_complete_actions)", self.on_complete_actions),
+            ("При провале (on_fail_actions)", self.on_fail_actions),
+        ):
+            caption = QLabel(title, events_card)
+            caption.setObjectName("fieldCaption")
+            events_body.addWidget(caption)
+            events_body.addWidget(widget)
+        root.addWidget(events_card)
         root.addStretch(1)
 
         self.title_edit.textChanged.connect(self._sync)
@@ -175,6 +208,9 @@ class SettingsForm(QWidget):
         self.item_count.valueChanged.connect(self._sync)
         self.story_check.toggled.connect(self._sync)
         self.warfare_check.toggled.connect(self._sync)
+        self.on_init_actions.changed.connect(self._sync)
+        self.on_complete_actions.changed.connect(self._sync)
+        self.on_fail_actions.changed.connect(self._sync)
 
     def _sync(self, *_args) -> None:
         new_giver = self.giver_edit.get_value()
@@ -196,6 +232,9 @@ class SettingsForm(QWidget):
         self.quest.reward_item_count = self.item_count.value()
         self.quest.is_storyline = self.story_check.isChecked()
         self.quest.requires_warfare = self.warfare_check.isChecked()
+        self.quest.on_init_actions = self.on_init_actions.items()
+        self.quest.on_complete_actions = self.on_complete_actions.items()
+        self.quest.on_fail_actions = self.on_fail_actions.items()
         self.changed.emit()
 
 
@@ -335,37 +374,7 @@ class StageForm(QWidget):
         dialogs_body.addWidget(self.dialog_tabs)
         root.addWidget(dialogs_card)
 
-        # 4. Warfare-захват и провальные условия.
-        capture = stage.warfare_capture or {}
-        capture_card, capture_body = _make_card(
-            "Warfare-захват смарта",
-            "Заполните смарт и вражеский отряд; остальное опционально.",
-        )
-        capture_form = QFormLayout()
-        capture_form.setSpacing(8)
-        self.capture_smart_edit = _line(
-            capture_card, str(capture.get("smart_alias") or ""), "ID смарта"
-        )
-        self.capture_enemy_edit = _line(
-            capture_card,
-            str(capture.get("enemy_squad_alias") or ""),
-            "Вражеский отряд",
-        )
-        self.capture_ally_edit = _line(
-            capture_card,
-            str(capture.get("ally_squad_alias") or ""),
-            "Союзный отряд",
-        )
-        self.capture_ally_count = QSpinBox(capture_card)
-        self.capture_ally_count.setRange(0, 100)
-        self.capture_ally_count.setValue(int(capture.get("ally_count") or 0))
-        capture_form.addRow("Смарт", self.capture_smart_edit)
-        capture_form.addRow("Враг", self.capture_enemy_edit)
-        capture_form.addRow("Союзник", self.capture_ally_edit)
-        capture_form.addRow("Союзников", self.capture_ally_count)
-        capture_body.addLayout(capture_form)
-        root.addWidget(capture_card)
-
+        # 4. Провальные условия.
         fail_card, fail_body = _make_card(
             "Условия провала этапа",
             "Необязательно: при истинности этап завершится неудачей.",
@@ -379,17 +388,23 @@ class StageForm(QWidget):
         fail_body.addWidget(self.fail_conditions)
         root.addWidget(fail_card)
 
-        # 5. Условие перехода.
+        # 5. Условие перехода (Warfare-захват — обычный пункт списка).
         transition_card, transition_body = _make_card(
             "Условие перехода на следующий этап",
-            "Все условия должны быть истинны. Пустой список — переход без проверки.",
+            "Все условия должны быть истинны. Пустой список — переход без проверки. "
+            "Захват смарта (Warfare) добавляется отдельным пунктом списка.",
         )
         self.transition_conditions = ConditionListWidget(
             transition_card, workspace=self._workspace
         )
-        self.transition_conditions.set_items(
-            [dict(item) for item in stage.transition_conditions]
-        )
+        transition_items = [
+            dict(item) for item in stage.transition_conditions
+        ]
+        if stage.warfare_capture:
+            capture_item = dict(stage.warfare_capture)
+            capture_item["type"] = "warfare_capture"
+            transition_items.append(capture_item)
+        self.transition_conditions.set_items(transition_items)
         transition_body.addWidget(self.transition_conditions)
         root.addWidget(transition_card)
         root.addStretch(1)
@@ -402,10 +417,6 @@ class StageForm(QWidget):
         self.start_actions.changed.connect(self._sync)
         self.transition_conditions.changed.connect(self._sync)
         self.fail_conditions.changed.connect(self._sync)
-        self.capture_smart_edit.textChanged.connect(self._sync)
-        self.capture_enemy_edit.textChanged.connect(self._sync)
-        self.capture_ally_edit.textChanged.connect(self._sync)
-        self.capture_ally_count.valueChanged.connect(self._sync)
         self.add_dialog_button.clicked.connect(self.add_dialog)
         self.delete_dialog_button.clicked.connect(self.remove_dialog)
 
@@ -418,19 +429,46 @@ class StageForm(QWidget):
         self.stage.descr_en = self.descr_en_field.text()
         self.stage.target_alias = self.target_edit.get_value()
         self.stage.start_actions = self.start_actions.items()
-        self.stage.transition_conditions = self.transition_conditions.items()
         self.stage.fail_conditions = self.fail_conditions.items()
-        smart = self.capture_smart_edit.text().strip()
-        enemy = self.capture_enemy_edit.text().strip()
-        if smart and enemy:
-            self.stage.warfare_capture = {
+
+        transitions: list[dict] = []
+        capture: dict | None = None
+        capture_fields = {
+            "type",
+            "smart_alias",
+            "enemy_squad_alias",
+            "ally_squad_alias",
+            "ally_count",
+        }
+        for item in self.transition_conditions.items():
+            if item.get("type") != "warfare_capture":
+                transitions.append(item)
+                continue
+            smart = str(item.get("smart_alias") or "").strip()
+            enemy = str(item.get("enemy_squad_alias") or "").strip()
+            if not smart or not enemy:
+                continue
+            try:
+                ally_count = max(0, int(item.get("ally_count") or 0))
+            except (TypeError, ValueError):
+                ally_count = 0
+            capture = {
                 "smart_alias": smart,
                 "enemy_squad_alias": enemy,
-                "ally_squad_alias": self.capture_ally_edit.text().strip() or None,
-                "ally_count": self.capture_ally_count.value(),
+                "ally_count": ally_count,
             }
-        else:
-            self.stage.warfare_capture = None
+            ally = str(item.get("ally_squad_alias") or "").strip()
+            if ally:
+                capture["ally_squad_alias"] = ally
+            capture.update(
+                {
+                    key: value
+                    for key, value in item.items()
+                    if key not in capture_fields
+                }
+            )
+        self.stage.transition_conditions = transitions
+        self.stage.warfare_capture = capture
         self.changed.emit()
 
     def _build_dialog_tabs(self) -> None:

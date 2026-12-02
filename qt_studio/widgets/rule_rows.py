@@ -202,6 +202,7 @@ CONDITION_TYPES: list[tuple[str, str]] = [
     ("Есть деньги", "has_money"),
     ("Владелец смарта", "smart_owner"),
     ("Отряд / цель уничтожен", "squad_dead"),
+    ("Захват смарта (Warfare)", "warfare_capture"),
 ]
 
 ACTION_TYPES: list[tuple[str, str]] = [
@@ -244,6 +245,12 @@ CONDITION_FIELDS: dict[str, list[FieldSpec]] = {
             "text",
             "",
         ),
+    ],
+    "warfare_capture": [
+        ("smart_alias", "Смарт", "text", ""),
+        ("enemy_squad_alias", "Вражеский отряд", "text", ""),
+        ("ally_squad_alias", "Союзный отряд", "text", ""),
+        ("ally_count", "Кол-во союзников", "int", 0),
     ],
 }
 
@@ -297,6 +304,9 @@ FIELD_COMPLETION_CATEGORIES: dict[tuple[str, str], tuple[str, ...]] = {
     ("smart_owner", "smart_alias"): ("smarts",),
     ("squad_dead", "squad_id"): ("squads",),
     ("squad_dead", "death_info"): ("info_portions",),
+    ("warfare_capture", "smart_alias"): ("smarts",),
+    ("warfare_capture", "enemy_squad_alias"): ("squads",),
+    ("warfare_capture", "ally_squad_alias"): ("squads",),
     ("give_info", "info"): ("info_portions",),
     ("remove_info", "info"): ("info_portions",),
     ("give_item", "item_alias"): ("items",),
