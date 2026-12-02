@@ -50,7 +50,10 @@ from qt_studio.widgets.completion import (
     set_completion_hub,
 )
 from qt_studio.widgets.forms import SettingsForm, StageForm, TakeForm
+from qt_studio.widgets.free_dialogs import FreeDialogsWidget
+from qt_studio.widgets.merge_panel import MergePanel
 from qt_studio.widgets.right_panel import RightStudioPanel
+from qt_studio.widgets.story_map import StoryMapWidget
 
 
 class CodePage(QWidget):
@@ -446,6 +449,16 @@ class MainWindow(QMainWindow):
         root.addWidget(self.stack, 1)
 
         self.code_page = CodePage(self)
+        self.story_page = StoryMapWidget(self.workspace, self)
+        self.free_dialogs_page = FreeDialogsWidget(self.workspace, self)
+        self.merge_page = MergePanel(self.workspace, self)
+        self.story_map = self.story_page
+        self.free_dialogs = self.free_dialogs_page
+        self.merge_panel = self.merge_page
+        self.story_page.quest_open_requested.connect(self._open_quest_by_index)
+        self.free_dialogs_page.changed.connect(self._on_free_dialogs_changed)
+        self.merge_page.changed.connect(self._on_merge_changed)
+        self.merge_page.merged.connect(self._on_merge_changed)
         self._build_pages()
 
         self.tabs.currentChanged.connect(self._on_tab_changed)
@@ -769,20 +782,38 @@ class MainWindow(QMainWindow):
                 self.stack.removeWidget(editor)
                 editor.deleteLater()
             self.editors.clear()
+            for page in (
+                self.story_page,
+                self.free_dialogs_page,
+                self.merge_page,
+                self.code_page,
+            ):
+                self.stack.removeWidget(page)
 
             self.workspace = workspace
             self.workspace_edit.blockSignals(True)
             self.workspace_edit.setText(workspace.workspace_name)
             self.workspace_edit.blockSignals(False)
             self.completion_hub.set_workspace(workspace)
+            self.story_page.set_workspace(workspace)
+            self.free_dialogs_page.set_workspace(workspace)
+            self.merge_page.set_workspace(workspace)
 
             self._tabs_ready = False
             for quest in workspace.quests:
                 self._append_quest_page(quest)
             self.tabs.addTab("+")
-            if self.stack.indexOf(self.code_page) < 0:
-                self.stack.addWidget(self.code_page)
+            self.tabs.addTab("Карта сюжета")
+            self.tabs.addTab("Свободные диалоги")
+            self.tabs.addTab("Слияние (Merge)")
             self.tabs.addTab("Код (.py)")
+            for page in (
+                self.story_page,
+                self.free_dialogs_page,
+                self.merge_page,
+                self.code_page,
+            ):
+                self.stack.addWidget(page)
             self._tabs_ready = True
             quest_index = min(
                 target_quest_index,
@@ -817,8 +848,17 @@ class MainWindow(QMainWindow):
         for quest in self.workspace.quests:
             self._append_quest_page(quest)
         self.tabs.addTab("+")
-        self.stack.addWidget(self.code_page)
+        self.tabs.addTab("Карта сюжета")
+        self.tabs.addTab("Свободные диалоги")
+        self.tabs.addTab("Слияние (Merge)")
         self.tabs.addTab("Код (.py)")
+        for page in (
+            self.story_page,
+            self.free_dialogs_page,
+            self.merge_page,
+            self.code_page,
+        ):
+            self.stack.addWidget(page)
         self._tabs_ready = True
         self.tabs.setCurrentIndex(0)
         self.stack.setCurrentIndex(0)
@@ -831,12 +871,9 @@ class MainWindow(QMainWindow):
             hub=self.completion_hub,
         )
         editor.changed.connect(self._on_quest_changed)
-        code_stack_index = self.stack.indexOf(self.code_page)
-        insert_at = (
-            code_stack_index if code_stack_index >= 0 else self.stack.count()
-        )
         title = quest.title_ru or "Без названия"
-        tab_insert_at = self.plus_index
+        insert_at = len(self.editors)
+        tab_insert_at = insert_at
         self.editors.append(editor)
         self.stack.insertWidget(insert_at, editor)
         if self._tabs_ready:
@@ -854,9 +891,24 @@ class MainWindow(QMainWindow):
         return self.quest_count
 
     @property
+    def story_index(self) -> int:
+        """Индекс вкладки ``Карта сюжета``."""
+        return self.quest_count + 1
+
+    @property
+    def free_dialogs_index(self) -> int:
+        """Индекс вкладки ``Свободные диалоги``."""
+        return self.quest_count + 2
+
+    @property
+    def merge_index(self) -> int:
+        """Индекс вкладки ``Слияние (Merge)``."""
+        return self.quest_count + 3
+
+    @property
     def code_index(self) -> int:
         """Индекс вкладки ``Код (.py)``."""
-        return self.quest_count + 1
+        return self.quest_count + 4
 
     def _on_tab_changed(self, index: int) -> None:
         if self._building or index < 0:
@@ -866,9 +918,23 @@ class MainWindow(QMainWindow):
                 self.tabs.setCurrentIndex(self._last_valid_tab)
             return
         if index == self.code_index:
-            self.stack.setCurrentIndex(self.stack.count() - 1)
+            self.stack.setCurrentWidget(self.code_page)
             self._last_valid_tab = index
             self.refresh_code()
+            return
+        if index == self.story_index:
+            self.story_page.refresh()
+            self.stack.setCurrentWidget(self.story_page)
+            self._last_valid_tab = index
+            return
+        if index == self.free_dialogs_index:
+            self.free_dialogs_page.refresh()
+            self.stack.setCurrentWidget(self.free_dialogs_page)
+            self._last_valid_tab = index
+            return
+        if index == self.merge_index:
+            self.stack.setCurrentWidget(self.merge_page)
+            self._last_valid_tab = index
             return
         self.stack.setCurrentIndex(index)
         self.workspace.active_quest_index = index
@@ -917,6 +983,27 @@ class MainWindow(QMainWindow):
     def select_code_tab(self) -> None:
         """Открывает вкладку ``Код (.py)`` (удобно для тестов)."""
         self.tabs.setCurrentIndex(self.code_index)
+        self.refresh_code()
+
+    def _open_quest_by_index(self, index: int) -> None:
+        """Открывает квест на редактирование (двойной клик по карте)."""
+        if not 0 <= index < self.quest_count:
+            return
+        self.tabs.setCurrentIndex(index)
+        self.stack.setCurrentIndex(index)
+        self.workspace.active_quest_index = index
+        self._last_valid_tab = index
+
+    def _on_free_dialogs_changed(self) -> None:
+        """Свободные диалоги изменились — пересобираем код."""
+        self.mark_dirty()
+        self.refresh_code()
+
+    def _on_merge_changed(self, *_args) -> None:
+        """После слияния обновляем карту, диалоги и живой код."""
+        self.story_page.refresh()
+        self.free_dialogs_page.refresh()
+        self.mark_dirty()
         self.refresh_code()
 
     def quest_editor(self, index: int) -> QuestEditor:

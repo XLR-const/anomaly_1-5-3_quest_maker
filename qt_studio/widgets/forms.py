@@ -5,6 +5,7 @@ from __future__ import annotations
 from PySide6.QtCore import Signal
 from PySide6.QtWidgets import (
     QCheckBox,
+    QComboBox,
     QFormLayout,
     QFrame,
     QHBoxLayout,
@@ -164,6 +165,46 @@ class SettingsForm(QWidget):
         body.addLayout(form)
         root.addWidget(card)
 
+        # Цепочка сюжета: доступность после другого квеста и поршень завершения.
+        chain_card, chain_body = _make_card(
+            "Цепочка сюжета",
+            "Выберите, после какого квеста доступен этот квест. Условие "
+            "HasInfo автоматически добавляется в корневую реплику взятия.",
+        )
+        chain_form = QFormLayout()
+        chain_form.setSpacing(8)
+        chain_form.setFieldGrowthPolicy(QFormLayout.AllNonFixedFieldsGrow)
+        self.available_after_combo = QComboBox(chain_card)
+        self.available_after_combo.addItem("Сразу с начала игры", "")
+        self._quest_options: list[tuple[str, str]] = []
+        for other in (self._workspace.quests if self._workspace else []):
+            if other is quest:
+                continue
+            self.available_after_combo.addItem(
+                other.title_ru or other.id, other.id
+            )
+            self._quest_options.append((other.id, other.effective_complete_info()))
+        self.after_quest_combo = self.available_after_combo
+        self._select_available_quest(quest.available_info)
+        self.complete_info_edit = PaletteComboBox(
+            "info_portions",
+            self._workspace,
+            chain_card,
+            value=quest.effective_complete_info(),
+            placeholder="Поршень завершения квеста",
+        )
+        self.complete_info_edit.setToolTip(
+            "Инфопоршень, выдаваемый при завершении квеста."
+        )
+        self.complete_info_combo = self.complete_info_edit
+        self.available_after = self.available_after_combo
+        chain_form.addRow("Доступен после квеста", self.available_after_combo)
+        chain_form.addRow(
+            "Поршень завершения (complete_info)", self.complete_info_edit
+        )
+        chain_body.addLayout(chain_form)
+        root.addWidget(chain_card)
+
         events_card, events_body = _make_card(
             "События при старте / завершении квеста",
             "Действия уровня квеста: старт, награда и провал/отмена.",
@@ -208,9 +249,60 @@ class SettingsForm(QWidget):
         self.item_count.valueChanged.connect(self._sync)
         self.story_check.toggled.connect(self._sync)
         self.warfare_check.toggled.connect(self._sync)
+        self.available_after_combo.currentIndexChanged.connect(
+            self._on_available_after_changed
+        )
+        self.complete_info_edit.currentTextChanged.connect(self._sync)
         self.on_init_actions.changed.connect(self._sync)
         self.on_complete_actions.changed.connect(self._sync)
         self.on_fail_actions.changed.connect(self._sync)
+
+    def _select_available_quest(self, available_info: str) -> None:
+        """Выбирает в списке квест, чей ``complete_info`` совпал с условием."""
+        target = str(available_info or "").strip()
+        index = 0
+        if target:
+            for position, (_quest_id, info) in enumerate(
+                self._quest_options, start=1
+            ):
+                if info == target:
+                    index = position
+                    break
+        self.available_after_combo.blockSignals(True)
+        try:
+            self.available_after_combo.setCurrentIndex(index)
+        finally:
+            self.available_after_combo.blockSignals(False)
+
+    def _on_available_after_changed(self, index: int) -> None:
+        """Связывает квест с выбранным предшественником через ``HasInfo``."""
+        previous_info = self.quest.available_info
+        if index <= 0:
+            self.quest.available_info = ""
+            info = ""
+        else:
+            info = self._quest_options[index - 1][1]
+            self.quest.available_info = info
+            if self.quest.take_dialog.phrases:
+                root = self.quest.take_dialog.phrases[0]
+                if not any(
+                    str(item.get("type") or "") == "has_info"
+                    and str(item.get("info") or "") == info
+                    for item in root.conditions
+                ):
+                    root.conditions.append({"type": "has_info", "info": info})
+        if previous_info and previous_info != info:
+            for dialog in [self.quest.take_dialog]:
+                for phrase in dialog.phrases:
+                    phrase.conditions = [
+                        item
+                        for item in phrase.conditions
+                        if not (
+                            str(item.get("type") or "") == "has_info"
+                            and str(item.get("info") or "") == previous_info
+                        )
+                    ]
+        self._sync()
 
     def _sync(self, *_args) -> None:
         new_giver = self.giver_edit.get_value()
@@ -232,6 +324,7 @@ class SettingsForm(QWidget):
         self.quest.reward_item_count = self.item_count.value()
         self.quest.is_storyline = self.story_check.isChecked()
         self.quest.requires_warfare = self.warfare_check.isChecked()
+        self.quest.complete_info = self.complete_info_edit.get_value().strip()
         self.quest.on_init_actions = self.on_init_actions.items()
         self.quest.on_complete_actions = self.on_complete_actions.items()
         self.quest.on_fail_actions = self.on_fail_actions.items()

@@ -465,9 +465,15 @@ def import_python_script(py_path: str | Path) -> WorkspaceProject:
     project = _project_from_module(module)
 
     quests = [_quest_draft(quest, project) for quest in project.quests.values()]
+    free_dialogs = [
+        _dialog_draft(dialog)
+        for dialog in project.dialogs.values()
+        if getattr(dialog, "task_id", None) is None
+    ]
     workspace = WorkspaceProject(
         workspace_name=str(project.name or path.stem),
         quests=quests,
+        free_dialogs=free_dialogs,
         custom_npcs=[
             npc.model_dump(mode="python", exclude_none=True)
             for npc in project.npcs.values()

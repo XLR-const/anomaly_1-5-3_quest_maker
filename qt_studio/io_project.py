@@ -147,6 +147,9 @@ def workspace_to_dict(workspace: WorkspaceProject) -> dict[str, Any]:
         "active_quest_index": workspace.active_quest_index,
         "active_step_index": workspace.active_step_index,
         "quests": [_quest_to_dict(quest) for quest in workspace.quests],
+        "free_dialogs": [
+            _dialog_to_dict(dialog) for dialog in workspace.free_dialogs
+        ],
     }
 
 
@@ -341,9 +344,15 @@ def workspace_from_dict(data: dict[str, Any]) -> WorkspaceProject:
         for item in data.get("custom_squads") or []
         if isinstance(item, dict)
     ]
+    free_dialogs = [
+        _dialog_from_dict(item)
+        for item in data.get("free_dialogs") or []
+        if isinstance(item, dict)
+    ]
     return WorkspaceProject(
         workspace_name=str(data.get("workspace_name") or "my_story_mod"),
         quests=quests,
+        free_dialogs=free_dialogs,
         palette=palette,
         info_portions=info_portions,
         custom_npcs=custom_npcs,

@@ -147,6 +147,35 @@ class QuestDraft:
         if not self.stages:
             self.stages.append(self.make_stage())
 
+    @property
+    def default_complete_info(self) -> str:
+        """Поршень завершения по умолчанию: ``<quest_id>_done``."""
+        return f"{make_identifier(self.id, fallback='quest')}_done"
+
+    def effective_complete_info(self) -> str:
+        """Возвращает заданный или автоматический поршень завершения."""
+        return (self.complete_info or "").strip() or self.default_complete_info
+
+    def link_after_quest(self, previous: "QuestDraft | None") -> None:
+        """Связывает квест с предыдущим через ``available_info`` и ``HasInfo``.
+
+        При выборе предыдущего квеста его ``complete_info`` копируется в
+        ``available_info``, а в корневую реплику диалога взятия добавляется
+        условие ``HasInfo`` (если его ещё нет).
+        """
+        info = previous.effective_complete_info() if previous else ""
+        self.available_info = info
+        if not info or not self.take_dialog.phrases:
+            return
+        root = self.take_dialog.phrases[0]
+        if any(
+            str(item.get("type") or "") == "has_info"
+            and str(item.get("info") or "") == info
+            for item in root.conditions
+        ):
+            return
+        root.conditions.append({"type": "has_info", "info": info})
+
     def make_stage(self, title: str | None = None) -> StageDraft:
         """Создаёт новый этап с уникальным ID."""
         used = {stage.id for stage in self.stages}
@@ -189,6 +218,7 @@ class WorkspaceProject:
 
     workspace_name: str
     quests: list[QuestDraft] = field(default_factory=list)
+    free_dialogs: list[DialogDraft] = field(default_factory=list)
     palette: dict[str, list[dict[str, str]]] = field(
         default_factory=_empty_palette
     )
@@ -429,6 +459,34 @@ class WorkspaceProject:
         quest = make_default_quest(quest_id, title=title, giver_npc="")
         self.quests.append(quest)
         return quest
+
+    def next_free_dialog_id(self, base: str = "free_dialog") -> str:
+        """Подбирает уникальный ID свободного диалога (``task_id=None``)."""
+        used = {dialog.id for dialog in self.free_dialogs}
+        if base not in used:
+            return base
+        index = 2
+        while f"{base}_{index}" in used:
+            index += 1
+        return f"{base}_{index}"
+
+    def add_free_dialog(
+        self, title: str = "Свободный диалог", npc_id: str = ""
+    ) -> DialogDraft:
+        """Создаёт и добавляет свободный диалог, не привязанный к квесту."""
+        dialog = DialogDraft(
+            id=self.next_free_dialog_id(),
+            npc_id=npc_id,
+            phrases=[
+                PhraseNode(
+                    id="p0",
+                    speaker="actor",
+                    text_ru=title or "Свободный диалог",
+                )
+            ],
+        )
+        self.free_dialogs.append(dialog)
+        return dialog
 
 
 _TRANSLIT = {

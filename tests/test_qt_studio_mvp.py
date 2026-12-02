@@ -1961,5 +1961,234 @@ def create_project():
                 action_widget.deleteLater()
 
 
+class StoryChainAndMapTests(unittest.TestCase):
+    """Связность цепочки квестов и вкладка «Карта сюжета»."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        from PySide6.QtWidgets import QApplication
+
+        cls.app = QApplication.instance() or QApplication([])
+
+    def test_chain_form_story_map_and_compile(self) -> None:
+        from PySide6.QtTest import QSignalSpy
+
+        from qt_studio.widgets.forms import SettingsForm
+        from qt_studio.widgets.story_map import StoryMapWidget
+
+        workspace = make_default_workspace("chain_mod")
+        first = workspace.quests[0]
+        first.id = "quest_1"
+        first.title_ru = "Квест 1"
+        first.complete_info = "quest_1_done"
+        second = workspace.add_quest("Квест 2")
+        second.id = "quest_2"
+        second.title_ru = "Квест 2"
+
+        form = SettingsForm(second, workspace=workspace)
+        try:
+            index = form.available_after_combo.findData("quest_1")
+            self.assertGreaterEqual(index, 0)
+            form.available_after_combo.setCurrentIndex(index)
+            self.app.processEvents()
+            self.assertEqual(second.available_info, "quest_1_done")
+            self.assertTrue(
+                any(
+                    item.get("type") == "has_info"
+                    and item.get("info") == "quest_1_done"
+                    for item in second.take_dialog.phrases[0].conditions
+                )
+            )
+            # Повторный выбор не дублирует условие HasInfo.
+            form.available_after_combo.setCurrentIndex(0)
+            form.available_after_combo.setCurrentIndex(index)
+            self.assertEqual(
+                sum(
+                    1
+                    for item in second.take_dialog.phrases[0].conditions
+                    if item.get("info") == "quest_1_done"
+                ),
+                1,
+            )
+        finally:
+            form.deleteLater()
+
+        project = build_mod_project(workspace)
+        self.assertEqual(
+            project.quests["quest_1"].complete_info, "quest_1_done"
+        )
+        self.assertEqual(
+            project.quests["quest_2"].available_info, "quest_1_done"
+        )
+        self.assertEqual(
+            project.quests["quest_2"].complete_info, "quest_2_done"
+        )
+
+        story_map = StoryMapWidget(workspace)
+        try:
+            self.assertEqual(story_map.card_count, 2)
+            self.assertGreaterEqual(len(story_map.edge_items), 1)
+            spy = QSignalSpy(story_map.quest_open_requested)
+            story_map.open_quest(1)
+            self.assertEqual(spy.count(), 1)
+        finally:
+            story_map.deleteLater()
+
+    def test_default_complete_info_falls_back_to_quest_id(self) -> None:
+        workspace = make_default_workspace("auto_info_mod")
+        workspace.quests[0].complete_info = ""
+        built = build_mod_project(workspace).quests["starter_quest"]
+        self.assertEqual(built.complete_info, "starter_quest_done")
+
+
+class FreeDialogsTests(unittest.TestCase):
+    """Свободные диалоги NPC (``task_id=None``)."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        from PySide6.QtWidgets import QApplication
+
+        cls.app = QApplication.instance() or QApplication([])
+
+    def test_free_dialog_widget_json_compile_and_import(self) -> None:
+        from qt_studio.importer import import_python_script
+        from qt_studio.widgets.free_dialogs import FreeDialogsWidget
+
+        workspace = make_default_workspace("free_mod")
+        widget = FreeDialogsWidget(workspace)
+        try:
+            dialog = widget.add_dialog()
+            self.assertEqual(len(workspace.free_dialogs), 1)
+            widget.npc_edit.set_value("esc_2_12_stalker_wolf")
+            self.app.processEvents()
+            self.assertEqual(dialog.npc_id, "esc_2_12_stalker_wolf")
+            widget.tree.add_npc_phrase()
+            self.assertEqual(len(dialog.phrases), 2)
+        finally:
+            widget.deleteLater()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            json_path = Path(tmp) / "free.json"
+            save_workspace_json(workspace, json_path)
+            loaded = load_workspace_json(json_path)
+            self.assertEqual(len(loaded.free_dialogs), 1)
+            self.assertEqual(
+                loaded.free_dialogs[0].npc_id, "esc_2_12_stalker_wolf"
+            )
+
+            project = build_mod_project(loaded)
+            free_id = loaded.free_dialogs[0].id
+            self.assertIn(free_id, project.dialogs)
+            self.assertIsNone(project.dialogs[free_id].task_id)
+
+            code = generate_python_code(loaded)
+            namespace: dict[str, object] = {}
+            exec(code, namespace)  # noqa: S102 - проверяем экспорт
+            exported = namespace["create_project"]()
+            self.assertIsNone(exported.dialogs[free_id].task_id)
+
+            py_path = Path(tmp) / "free_project.py"
+            py_path.write_text(code, encoding="utf-8")
+            reimported = import_python_script(py_path)
+            self.assertEqual(len(reimported.free_dialogs), 1)
+            self.assertEqual(reimported.free_dialogs[0].id, free_id)
+            self.assertIsNone(
+                build_mod_project(reimported).dialogs[free_id].task_id
+            )
+
+
+class MergePanelTests(unittest.TestCase):
+    """Проверка конфликтов и слияние .json + .py проектов."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        from PySide6.QtWidgets import QApplication
+
+        cls.app = QApplication.instance() or QApplication([])
+
+    def test_merge_files_detect_conflicts_and_merge(self) -> None:
+        from qt_studio.widgets.merge_panel import MergePanel
+
+        chapter_py = make_default_workspace("merge_a")
+        chapter_py.quests[0].id = "shared_quest"
+        chapter_py.quests[0].title_ru = "Общий квест"
+        chapter_json = make_default_workspace("merge_b")
+        chapter_json.quests[0].id = "shared_quest"
+        chapter_json.quests[0].title_ru = "Общий квест 2"
+
+        target = make_default_workspace("target_mod")
+        panel = MergePanel(target)
+        with tempfile.TemporaryDirectory() as tmp:
+            py_path = Path(tmp) / "merge_a.py"
+            py_path.write_text(
+                generate_python_code(chapter_py), encoding="utf-8"
+            )
+            json_path = Path(tmp) / "merge_b.json"
+            save_workspace_json(chapter_json, json_path)
+            try:
+                self.assertTrue(panel.add_file(py_path))
+                self.assertTrue(panel.add_file(json_path))
+                report = panel.check_compatibility()
+                self.assertTrue(report.issues)
+                log = panel.log.toPlainText()
+                self.assertIn("shared_quest", log)
+
+                added = panel.merge_into_workspace()
+                self.assertGreater(added, 0)
+                ids = [quest.id for quest in target.quests]
+                self.assertEqual(len(ids), 3)
+                self.assertIn("shared_quest", ids)
+                self.assertTrue(
+                    any(item.startswith("merge_b_") for item in ids), ids
+                )
+            finally:
+                panel.deleteLater()
+
+
+class FullUiRegressionTests(unittest.TestCase):
+    """Сквозной UI-прогон всех трёх эталонных сценариев."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        from PySide6.QtWidgets import QApplication
+
+        cls.app = QApplication.instance() or QApplication([])
+
+    def test_all_reference_scripts_open_with_system_tabs(self) -> None:
+        from qt_studio.app import MainWindow
+
+        for name in (
+            "build_story_relay.py",
+            "custom_npc_quest.py",
+            "build_golden_test.py",
+        ):
+            window = MainWindow()
+            try:
+                self.assertTrue(window._on_import_py(PROJECT_ROOT / "examples" / name))
+                self.assertEqual(
+                    window.tabs.tabText(window.story_index), "Карта сюжета"
+                )
+                self.assertEqual(
+                    window.tabs.tabText(window.free_dialogs_index),
+                    "Свободные диалоги",
+                )
+                self.assertEqual(
+                    window.tabs.tabText(window.merge_index), "Слияние (Merge)"
+                )
+                self.assertEqual(
+                    window.tabs.tabText(window.code_index), "Код (.py)"
+                )
+                window.tabs.setCurrentIndex(window.story_index)
+                self.app.processEvents()
+                self.assertEqual(
+                    window.story_page.card_count, window.quest_count
+                )
+                self.assertTrue(
+                    window.workspace.quests, f"{name}: нет квестов"
+                )
+            finally:
+                window.close()
+
+
 if __name__ == "__main__":
     unittest.main()

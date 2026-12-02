@@ -322,8 +322,9 @@ def _build_dialog(
     dialog_id: str,
     quest_id: str,
     giver_npc: str,
-    role: str,
+    role: str | None,
     npc_location: str | None,
+    task_id: str | None = None,
 ) -> Dialog:
     """Собирает ``Dialog`` с BFS-нумерацией реплик и ``next_phrases``."""
     roots = list(draft.phrases) or [
@@ -353,7 +354,7 @@ def _build_dialog(
         id=dialog_id,
         npc_id=_text(draft.npc_id) or giver_npc or None,
         npc_location=npc_location,
-        task_id=quest_id,
+        task_id=(task_id or quest_id or None),
         role=role,
         preconditions=_conditions(draft.preconditions),
         phrases=phrases,
@@ -584,7 +585,9 @@ def _build_quest(
         on_complete_actions=_actions(draft.on_complete_actions, quest_id),
         on_fail_actions=_actions(draft.on_fail_actions, quest_id),
         taken_info=draft.taken_info or None,
-        complete_info=draft.complete_info or None,
+        complete_info=(
+            _text(draft.complete_info) or f"{quest_id}_done"
+        ),
         available_info=draft.available_info or None,
         done_info=draft.done_info or None,
         cleanup_infos=list(draft.cleanup_infos),
@@ -593,6 +596,29 @@ def _build_quest(
         ],
     )
     return quest, dialogs, squads
+
+
+def _build_free_dialog(
+    draft: DialogDraft,
+    dialog_id: str,
+    used_dialog_ids: set[str],
+) -> Dialog:
+    """Собирает свободный диалог NPC с ``task_id=None``."""
+    unique_id = _unique(
+        dialog_id or make_identifier(draft.id, fallback="free_dialog"),
+        used_dialog_ids,
+        "free_dialog",
+    )
+    giver = _text(draft.npc_id)
+    return _build_dialog(
+        draft,
+        unique_id,
+        "",
+        giver,
+        role=None,
+        npc_location=_infer_npc_location(giver),
+        task_id="",
+    )
 
 
 def _custom_npcs(workspace: WorkspaceProject) -> dict[str, CustomNpc]:
@@ -642,6 +668,11 @@ def build_mod_project(workspace: WorkspaceProject) -> ModProject:
             squads.setdefault(squad_id, squad)
         for dialog in quest_dialogs:
             dialogs[dialog.id] = dialog
+
+    for draft in workspace.free_dialogs or []:
+        fallback = make_identifier(draft.id, fallback="free_dialog")
+        dialog = _build_free_dialog(draft, fallback, used_dialog_ids)
+        dialogs[dialog.id] = dialog
 
     return ModProject(
         name=_text(workspace.workspace_name) or "Qt Studio Project",
