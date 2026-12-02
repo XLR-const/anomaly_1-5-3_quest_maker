@@ -111,6 +111,9 @@ def _phrase_tree(dialog: Any) -> list[PhraseNode]:
         return [PhraseNode(id="p0", speaker="actor", text_ru="...")]
 
     def build(phrase_id: int, visiting: set[int]) -> PhraseNode | None:
+        cached = cache.get(phrase_id)
+        if cached is not None:
+            return cached
         phrase = phrases.get(phrase_id)
         if phrase is None or phrase_id in visiting:
             return None
@@ -132,8 +135,10 @@ def _phrase_tree(dialog: Any) -> list[PhraseNode]:
             if child is not None:
                 node.children.append(child)
         visiting.discard(phrase_id)
+        cache[phrase_id] = node
         return node
 
+    cache: dict[int, PhraseNode] = {}
     root = build(0, set())
     if root is None:
         first_key = sorted(phrases)[0]
@@ -149,18 +154,20 @@ def _dialog_draft(dialog: Any) -> DialogDraft:
         id=str(getattr(dialog, "id", "") or "dialog"),
         npc_id=str(getattr(dialog, "npc_id", "") or ""),
         phrases=_phrase_tree(dialog),
+        preconditions=[
+            _dump(item) for item in getattr(dialog, "preconditions", []) or []
+        ],
     )
 
 
-def _stage_draft(stage: Any, complete_conditions: list[dict[str, Any]]) -> StageDraft:
+def _stage_draft(
+    stage: Any,
+    complete_conditions: list[dict[str, Any]],
+    fail_conditions: list[dict[str, Any]],
+) -> StageDraft:
     """Создаёт ``StageDraft`` из ``Stage`` и правил перехода."""
     target_squad = str(getattr(stage, "target_squad_id", "") or "")
-    transitions = [dict(item) for item in complete_conditions]
-    if target_squad and not any(
-        item.get("type") == "squad_dead" and item.get("squad_id") == target_squad
-        for item in transitions
-    ):
-        transitions.append({"type": "squad_dead", "squad_id": target_squad})
+    capture = getattr(stage, "warfare_capture", None)
     return StageDraft(
         id=f"s{int(getattr(stage, 'id', 0)) + 1}",
         title_ru=str(getattr(stage, "title_ru", "") or ""),
@@ -172,7 +179,23 @@ def _stage_draft(stage: Any, complete_conditions: list[dict[str, Any]]) -> Stage
         start_actions=[
             _dump(item) for item in getattr(stage, "on_start_actions", []) or []
         ],
-        transition_conditions=transitions,
+        transition_conditions=[dict(item) for item in complete_conditions],
+        fail_conditions=[dict(item) for item in fail_conditions],
+        descr_variants=[
+            item.model_dump(mode="python", exclude_none=True)
+            for item in getattr(stage, "descr_variants", []) or []
+        ],
+        target_variants=[
+            item.model_dump(mode="python", exclude_none=True)
+            for item in getattr(stage, "target_variants", []) or []
+        ],
+        warfare_capture=(
+            capture.model_dump(mode="python", exclude_none=True)
+            if capture is not None
+            else None
+        ),
+        msg_complete_ru=str(getattr(stage, "msg_complete_ru", "") or ""),
+        msg_complete_en=str(getattr(stage, "msg_complete_en", "") or ""),
     )
 
 
@@ -219,7 +242,8 @@ def _quest_draft(
         stage_id = int(getattr(stage, "id", 0))
         rules = transfer.get(stage_id) or transfer.get(str(stage_id)) or {}
         complete = [_dump(item) for item in (rules.get("complete") or [])]
-        stages.append(_stage_draft(stage, complete))
+        fail = [_dump(item) for item in (rules.get("fail") or [])]
+        stages.append(_stage_draft(stage, complete, fail))
     if not stages:
         stages = [StageDraft(id="s1", title_ru="Этап 1")]
 
@@ -262,6 +286,24 @@ def _quest_draft(
             else DialogDraft(id=f"{quest_id}_take", npc_id="")
         ),
         stages=stages,
+        on_init_actions=[
+            _dump(item) for item in getattr(quest, "on_init_actions", []) or []
+        ],
+        on_complete_actions=[
+            _dump(item) for item in getattr(quest, "on_complete_actions", []) or []
+        ],
+        on_fail_actions=[
+            _dump(item) for item in getattr(quest, "on_fail_actions", []) or []
+        ],
+        taken_info=str(getattr(quest, "taken_info", "") or ""),
+        complete_info=str(getattr(quest, "complete_info", "") or ""),
+        available_info=str(getattr(quest, "available_info", "") or ""),
+        done_info=str(getattr(quest, "done_info", "") or ""),
+        cleanup_infos=list(getattr(quest, "cleanup_infos", []) or []),
+        extra_condlists=[
+            item.model_dump(mode="python", exclude_none=True)
+            for item in getattr(quest, "extra_condlists", []) or []
+        ],
     )
 
 
@@ -314,6 +356,11 @@ def _populate_workspace(
 
     for dialog in project.dialogs.values():
         add(npcs, getattr(dialog, "npc_id", ""))
+        for condition in getattr(dialog, "preconditions", []) or []:
+            data = _dump(condition)
+            add_info(data.get("info"))
+            add(items, data.get("item_alias"))
+            add(smarts, data.get("smart_alias"))
         for phrase in getattr(dialog, "phrases", {}).values():
             for condition in getattr(phrase, "preconditions", []) or []:
                 data = _dump(condition)
@@ -350,18 +397,32 @@ def _populate_workspace(
                     data = _dump(condition)
                     add_info(data.get("info"))
                     add(smarts, data.get("smart_alias"))
+            for variant in getattr(stage, "descr_variants", []) or []:
+                for condition in getattr(variant, "when", []) or []:
+                    data = _dump(condition)
+                    add_info(data.get("info"))
+                    add(items, data.get("item_alias"))
+                    add(smarts, data.get("smart_alias"))
         for rules in getattr(quest, "transfer_conditions", {}).values():
-            for condition in (rules or {}).get("complete", []) or []:
+            for key in ("complete", "fail"):
+                for condition in (rules or {}).get(key, []) or []:
+                    data = _dump(condition)
+                    add_info(data.get("info"))
+                    add(items, data.get("item_alias"))
+                    add(smarts, data.get("smart_alias"))
+        for action_field in ("on_init_actions", "on_complete_actions", "on_fail_actions"):
+            for action in getattr(quest, action_field, []) or []:
+                data = _dump(action)
+                add_info(data.get("info"))
+                add(items, data.get("item_alias"))
+                add(smarts, data.get("smart_alias"))
+                add(squads, data.get("squad_alias"))
+        for condlist in getattr(quest, "extra_condlists", []) or []:
+            for condition in getattr(condlist, "when", []) or []:
                 data = _dump(condition)
                 add_info(data.get("info"))
                 add(items, data.get("item_alias"))
                 add(smarts, data.get("smart_alias"))
-        for action in getattr(quest, "on_init_actions", []) or []:
-            data = _dump(action)
-            add_info(data.get("info"))
-            add(items, data.get("item_alias"))
-            add(smarts, data.get("smart_alias"))
-            add(squads, data.get("squad_alias"))
 
     for quest in quests:
         add(npcs, quest.giver_npc)

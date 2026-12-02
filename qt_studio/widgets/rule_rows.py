@@ -271,7 +271,12 @@ ACTION_FIELDS: dict[str, list[FieldSpec]] = {
         ("smart_alias", "Смарт спавна", "text", ""),
         ("mode", "Режим", "mode", "warfare"),
     ],
-    "clear_smart": [("smart_alias", "ID смарта", "text", "")],
+    "clear_smart": [
+        ("smart_alias", "ID смарта", "text", ""),
+        ("faction", "Фракция (пусто — все)", "text", ""),
+        ("keep_story_ids", "Сохранить story_id (через запятую)", "list", ""),
+        ("allow_giver_smart", "Разрешить смарт квестодателя", "bool", False),
+    ],
     "spawn_npc_item": [
         ("item_alias", "Предмет", "text", ""),
         ("target_alias", "Отряд или NPC", "text", ""),
@@ -300,6 +305,8 @@ FIELD_COMPLETION_CATEGORIES: dict[tuple[str, str], tuple[str, ...]] = {
     ("spawn_squad", "squad_alias"): ("squads",),
     ("spawn_squad", "smart_alias"): ("smarts",),
     ("clear_smart", "smart_alias"): ("smarts",),
+    ("clear_smart", "faction"): ("factions",),
+    ("clear_smart", "keep_story_ids"): ("squads",),
     ("spawn_npc_item", "item_alias"): ("items",),
     ("spawn_npc_item", "target_alias"): ("npcs", "squads"),
     ("set_target", "squad_alias"): ("squads",),
@@ -328,6 +335,8 @@ class _RuleRowBase(QFrame):
         self._workspace = workspace
         self._editors: dict[str, QWidget] = {}
         self._pages: dict[str, QWidget] = {}
+        self._kinds: dict[str, str] = {}
+        self._extra_data: dict[str, Any] = {}
         self._loading = False
 
         root = QVBoxLayout(self)
@@ -387,6 +396,7 @@ class _RuleRowBase(QFrame):
                 else:
                     editor = self._make_editor(kind, default, page)
                 self._editors[f"{type_name}.{field_name}"] = editor
+                self._kinds[f"{type_name}.{field_name}"] = kind
                 page_layout.addWidget(caption_label)
                 page_layout.addWidget(editor, 1)
             page_layout.addStretch(1)
@@ -416,9 +426,18 @@ class _RuleRowBase(QFrame):
             index = combo.findData(default)
             combo.setCurrentIndex(max(0, index))
             return combo
+        if kind == "bool":
+            combo = QComboBox(parent)
+            combo.addItem("Нет", False)
+            combo.addItem("Да", True)
+            combo.setCurrentIndex(1 if default else 0)
+            return combo
         line = QLineEdit(parent)
         line.setPlaceholderText("...")
-        line.setText(str(default))
+        if kind == "list":
+            line.setText(", ".join(str(item) for item in (default or [])))
+        else:
+            line.setText(str(default))
         return line
 
     def current_type(self) -> str:
@@ -457,8 +476,13 @@ class _RuleRowBase(QFrame):
         editor = self._editors.get(key)
         if editor is None:
             return
+        kind = self._kinds.get(key, "")
         if isinstance(editor, QLineEdit):
-            editor.setText(str(value or ""))
+            if kind == "list":
+                items = value if isinstance(value, (list, tuple)) else str(value or "").split(",")
+                editor.setText(", ".join(str(item).strip() for item in items if str(item).strip()))
+            else:
+                editor.setText(str(value or ""))
         elif isinstance(editor, QSpinBox):
             try:
                 editor.setValue(int(value))
@@ -467,19 +491,29 @@ class _RuleRowBase(QFrame):
         elif isinstance(editor, PaletteComboBox):
             editor.set_value(str(value or ""))
         elif isinstance(editor, QComboBox):
-            index = editor.findData(str(value))
+            target = value
+            index = editor.findData(target)
+            if index < 0 and kind == "bool":
+                index = editor.findData(bool(value))
             editor.setCurrentIndex(max(0, index))
 
     def _get_field(self, key: str) -> Any:
         editor = self._editors.get(key)
+        kind = self._kinds.get(key, "")
         if isinstance(editor, QLineEdit):
+            if kind == "list":
+                return [
+                    item.strip()
+                    for item in editor.text().split(",")
+                    if item.strip()
+                ]
             return editor.text().strip()
         if isinstance(editor, QSpinBox):
             return editor.value()
         if isinstance(editor, PaletteComboBox):
             return editor.get_value()
         if isinstance(editor, QComboBox):
-            return str(editor.currentData())
+            return editor.currentData()
         return ""
 
     def set_data(self, data: dict[str, Any]) -> None:
@@ -488,12 +522,15 @@ class _RuleRowBase(QFrame):
         type_name = str(data.get("type") or self.current_type())
         index = self.type_combo.findData(type_name)
         if index < 0:
-            index = 0
-        self.type_combo.setCurrentIndex(index)
+            self.type_combo.addItem(f"Тип: {type_name}", type_name)
+            index = self.type_combo.findData(type_name)
+        self.type_combo.setCurrentIndex(max(0, index))
+        known = {"type"}
         for _label, candidate in self._types:
             for field_name, _caption, kind, default in self._field_specs.get(
                 candidate, []
             ):
+                known.add(field_name)
                 self._set_field(
                     f"{candidate}.{field_name}", default
                 )
@@ -502,13 +539,17 @@ class _RuleRowBase(QFrame):
         ):
             if field_name in data:
                 self._set_field(f"{type_name}.{field_name}", data[field_name])
+        self._extra_data = {
+            key: value for key, value in data.items() if key not in known
+        }
         self._apply_type()
         self._loading = False
 
     def data(self) -> dict[str, Any]:
         """Возвращает словарь правила для компилятора."""
         type_name = self.current_type()
-        result: dict[str, Any] = {"type": type_name}
+        result: dict[str, Any] = dict(self._extra_data)
+        result["type"] = type_name
         for field_name, _caption, _kind, _default in self._field_specs.get(
             type_name, []
         ):

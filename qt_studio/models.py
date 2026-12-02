@@ -74,6 +74,7 @@ class DialogDraft:
     id: str
     npc_id: str = ""
     phrases: list[PhraseNode] = field(default_factory=list)
+    preconditions: list[dict[str, Any]] = field(default_factory=list)
 
     def __post_init__(self) -> None:
         if not self.phrases:
@@ -101,6 +102,12 @@ class StageDraft:
     start_actions: list[dict[str, Any]] = field(default_factory=list)
     dialogs: list[DialogDraft] = field(default_factory=list)
     transition_conditions: list[dict[str, Any]] = field(default_factory=list)
+    fail_conditions: list[dict[str, Any]] = field(default_factory=list)
+    descr_variants: list[dict[str, Any]] = field(default_factory=list)
+    target_variants: list[dict[str, Any]] = field(default_factory=list)
+    warfare_capture: dict[str, Any] | None = None
+    msg_complete_ru: str = ""
+    msg_complete_en: str = ""
 
 
 @dataclass
@@ -122,6 +129,15 @@ class QuestDraft:
         default_factory=lambda: DialogDraft(id="take", npc_id="")
     )
     stages: list[StageDraft] = field(default_factory=list)
+    on_init_actions: list[dict[str, Any]] = field(default_factory=list)
+    on_complete_actions: list[dict[str, Any]] = field(default_factory=list)
+    on_fail_actions: list[dict[str, Any]] = field(default_factory=list)
+    taken_info: str = ""
+    complete_info: str = ""
+    available_info: str = ""
+    done_info: str = ""
+    cleanup_infos: list[str] = field(default_factory=list)
+    extra_condlists: list[dict[str, Any]] = field(default_factory=list)
 
     def __post_init__(self) -> None:
         if self.reward_item_count < 1:

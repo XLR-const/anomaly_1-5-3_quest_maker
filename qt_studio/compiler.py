@@ -19,6 +19,7 @@ from aqm import (
     CompleteTask,
     CustomNpc,
     CustomSquad,
+    DescrVariant,
     Dialog,
     DontHasInfo,
     GiveInfo,
@@ -31,6 +32,7 @@ from aqm import (
     ModProject,
     Phrase,
     Quest,
+    QuestCondlist,
     RemoveInfo,
     RemoveItem,
     RemoveSquad,
@@ -41,6 +43,8 @@ from aqm import (
     Stage,
     TakeItem,
     TakeMoney,
+    TargetVariant,
+    WarfareCapture,
 )
 
 from qt_studio.models import (
@@ -91,6 +95,12 @@ def _unique(value: str, used: set[str], fallback: str) -> str:
 # ---------------------------------------------------------------------------
 
 
+def _extras(raw: dict[str, Any], *known: str) -> dict[str, Any]:
+    """Возвращает нестандартные поля правила для ``extra='allow'``."""
+    skip = {"type", *known}
+    return {key: value for key, value in raw.items() if key not in skip}
+
+
 def _condition_from_dict(raw: dict[str, Any]) -> Any | None:
     """Собирает Pydantic-условие; неполные строки безопасно пропускаются."""
     if not isinstance(raw, dict):
@@ -99,24 +109,39 @@ def _condition_from_dict(raw: dict[str, Any]) -> Any | None:
     try:
         if kind == "has_info":
             info = _text(raw.get("info"))
-            return HasInfo(info=info) if info else None
+            return HasInfo(info=info, **_extras(raw, "info")) if info else None
         if kind == "dont_has_info":
             info = _text(raw.get("info"))
-            return DontHasInfo(info=info) if info else None
+            return (
+                DontHasInfo(info=info, **_extras(raw, "info"))
+                if info
+                else None
+            )
         if kind == "has_item":
             alias = _text(raw.get("item_alias"))
             return (
-                HasItem(item_alias=alias, count=_int(raw.get("count"), 1, 1))
+                HasItem(
+                    item_alias=alias,
+                    count=_int(raw.get("count"), 1, 1),
+                    **_extras(raw, "item_alias", "count"),
+                )
                 if alias
                 else None
             )
         if kind == "has_money":
-            return HasMoney(amount=_int(raw.get("amount"), 0, 0))
+            return HasMoney(
+                amount=_int(raw.get("amount"), 0, 0),
+                **_extras(raw, "amount"),
+            )
         if kind == "smart_owner":
             alias = _text(raw.get("smart_alias"))
             faction = _text(raw.get("faction"))
             return (
-                SmartOwner(smart_alias=alias, faction=faction)
+                SmartOwner(
+                    smart_alias=alias,
+                    faction=faction,
+                    **_extras(raw, "smart_alias", "faction"),
+                )
                 if alias and faction
                 else None
             )
@@ -137,16 +162,20 @@ def _action_from_dict(
     kind = _text(raw.get("type"))
     try:
         if kind == "give_task":
-            return GiveTask(task_id=quest_id)
+            return GiveTask(task_id=quest_id, **_extras(raw, "task_id"))
         if kind == "complete_task":
-            return CompleteTask(task_id=quest_id)
+            return CompleteTask(task_id=quest_id, **_extras(raw, "task_id"))
 
         if kind == "give_info":
             info = _text(raw.get("info"))
-            return GiveInfo(info=info) if info else None
+            return (
+                GiveInfo(info=info, **_extras(raw, "info")) if info else None
+            )
         if kind == "remove_info":
             info = _text(raw.get("info"))
-            return RemoveInfo(info=info) if info else None
+            return (
+                RemoveInfo(info=info, **_extras(raw, "info")) if info else None
+            )
 
         if kind in {"give_item", "remove_item", "take_item"}:
             alias = _text(raw.get("item_alias"))
@@ -158,12 +187,16 @@ def _action_from_dict(
                 "remove_item": RemoveItem,
                 "take_item": TakeItem,
             }[kind]
-            return cls(item_alias=alias, count=count)
+            return cls(
+                item_alias=alias,
+                count=count,
+                **_extras(raw, "item_alias", "count"),
+            )
 
         if kind in {"give_money", "take_money"}:
             amount = _int(raw.get("amount"), 0, 0)
             cls = GiveMoney if kind == "give_money" else TakeMoney
-            return cls(amount=amount)
+            return cls(amount=amount, **_extras(raw, "amount"))
 
         if kind == "spawn_squad":
             squad = aliases.get(_text(raw.get("squad_alias")), _text(raw.get("squad_alias")))
@@ -175,6 +208,7 @@ def _action_from_dict(
                 squad_alias=squad,
                 smart_alias=smart,
                 mode="story" if mode == "story" else "warfare",
+                **_extras(raw, "squad_alias", "smart_alias", "mode"),
             )
 
         if kind == "clear_smart":
@@ -182,9 +216,21 @@ def _action_from_dict(
             if not smart:
                 return None
             faction = _text(raw.get("faction"))
+            keep = raw.get("keep_story_ids") or []
+            if isinstance(keep, str):
+                keep = [item.strip() for item in keep.split(",") if item.strip()]
             return ClearSmart(
                 smart_alias=smart,
                 faction=faction or None,
+                keep_story_ids=list(keep),
+                allow_giver_smart=bool(raw.get("allow_giver_smart", False)),
+                **_extras(
+                    raw,
+                    "smart_alias",
+                    "faction",
+                    "keep_story_ids",
+                    "allow_giver_smart",
+                ),
             )
 
         if kind == "spawn_npc_item":
@@ -197,6 +243,7 @@ def _action_from_dict(
                 item_alias=item,
                 target_alias=target,
                 count=_int(raw.get("count"), 1, 1),
+                **_extras(raw, "item_alias", "target_alias", "count"),
             )
 
         if kind == "set_target":
@@ -204,11 +251,22 @@ def _action_from_dict(
             smart = _text(raw.get("smart_alias"))
             if not squad or not smart:
                 return None
-            return SetTarget(squad_alias=squad, smart_alias=smart)
+            return SetTarget(
+                squad_alias=squad,
+                smart_alias=smart,
+                **_extras(raw, "squad_alias", "smart_alias"),
+            )
 
         if kind == "remove_squad":
             squad = _text(raw.get("squad_alias"))
-            return RemoveSquad(squad_alias=squad) if squad else None
+            return (
+                RemoveSquad(
+                    squad_alias=squad,
+                    **_extras(raw, "squad_alias"),
+                )
+                if squad
+                else None
+            )
     except (TypeError, ValueError):
         return None
     return None
@@ -297,6 +355,7 @@ def _build_dialog(
         npc_location=npc_location,
         task_id=quest_id,
         role=role,
+        preconditions=_conditions(draft.preconditions),
         phrases=phrases,
     )
 
@@ -381,9 +440,22 @@ def _build_stage(
         title_en=_text(draft.title_en) or draft.title_ru,
         descr_ru=draft.descr_ru,
         descr_en=_text(draft.descr_en) or draft.descr_ru,
+        msg_complete_ru=draft.msg_complete_ru or None,
+        msg_complete_en=draft.msg_complete_en or None,
         target_alias=_text(draft.target_alias),
         target_squad_id=target_squad_id,
         on_start_actions=_actions(draft.start_actions, quest_id, squad_aliases),
+        descr_variants=[
+            DescrVariant.model_validate(item) for item in draft.descr_variants
+        ],
+        target_variants=[
+            TargetVariant.model_validate(item) for item in draft.target_variants
+        ],
+        warfare_capture=(
+            WarfareCapture.model_validate(draft.warfare_capture)
+            if draft.warfare_capture
+            else None
+        ),
     )
 
 
@@ -477,8 +549,13 @@ def _build_quest(
             dialog_ids.append(dialog_id)
 
         transition = _conditions(transition_items)
-        if transition:
-            transfer_conditions[stage_index] = {"complete": transition}
+        fail_transition = _conditions(stage_draft.fail_conditions)
+        if transition or fail_transition:
+            transfer_conditions[stage_index] = {}
+            if transition:
+                transfer_conditions[stage_index]["complete"] = transition
+            if fail_transition:
+                transfer_conditions[stage_index]["fail"] = fail_transition
 
     reward_item = _text(draft.reward_item)
     quest = Quest(
@@ -503,6 +580,17 @@ def _build_quest(
         reward_item_count=max(1, draft.reward_item_count),
         stages=stages,
         transfer_conditions=transfer_conditions,
+        on_init_actions=_actions(draft.on_init_actions, quest_id),
+        on_complete_actions=_actions(draft.on_complete_actions, quest_id),
+        on_fail_actions=_actions(draft.on_fail_actions, quest_id),
+        taken_info=draft.taken_info or None,
+        complete_info=draft.complete_info or None,
+        available_info=draft.available_info or None,
+        done_info=draft.done_info or None,
+        cleanup_infos=list(draft.cleanup_infos),
+        extra_condlists=[
+            QuestCondlist.model_validate(item) for item in draft.extra_condlists
+        ],
     )
     return quest, dialogs, squads
 
@@ -575,65 +663,111 @@ def _render_value(value: Any) -> str:
     return repr(value)
 
 
+def _extra_kwargs(obj: Any, *known: str) -> str:
+    """Печатает нестандартные поля модели для сохранения при экспорте."""
+    extras = getattr(obj, "model_extra", None) or {}
+    parts = [
+        f", {key}={value!r}"
+        for key, value in extras.items()
+        if key not in known
+    ]
+    return "".join(parts)
+
+
 def _render_condition(condition: Any) -> str:
     """Печатает конструктор одного условия."""
     name = type(condition).__name__
     if isinstance(condition, (HasInfo, DontHasInfo)):
-        return f"{name}(info={_render_value(condition.info)})"
+        return (
+            f"{name}(info={_render_value(condition.info)}"
+            f"{_extra_kwargs(condition, 'info')})"
+        )
     if isinstance(condition, HasItem):
         return (
             f"{name}(item_alias={_render_value(condition.item_alias)}, "
-            f"count={condition.count})"
+            f"count={condition.count}"
+            f"{_extra_kwargs(condition, 'item_alias', 'count')})"
         )
     if isinstance(condition, HasMoney):
-        return f"{name}(amount={condition.amount})"
+        return (
+            f"{name}(amount={condition.amount}"
+            f"{_extra_kwargs(condition, 'amount')})"
+        )
     if isinstance(condition, SmartOwner):
         return (
             f"{name}(smart_alias={_render_value(condition.smart_alias)}, "
-            f"faction={_render_value(condition.faction)})"
+            f"faction={_render_value(condition.faction)}"
+            f"{_extra_kwargs(condition, 'smart_alias', 'faction')})"
         )
-    return f"{name}()"
+    return f"{name}({_extra_kwargs(condition).lstrip(', ')})"
 
 
 def _render_action(action: Any) -> str:
     """Печатает конструктор одного действия."""
     name = type(action).__name__
     if isinstance(action, (GiveTask, CompleteTask)):
-        return f"{name}(task_id={_render_value(action.task_id)})"
+        return (
+            f"{name}(task_id={_render_value(action.task_id)}"
+            f"{_extra_kwargs(action, 'task_id')})"
+        )
     if isinstance(action, (GiveInfo, RemoveInfo)):
-        return f"{name}(info={_render_value(action.info)})"
+        return (
+            f"{name}(info={_render_value(action.info)}"
+            f"{_extra_kwargs(action, 'info')})"
+        )
     if isinstance(action, (GiveItem, RemoveItem, TakeItem)):
         return (
             f"{name}(item_alias={_render_value(action.item_alias)}, "
-            f"count={action.count})"
+            f"count={action.count}"
+            f"{_extra_kwargs(action, 'item_alias', 'count')})"
         )
     if isinstance(action, (GiveMoney, TakeMoney)):
-        return f"{name}(amount={action.amount})"
+        return (
+            f"{name}(amount={action.amount}"
+            f"{_extra_kwargs(action, 'amount')})"
+        )
     if isinstance(action, SpawnSquad):
         return (
             f"{name}(squad_alias={_render_value(action.squad_alias)}, "
             f"smart_alias={_render_value(action.smart_alias)}, "
-            f"mode={_render_value(action.mode)})"
+            f"mode={_render_value(action.mode)}"
+            f"{_extra_kwargs(action, 'squad_alias', 'smart_alias', 'mode')})"
         )
     if isinstance(action, ClearSmart):
         kwargs = f"smart_alias={_render_value(action.smart_alias)}"
         if action.faction:
             kwargs += f", faction={_render_value(action.faction)}"
-        return f"{name}({kwargs})"
+        if action.keep_story_ids:
+            kwargs += f", keep_story_ids={action.keep_story_ids!r}"
+        if action.allow_giver_smart:
+            kwargs += ", allow_giver_smart=True"
+        extras = _extra_kwargs(
+            action,
+            "smart_alias",
+            "faction",
+            "keep_story_ids",
+            "allow_giver_smart",
+        )
+        return f"{name}({kwargs}{extras})"
     if isinstance(action, SpawnNpcItem):
         return (
             f"{name}(item_alias={_render_value(action.item_alias)}, "
             f"target_alias={_render_value(action.target_alias)}, "
-            f"count={action.count})"
+            f"count={action.count}"
+            f"{_extra_kwargs(action, 'item_alias', 'target_alias', 'count')})"
         )
     if isinstance(action, SetTarget):
         return (
             f"{name}(squad_alias={_render_value(action.squad_alias)}, "
-            f"smart_alias={_render_value(action.smart_alias)})"
+            f"smart_alias={_render_value(action.smart_alias)}"
+            f"{_extra_kwargs(action, 'squad_alias', 'smart_alias')})"
         )
     if isinstance(action, RemoveSquad):
-        return f"{name}(squad_alias={_render_value(action.squad_alias)})"
-    return f"{name}()"
+        return (
+            f"{name}(squad_alias={_render_value(action.squad_alias)}"
+            f"{_extra_kwargs(action, 'squad_alias')})"
+        )
+    return f"{name}({_extra_kwargs(action).lstrip(', ')})"
 
 
 def _render_list(
@@ -701,6 +835,11 @@ def _render_dialog(dialog: Dialog, variable: str) -> str:
         )
     lines.append(f"    task_id={_render_value(dialog.task_id)},")
     lines.append(f"    role={_render_value(dialog.role)},")
+    if dialog.preconditions:
+        rendered = _render_list(
+            list(dialog.preconditions), _render_condition, "    "
+        )
+        lines.append(f"    preconditions={rendered},")
     phrases = _render_phrases(dialog.phrases, "    ")
     lines.append(f"    phrases={phrases},")
     lines.append(")")
@@ -742,6 +881,45 @@ def _render_npc(npc: CustomNpc, variable: str) -> str:
     return f"{variable} = CustomNpc(**{payload!r})"
 
 
+def _render_descr_variant(variant: DescrVariant) -> str:
+    """Печатает ``DescrVariant``."""
+    when = _render_list(list(variant.when), _render_condition, "")
+    return (
+        "DescrVariant("
+        f"when={when}, text_ru={_render_value(variant.text_ru)}, "
+        f"text_en={_render_value(variant.text_en)})"
+    )
+
+
+def _render_target_variant(variant: TargetVariant) -> str:
+    """Печатает ``TargetVariant``."""
+    when = _render_list(list(variant.when), _render_condition, "")
+    return f"TargetVariant(when={when}, value={_render_value(variant.value)})"
+
+
+def _render_warfare_capture(capture: WarfareCapture) -> str:
+    """Печатает ``WarfareCapture``."""
+    lines = [
+        "WarfareCapture(",
+        f"        smart_alias={_render_value(capture.smart_alias)},",
+        f"        enemy_squad_alias={_render_value(capture.enemy_squad_alias)},",
+    ]
+    if capture.ally_squad_alias:
+        lines.append(
+            f"        ally_squad_alias={_render_value(capture.ally_squad_alias)},"
+        )
+    if capture.ally_count:
+        lines.append(f"        ally_count={capture.ally_count},")
+    lines.append("    )")
+    return "\n".join(lines)
+
+
+def _render_quest_condlist(condlist: QuestCondlist) -> str:
+    """Печатает ``QuestCondlist``."""
+    when = _render_list(list(condlist.when), _render_condition, "")
+    return f"QuestCondlist(when={when}, result={_render_value(condlist.result)})"
+
+
 def _render_stage(stage: Stage, indent: str) -> str:
     """Печатает конструктор ``Stage``."""
     inner = indent + "    "
@@ -753,11 +931,33 @@ def _render_stage(stage: Stage, indent: str) -> str:
         f"{inner}descr_ru={_render_value(stage.descr_ru)},",
         f"{inner}descr_en={_render_value(stage.descr_en)},",
     ]
+    if stage.msg_complete_ru:
+        lines.append(
+            f"{inner}msg_complete_ru={_render_value(stage.msg_complete_ru)},"
+        )
+    if stage.msg_complete_en:
+        lines.append(
+            f"{inner}msg_complete_en={_render_value(stage.msg_complete_en)},"
+        )
     if stage.target_alias:
         lines.append(f"{inner}target_alias={_render_value(stage.target_alias)},")
     if stage.target_squad_id:
         lines.append(
             f"{inner}target_squad_id={_render_value(stage.target_squad_id)},"
+        )
+    if stage.descr_variants:
+        rendered = _render_list(
+            list(stage.descr_variants), _render_descr_variant, inner
+        )
+        lines.append(f"{inner}descr_variants={rendered},")
+    if stage.target_variants:
+        rendered = _render_list(
+            list(stage.target_variants), _render_target_variant, inner
+        )
+        lines.append(f"{inner}target_variants={rendered},")
+    if stage.warfare_capture is not None:
+        lines.append(
+            f"{inner}warfare_capture={_render_warfare_capture(stage.warfare_capture)},"
         )
     if stage.on_start_actions:
         rendered = _render_list(
@@ -800,6 +1000,26 @@ def _render_quest(quest: Quest, variable: str) -> str:
             f"    reward_item_alias={_render_value(quest.reward_item_alias)},"
         )
         lines.append(f"    reward_item_count={quest.reward_item_count},")
+    for field_name in ("taken_info", "complete_info", "available_info", "done_info"):
+        value = getattr(quest, field_name)
+        if value:
+            lines.append(f"    {field_name}={_render_value(value)},")
+    if quest.cleanup_infos:
+        lines.append(f"    cleanup_infos={quest.cleanup_infos!r},")
+    for field_name in (
+        "on_init_actions",
+        "on_complete_actions",
+        "on_fail_actions",
+    ):
+        items = list(getattr(quest, field_name))
+        if items:
+            rendered = _render_list(items, _render_action, "    ")
+            lines.append(f"    {field_name}={rendered},")
+    if quest.extra_condlists:
+        rendered = _render_list(
+            list(quest.extra_condlists), _render_quest_condlist, "    "
+        )
+        lines.append(f"    extra_condlists={rendered},")
 
     stage_lines = ["{"]
     for stage_id, stage in quest.stages.items():
@@ -811,11 +1031,16 @@ def _render_quest(quest: Quest, variable: str) -> str:
     if quest.transfer_conditions:
         transfer_lines = ["{"]
         for stage_id, rules in quest.transfer_conditions.items():
-            complete = _render_list(
-                list(rules.get("complete", [])), _render_condition, "        "
-            )
+            parts = []
+            for key in ("complete", "fail"):
+                items = list(rules.get(key, []))
+                if items:
+                    rendered = _render_list(
+                        items, _render_condition, "        "
+                    )
+                    parts.append(f'"{key}": {rendered}')
             transfer_lines.append(
-                f'        {stage_id}: {{"complete": {complete}}},'
+                f"        {stage_id}: {{{', '.join(parts)}}},"
             )
         transfer_lines.append("    }")
         lines.append("    transfer_conditions=" + "\n".join(transfer_lines) + ",")
@@ -831,13 +1056,40 @@ def _collect_imports(project: ModProject) -> set[str]:
     if project.npcs:
         names.add("CustomNpc")
     for quest in project.quests.values():
+        if quest.extra_condlists:
+            names.add("QuestCondlist")
+        for field_name in (
+            "on_init_actions",
+            "on_complete_actions",
+            "on_fail_actions",
+        ):
+            for action in getattr(quest, field_name):
+                names.add(type(action).__name__)
         for stage in quest.stages.values():
+            if stage.descr_variants:
+                names.add("DescrVariant")
+            if stage.target_variants:
+                names.add("TargetVariant")
+            if stage.warfare_capture is not None:
+                names.add("WarfareCapture")
             for action in stage.on_start_actions:
                 names.add(type(action).__name__)
+            for variant in stage.descr_variants:
+                for condition in variant.when:
+                    names.add(type(condition).__name__)
+            for variant in stage.target_variants:
+                for condition in variant.when:
+                    names.add(type(condition).__name__)
         for rules in quest.transfer_conditions.values():
-            for condition in rules.get("complete", []):
+            for key in ("complete", "fail"):
+                for condition in rules.get(key, []):
+                    names.add(type(condition).__name__)
+        for condlist in quest.extra_condlists:
+            for condition in condlist.when:
                 names.add(type(condition).__name__)
     for dialog in project.dialogs.values():
+        for condition in dialog.preconditions:
+            names.add(type(condition).__name__)
         for phrase in dialog.phrases.values():
             for condition in phrase.preconditions:
                 names.add(type(condition).__name__)

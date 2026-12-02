@@ -61,6 +61,7 @@ def _dialog_to_dict(dialog: DialogDraft) -> dict[str, Any]:
     return {
         "id": dialog.id,
         "npc_id": dialog.npc_id,
+        "preconditions": [dict(item) for item in dialog.preconditions],
         "phrases": [_phrase_to_dict(node) for node in dialog.phrases],
     }
 
@@ -80,6 +81,14 @@ def _stage_to_dict(stage: StageDraft) -> dict[str, Any]:
         "transition_conditions": [
             dict(item) for item in stage.transition_conditions
         ],
+        "fail_conditions": [dict(item) for item in stage.fail_conditions],
+        "descr_variants": [dict(item) for item in stage.descr_variants],
+        "target_variants": [dict(item) for item in stage.target_variants],
+        "warfare_capture": (
+            dict(stage.warfare_capture) if stage.warfare_capture else None
+        ),
+        "msg_complete_ru": stage.msg_complete_ru,
+        "msg_complete_en": stage.msg_complete_en,
     }
 
 
@@ -99,6 +108,17 @@ def _quest_to_dict(quest: QuestDraft) -> dict[str, Any]:
         "requires_warfare": quest.requires_warfare,
         "take_dialog": _dialog_to_dict(quest.take_dialog),
         "stages": [_stage_to_dict(stage) for stage in quest.stages],
+        "on_init_actions": [dict(item) for item in quest.on_init_actions],
+        "on_complete_actions": [
+            dict(item) for item in quest.on_complete_actions
+        ],
+        "on_fail_actions": [dict(item) for item in quest.on_fail_actions],
+        "taken_info": quest.taken_info,
+        "complete_info": quest.complete_info,
+        "available_info": quest.available_info,
+        "done_info": quest.done_info,
+        "cleanup_infos": list(quest.cleanup_infos),
+        "extra_condlists": [dict(item) for item in quest.extra_condlists],
     }
 
 
@@ -167,6 +187,11 @@ def _dialog_from_dict(data: dict[str, Any]) -> DialogDraft:
         id=str(data.get("id") or "dialog"),
         npc_id=str(data.get("npc_id") or ""),
         phrases=phrases,
+        preconditions=[
+            dict(item)
+            for item in data.get("preconditions") or []
+            if isinstance(item, dict)
+        ],
     )
 
 
@@ -195,6 +220,28 @@ def _stage_from_dict(data: dict[str, Any]) -> StageDraft:
             for item in data.get("transition_conditions") or []
             if isinstance(item, dict)
         ],
+        fail_conditions=[
+            dict(item)
+            for item in data.get("fail_conditions") or []
+            if isinstance(item, dict)
+        ],
+        descr_variants=[
+            dict(item)
+            for item in data.get("descr_variants") or []
+            if isinstance(item, dict)
+        ],
+        target_variants=[
+            dict(item)
+            for item in data.get("target_variants") or []
+            if isinstance(item, dict)
+        ],
+        warfare_capture=(
+            dict(data["warfare_capture"])
+            if isinstance(data.get("warfare_capture"), dict)
+            else None
+        ),
+        msg_complete_ru=str(data.get("msg_complete_ru") or ""),
+        msg_complete_en=str(data.get("msg_complete_en") or ""),
     )
 
 
@@ -225,6 +272,35 @@ def _quest_from_dict(data: dict[str, Any]) -> QuestDraft:
         requires_warfare=bool(data.get("requires_warfare", False)),
         take_dialog=take_dialog,
         stages=stages,
+        on_init_actions=[
+            dict(item)
+            for item in data.get("on_init_actions") or []
+            if isinstance(item, dict)
+        ],
+        on_complete_actions=[
+            dict(item)
+            for item in data.get("on_complete_actions") or []
+            if isinstance(item, dict)
+        ],
+        on_fail_actions=[
+            dict(item)
+            for item in data.get("on_fail_actions") or []
+            if isinstance(item, dict)
+        ],
+        taken_info=str(data.get("taken_info") or ""),
+        complete_info=str(data.get("complete_info") or ""),
+        available_info=str(data.get("available_info") or ""),
+        done_info=str(data.get("done_info") or ""),
+        cleanup_infos=[
+            str(item)
+            for item in data.get("cleanup_infos") or []
+            if str(item).strip()
+        ],
+        extra_condlists=[
+            dict(item)
+            for item in data.get("extra_condlists") or []
+            if isinstance(item, dict)
+        ],
     )
 
 

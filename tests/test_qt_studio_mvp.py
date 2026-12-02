@@ -1170,5 +1170,250 @@ class FileAndViewMenuTests(unittest.TestCase):
                 other.close()
 
 
+def _count_conditions_and_actions(project) -> tuple[int, int]:
+    """Считает условия/действия во всём ``ModProject``."""
+    conditions = 0
+    actions = 0
+    for dialog in project.dialogs.values():
+        conditions += len(dialog.preconditions)
+        for phrase in dialog.phrases.values():
+            conditions += len(phrase.preconditions)
+            actions += len(phrase.actions)
+    for quest in project.quests.values():
+        for field_name in (
+            "on_init_actions",
+            "on_complete_actions",
+            "on_fail_actions",
+        ):
+            actions += len(getattr(quest, field_name))
+        for condlist in quest.extra_condlists:
+            conditions += len(condlist.when)
+        for stage in quest.stages.values():
+            actions += len(stage.on_start_actions)
+            for variant in stage.descr_variants:
+                conditions += len(variant.when)
+            for variant in stage.target_variants:
+                conditions += len(variant.when)
+        for rules in quest.transfer_conditions.values():
+            conditions += len(rules.get("complete", []))
+            conditions += len(rules.get("fail", []))
+    return conditions, actions
+
+
+def _count_workspace_conditions_and_actions(workspace) -> tuple[int, int]:
+    """Считает условия/действия в импортированном ``WorkspaceProject``."""
+    conditions = 0
+    actions = 0
+
+    def walk(node, seen: set[int]) -> None:
+        nonlocal conditions, actions
+        if id(node) in seen:
+            return
+        seen.add(id(node))
+        conditions += len(node.conditions)
+        actions += len(node.actions)
+        for child in node.children:
+            walk(child, seen)
+
+    for quest in workspace.quests:
+        for dialog in [quest.take_dialog]:
+            conditions += len(dialog.preconditions)
+            seen: set[int] = set()
+            for phrase in dialog.phrases:
+                walk(phrase, seen)
+        actions += len(quest.on_init_actions)
+        actions += len(quest.on_complete_actions)
+        actions += len(quest.on_fail_actions)
+        for condlist in quest.extra_condlists:
+            conditions += len(condlist.get("when") or [])
+        for stage in quest.stages:
+            actions += len(stage.start_actions)
+            conditions += len(stage.transition_conditions)
+            conditions += len(stage.fail_conditions)
+            for variant in stage.descr_variants:
+                conditions += len(variant.get("when") or [])
+            for variant in stage.target_variants:
+                conditions += len(variant.get("when") or [])
+            for dialog in stage.dialogs:
+                conditions += len(dialog.preconditions)
+                seen = set()
+                for phrase in dialog.phrases:
+                    walk(phrase, seen)
+    return conditions, actions
+
+
+class LosslessImportAuditTests(unittest.TestCase):
+    """Системная сверка моделей SDK, импортёра, UI и компилятора."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        from PySide6.QtWidgets import QApplication
+
+        cls.app = QApplication.instance() or QApplication([])
+
+    def test_import_golden_and_story_counts_match(self) -> None:
+        from qt_studio.importer import import_python_script
+        from importlib.util import module_from_spec, spec_from_file_location
+
+        for script, factory in (
+            ("build_golden_test.py", "create_golden_shield_project"),
+            ("build_story_relay.py", "build_project"),
+        ):
+            path = PROJECT_ROOT / "examples" / script
+            spec = spec_from_file_location(f"audit_{script[:-3]}", path)
+            self.assertIsNotNone(spec)
+            assert spec is not None and spec.loader is not None
+            module = module_from_spec(spec)
+            spec.loader.exec_module(module)
+            source = getattr(module, factory)()
+            workspace = import_python_script(path)
+            self.assertEqual(
+                _count_workspace_conditions_and_actions(workspace),
+                _count_conditions_and_actions(source),
+                script,
+            )
+            rebuilt = build_mod_project(workspace)
+            self.assertEqual(
+                _count_conditions_and_actions(rebuilt),
+                _count_conditions_and_actions(source),
+                f"{script}: потеря при обратной компиляции",
+            )
+            code = generate_python_code(workspace)
+            namespace: dict[str, object] = {}
+            exec(code, namespace)  # noqa: S102 - проверяем экспорт
+            generated = namespace["create_project"]()
+            self.assertEqual(
+                _count_conditions_and_actions(generated),
+                _count_conditions_and_actions(source),
+                f"{script}: потеря при экспорте .py",
+            )
+
+    def test_all_condition_and_action_types_survive_import_and_ui(self) -> None:
+        from qt_studio.importer import import_python_script
+        from qt_studio.widgets.rule_rows import (
+            ActionListWidget,
+            ConditionListWidget,
+        )
+
+        source = '''
+from aqm.core.models import (
+    ClearSmart, CompleteTask, CustomSquad, Dialog, DontHasInfo, GiveInfo, GiveItem,
+    GiveMoney, GiveTask, HasInfo, HasItem, HasMoney, ModProject, Phrase,
+    Quest, QuestCondlist, RemoveInfo, RemoveItem, RemoveSquad, SetTarget,
+    SmartOwner, SpawnNpcItem, SpawnSquad, Stage, TakeItem, TakeMoney,
+)
+
+def create_project():
+    conditions = [
+        HasInfo(info="i1"), DontHasInfo(info="i2"),
+        HasItem(item_alias="item1", count=2), HasMoney(amount=100),
+        SmartOwner(smart_alias="smart1", faction="army"),
+    ]
+    actions = [
+        GiveTask(task_id="q"), CompleteTask(task_id="q"),
+        GiveInfo(info="i3"), RemoveInfo(info="i4"),
+        GiveItem(item_alias="item1", count=1),
+        RemoveItem(item_alias="item1", count=1),
+        TakeItem(item_alias="item1", count=1),
+        GiveMoney(amount=10), TakeMoney(amount=5),
+        SpawnSquad(squad_alias="squad1", smart_alias="smart1", mode="story"),
+        RemoveSquad(squad_alias="squad1"),
+        SetTarget(squad_alias="squad1", smart_alias="smart1"),
+        ClearSmart(smart_alias="smart1", faction="army",
+                   keep_story_ids=["squad1"], allow_giver_smart=True),
+        SpawnNpcItem(item_alias="item1", target_alias="squad1", count=1),
+    ]
+    dialog = Dialog(
+        id="q_take", task_id="q", role="take",
+        preconditions=[HasInfo(info="dialog_pre")],
+        phrases={0: Phrase(
+            id=0, text_ru="root", next_phrases=[1],
+            preconditions=conditions, actions=actions,
+        ), 1: Phrase(id=1, text_ru="leaf", preconditions=[HasMoney(amount=1)])},
+    )
+    quest = Quest(
+        id="q", npc_id="npc1", dialog_id="q_take", dialog_ids=["q_take"],
+        title_ru="All", stages={0: Stage(
+            id=0, title_ru="S", target_alias="smart1",
+            on_start_actions=actions,
+            descr_variants=[], target_variants=[],
+        )},
+        transfer_conditions={0: {"complete": conditions, "fail": [HasInfo(info="fail1")]}},
+        on_init_actions=[GiveInfo(info="init1")],
+        on_complete_actions=[GiveMoney(amount=1)],
+        on_fail_actions=[RemoveSquad(squad_alias="squad1")],
+        extra_condlists=[QuestCondlist(when=[HasInfo(info="extra1")], result="complete")],
+        taken_info="taken1", complete_info="complete1",
+    )
+    return ModProject(
+        name="AllTypes", quests={"q": quest}, dialogs={"q_take": dialog},
+        squads={"squad1": CustomSquad(
+            id="squad1", faction="army",
+            template_squad_id="army_sim_squad_advanced",
+        )},
+    )
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "all_types.py"
+            path.write_text(source, encoding="utf-8")
+            workspace = import_python_script(path)
+            from importlib.util import module_from_spec, spec_from_file_location
+
+            spec = spec_from_file_location("audit_all_types", path)
+            assert spec is not None and spec.loader is not None
+            module = module_from_spec(spec)
+            spec.loader.exec_module(module)
+            source_project = module.create_project()
+            self.assertEqual(
+                _count_workspace_conditions_and_actions(workspace),
+                _count_conditions_and_actions(source_project),
+            )
+            rebuilt = build_mod_project(workspace)
+            self.assertEqual(
+                _count_conditions_and_actions(rebuilt),
+                _count_conditions_and_actions(source_project),
+            )
+            validator = ModValidator(None)  # type: ignore[arg-type]
+            self.assertTrue(validator.validate_project(rebuilt))
+
+            condition_dicts = workspace.quests[0].take_dialog.phrases[0].conditions
+            action_dicts = workspace.quests[0].take_dialog.phrases[0].actions
+            condition_rows = [dict(item) for item in condition_dicts]
+            condition_rows.append(
+                {"type": "has_info", "info": "future", "future_flag": "kept"}
+            )
+            condition_widget = ConditionListWidget(workspace=workspace)
+            action_widget = ActionListWidget(workspace=workspace)
+            try:
+                condition_widget.set_items(condition_rows)
+                action_widget.set_items(action_dicts)
+                self.assertEqual(condition_widget.row_count(), len(condition_rows))
+                self.assertEqual(action_widget.row_count(), len(action_dicts))
+                self.assertEqual(
+                    condition_widget.items()[-1]["future_flag"], "kept"
+                )
+                condition_types = {item["type"] for item in condition_widget.items()}
+                action_types = {item["type"] for item in action_widget.items()}
+                self.assertEqual(
+                    condition_types,
+                    {"has_info", "dont_has_info", "has_item", "has_money", "smart_owner"},
+                )
+                self.assertEqual(
+                    action_types,
+                    {
+                        "give_task", "complete_task", "give_info", "remove_info",
+                        "give_item", "remove_item", "take_item", "give_money",
+                        "take_money", "spawn_squad", "remove_squad", "set_target",
+                        "clear_smart", "spawn_npc_item",
+                    },
+                )
+                clear = next(item for item in action_widget.items() if item["type"] == "clear_smart")
+                self.assertEqual(clear["keep_story_ids"], ["squad1"])
+                self.assertTrue(clear["allow_giver_smart"])
+            finally:
+                condition_widget.deleteLater()
+                action_widget.deleteLater()
+
+
 if __name__ == "__main__":
     unittest.main()
