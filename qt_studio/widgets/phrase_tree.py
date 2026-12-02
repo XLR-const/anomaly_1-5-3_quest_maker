@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QPlainTextEdit,
     QPushButton,
+    QSizePolicy,
     QTreeWidget,
     QTreeWidgetItem,
     QVBoxLayout,
@@ -52,10 +53,10 @@ class PhraseTreeWidget(QWidget):
 
         buttons = QHBoxLayout()
         buttons.setSpacing(6)
-        self.player_button = QPushButton("+ Реплика Игрока", self)
-        self.npc_button = QPushButton("+ Ответ NPC", self)
-        self.branch_button = QPushButton("+ Ветка ответа", self)
-        self.delete_button = QPushButton("Удалить реплику", self)
+        self.player_button = QPushButton("+ Игрок", self)
+        self.npc_button = QPushButton("+ NPC", self)
+        self.branch_button = QPushButton("+ Ветка", self)
+        self.delete_button = QPushButton("Удалить", self)
         self.delete_button.setObjectName("dangerButton")
         for button in (
             self.player_button,
@@ -66,7 +67,10 @@ class PhraseTreeWidget(QWidget):
             button.setObjectName(
                 "dangerButton" if button is self.delete_button else "secondaryButton"
             )
-            buttons.addWidget(button)
+            button.setSizePolicy(
+                QSizePolicy.MinimumExpanding, QSizePolicy.Fixed
+            )
+            buttons.addWidget(button, 1)
         buttons.addStretch(1)
         root.addLayout(buttons)
 

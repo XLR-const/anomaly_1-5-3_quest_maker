@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QPlainTextEdit,
     QPushButton,
+    QSizePolicy,
     QSpinBox,
     QTabWidget,
     QVBoxLayout,
@@ -25,9 +26,12 @@ from qt_studio.models import (
     StageDraft,
     WorkspaceProject,
 )
-from qt_studio.widgets.completion import attach_line_completer
 from qt_studio.widgets.phrase_tree import PhraseTreeWidget
-from qt_studio.widgets.rule_rows import ActionListWidget, ConditionListWidget
+from qt_studio.widgets.rule_rows import (
+    ActionListWidget,
+    ConditionListWidget,
+    PaletteComboBox,
+)
 
 
 def _make_card(title: str, hint: str = "") -> tuple[QFrame, QVBoxLayout]:
@@ -90,8 +94,12 @@ class SettingsForm(QWidget):
         self.descr_edit.setPlainText(quest.descr_ru)
         self.descr_edit.setPlaceholderText("Описание задания в КПК...")
         self.descr_edit.setFixedHeight(96)
-        self.giver_edit = _line(
-            card, quest.giver_npc, "specific_character / story id квестодателя"
+        self.giver_edit = PaletteComboBox(
+            "npcs",
+            self._workspace,
+            card,
+            value=quest.giver_npc,
+            placeholder="specific_character / story id квестодателя",
         )
 
         self.money_spin = QSpinBox(card)
@@ -99,12 +107,12 @@ class SettingsForm(QWidget):
         self.money_spin.setValue(max(0, quest.reward_money))
         self.money_spin.setSuffix(" RU")
 
-        self.item_edit = _line(card, quest.reward_item, "Секция предмета, например wpn_vssk")
-        attach_line_completer(
-            self.giver_edit, ("npcs",), workspace=self._workspace
-        )
-        attach_line_completer(
-            self.item_edit, ("items",), workspace=self._workspace
+        self.item_edit = PaletteComboBox(
+            "items",
+            self._workspace,
+            card,
+            value=quest.reward_item,
+            placeholder="Секция предмета, например wpn_vssk",
         )
         self.item_count = QSpinBox(card)
         self.item_count.setRange(1, 10_000)
@@ -143,15 +151,15 @@ class SettingsForm(QWidget):
 
         self.title_edit.textChanged.connect(self._sync)
         self.descr_edit.textChanged.connect(self._sync)
-        self.giver_edit.textChanged.connect(self._sync)
+        self.giver_edit.currentTextChanged.connect(self._sync)
         self.money_spin.valueChanged.connect(self._sync)
-        self.item_edit.textChanged.connect(self._sync)
+        self.item_edit.currentTextChanged.connect(self._sync)
         self.item_count.valueChanged.connect(self._sync)
         self.story_check.toggled.connect(self._sync)
         self.warfare_check.toggled.connect(self._sync)
 
     def _sync(self, *_args) -> None:
-        new_giver = self.giver_edit.text().strip()
+        new_giver = self.giver_edit.get_value()
         if new_giver != self._last_giver:
             dialogs = [self.quest.take_dialog]
             for stage in self.quest.stages:
@@ -164,7 +172,7 @@ class SettingsForm(QWidget):
         self.quest.descr_ru = self.descr_edit.toPlainText()
         self.quest.giver_npc = new_giver
         self.quest.reward_money = self.money_spin.value()
-        self.quest.reward_item = self.item_edit.text().strip()
+        self.quest.reward_item = self.item_edit.get_value()
         self.quest.reward_item_count = self.item_count.value()
         self.quest.is_storyline = self.story_check.isChecked()
         self.quest.requires_warfare = self.warfare_check.isChecked()
@@ -239,13 +247,12 @@ class StageForm(QWidget):
         self.descr_edit.setPlainText(stage.descr_ru)
         self.descr_edit.setPlaceholderText("Что игрок должен сделать на этапе...")
         self.descr_edit.setFixedHeight(84)
-        self.target_edit = _line(
-            task_card, stage.target_alias, "Например: zat_b7 или story id NPC"
-        )
-        attach_line_completer(
-            self.target_edit,
-            ("smarts", "npcs", "squads"),
-            workspace=self._workspace,
+        self.target_edit = PaletteComboBox(
+            "all_targets",
+            self._workspace,
+            task_card,
+            value=stage.target_alias,
+            placeholder="Например: zat_b7 или story id NPC",
         )
         task_form.addRow("Заголовок", self.title_edit)
         task_form.addRow("Описание", self.descr_edit)
@@ -272,15 +279,18 @@ class StageForm(QWidget):
         )
         header = QHBoxLayout()
         header.addStretch(1)
-        self.delete_dialog_button = QPushButton(
-            "Удалить текущий диалог", dialogs_card
-        )
+        self.delete_dialog_button = QPushButton("Удалить", dialogs_card)
         self.delete_dialog_button.setObjectName("dangerButton")
+        self.delete_dialog_button.setSizePolicy(
+            QSizePolicy.Preferred, QSizePolicy.Fixed
+        )
         self.delete_dialog_button.setToolTip("Удалить выбранный диалог этапа")
         header.addWidget(self.delete_dialog_button)
-        self.add_dialog_button = QPushButton("+", dialogs_card)
+        self.add_dialog_button = QPushButton("+ Диалог", dialogs_card)
         self.add_dialog_button.setObjectName("secondaryButton")
-        self.add_dialog_button.setFixedWidth(38)
+        self.add_dialog_button.setSizePolicy(
+            QSizePolicy.Preferred, QSizePolicy.Fixed
+        )
         self.add_dialog_button.setToolTip("Добавить диалог этапа")
         header.addWidget(self.add_dialog_button)
         dialogs_body.addLayout(header)
@@ -307,7 +317,7 @@ class StageForm(QWidget):
 
         self.title_edit.textChanged.connect(self._sync)
         self.descr_edit.textChanged.connect(self._sync)
-        self.target_edit.textChanged.connect(self._sync)
+        self.target_edit.currentTextChanged.connect(self._sync)
         self.start_actions.changed.connect(self._sync)
         self.transition_conditions.changed.connect(self._sync)
         self.add_dialog_button.clicked.connect(self.add_dialog)
@@ -318,7 +328,7 @@ class StageForm(QWidget):
     def _sync(self, *_args) -> None:
         self.stage.title_ru = self.title_edit.text()
         self.stage.descr_ru = self.descr_edit.toPlainText()
-        self.stage.target_alias = self.target_edit.text().strip()
+        self.stage.target_alias = self.target_edit.get_value()
         self.stage.start_actions = self.start_actions.items()
         self.stage.transition_conditions = self.transition_conditions.items()
         self.changed.emit()
@@ -340,16 +350,17 @@ class StageForm(QWidget):
 
             npc_row = QHBoxLayout()
             npc_row.addWidget(QLabel("Собеседник NPC", page))
-            npc_edit = _line(
+            npc_edit = PaletteComboBox(
+                "npcs",
+                self._workspace,
                 page,
-                dialog.npc_id,
-                "ID профиля NPC; пусто — квестодатель",
+                value=dialog.npc_id,
+                placeholder="ID профиля NPC; пусто — квестодатель",
             )
-            attach_line_completer(
-                npc_edit, ("npcs",), workspace=self._workspace
-            )
-            npc_edit.textChanged.connect(
-                lambda text, current=dialog: self._on_npc_changed(current, text)
+            npc_edit.currentTextChanged.connect(
+                lambda _text, current=dialog, combo=npc_edit: (
+                    self._on_npc_changed(current, combo.get_value())
+                )
             )
             npc_row.addWidget(npc_edit, 1)
             layout.addLayout(npc_row)

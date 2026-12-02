@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
     QPlainTextEdit,
     QPushButton,
     QScrollArea,
+    QSizePolicy,
     QSplitter,
     QStackedWidget,
     QTabBar,
@@ -54,7 +55,10 @@ class CodePage(QWidget):
         header = QHBoxLayout()
         title = QLabel("Код (.py) — живая компиляция в ModProject", self)
         title.setObjectName("cardTitle")
-        self.copy_button = QPushButton("Скопировать код", self)
+        self.copy_button = QPushButton("Копировать", self)
+        self.copy_button.setSizePolicy(
+            QSizePolicy.MinimumExpanding, QSizePolicy.Fixed
+        )
         self.status = QLabel("", self)
         self.status.setObjectName("mutedLabel")
         header.addWidget(title)
@@ -116,17 +120,24 @@ class QuestEditor(QWidget):
         layout.setContentsMargins(0, 4, 0, 0)
         layout.setSpacing(0)
 
-        splitter = QSplitter(Qt.Horizontal, self)
-        splitter.setChildrenCollapsible(False)
-        layout.addWidget(splitter)
+        self.splitter = QSplitter(Qt.Horizontal, self)
+        self.splitter.setChildrenCollapsible(False)
+        layout.addWidget(self.splitter)
 
-        splitter.addWidget(self._build_left())
-        splitter.addWidget(self._build_center())
-        splitter.addWidget(self._build_right())
-        splitter.setStretchFactor(0, 0)
-        splitter.setStretchFactor(1, 1)
-        splitter.setStretchFactor(2, 0)
-        splitter.setSizes([280, 760, 300])
+        self.splitter.addWidget(self._build_left())
+        self.splitter.addWidget(self._build_center())
+        self.splitter.addWidget(self._build_right())
+        self.splitter.setStretchFactor(0, 0)
+        self.splitter.setStretchFactor(1, 1)
+        self.splitter.setStretchFactor(2, 0)
+
+        screen = QApplication.primaryScreen()
+        width = (
+            screen.availableGeometry().width() if screen is not None else 1920
+        )
+        self.splitter.setSizes(
+            [int(width * 0.21), int(width * 0.53), int(width * 0.26)]
+        )
 
         self.refresh_list(select_row=0)
 
@@ -136,8 +147,7 @@ class QuestEditor(QWidget):
 
     def _build_left(self) -> QWidget:
         panel = QWidget(self)
-        panel.setMinimumWidth(250)
-        panel.setMaximumWidth(360)
+        panel.setMinimumWidth(230)
         layout = QVBoxLayout(panel)
         layout.setContentsMargins(0, 4, 8, 0)
         layout.setSpacing(7)
@@ -164,6 +174,9 @@ class QuestEditor(QWidget):
             self.down_button,
             self.delete_button,
         ):
+            widget.setSizePolicy(
+                QSizePolicy.MinimumExpanding, QSizePolicy.Fixed
+            )
             buttons.addWidget(widget)
         layout.addLayout(buttons)
 
@@ -186,16 +199,14 @@ class QuestEditor(QWidget):
         panel = RightStudioPanel(
             self.workspace, self, hub=self.hub
         )
-        panel.setMinimumWidth(310)
-        panel.setMaximumWidth(430)
+        panel.setMinimumWidth(300)
         panel.palette_changed.connect(self._on_palette_changed)
         self.right_panel = panel
         return panel
 
     def _on_palette_changed(self) -> None:
-        """Палитра изменилась — обновляем формы и автодополнение."""
+        """Палитра изменилась — обновляем активные меню без пересборки формы."""
         self.hub.refresh()
-        self._show_row(self._selected_row)
 
     # ------------------------------------------------------------------
     # Список блоков
@@ -434,6 +445,28 @@ class MainWindow(QMainWindow):
         self.save_action.triggered.connect(self.save_project_dialog)
         self.open_action.triggered.connect(self.open_project_dialog)
         self.export_action.triggered.connect(self.export_script_dialog)
+
+        view_menu = self.menuBar().addMenu("Вид")
+        self.resources_mode_action = view_menu.addAction(
+            "Ресурсы (БД + Палитра)"
+        )
+        self.build_mode_action = view_menu.addAction("Сборка и проверка")
+        self.resources_mode_action.triggered.connect(
+            self.show_resources_panel
+        )
+        self.build_mode_action.triggered.connect(self.show_build_panel)
+
+    def show_resources_panel(self) -> None:
+        """Переключает правую колонку в режим ресурсов."""
+        panel = self.right_panel
+        if panel is not None:
+            panel.show_resources()
+
+    def show_build_panel(self) -> None:
+        """Переключает правую колонку в режим сборки и проверки."""
+        panel = self.right_panel
+        if panel is not None:
+            panel.show_build()
 
     def save_project_dialog(self) -> None:
         """Спрашивает путь и сохраняет рабочую зону в JSON."""

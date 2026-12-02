@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import QSize, Qt, Signal
 from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (
     QListWidgetItem,
     QPushButton,
     QScrollArea,
+    QSizePolicy,
     QVBoxLayout,
     QWidget,
 )
@@ -28,6 +29,7 @@ class PalettePanel(QWidget):
     """Четыре секции палитры и отдельный список инфопоршней."""
 
     changed = Signal()
+    palette_changed = Signal()
 
     def __init__(
         self,
@@ -100,7 +102,10 @@ class PalettePanel(QWidget):
         self.info_edit = QLineEdit(info_card)
         self.info_edit.setPlaceholderText("Имя инфопоршня, например quest_started")
         self.info_edit.setClearButtonEnabled(True)
-        self.add_info_button = QPushButton("+ Добавить", info_card)
+        self.add_info_button = QPushButton("+ Поршень", info_card)
+        self.add_info_button.setSizePolicy(
+            QSizePolicy.Preferred, QSizePolicy.Fixed
+        )
         info_row.addWidget(self.info_edit, 1)
         info_row.addWidget(self.add_info_button)
         info_layout.addLayout(info_row)
@@ -115,6 +120,9 @@ class PalettePanel(QWidget):
         self.add_info_button.clicked.connect(self.add_info)
         self.info_edit.returnPressed.connect(self.add_info)
         self.category_lists = self.lists
+        # Понятные псевдонимы для тестов и внешних интеграций.
+        self.add_info_btn = self.add_info_button
+        self.info_input = self.info_edit
         self.refresh()
 
     # ------------------------------------------------------------------
@@ -127,18 +135,19 @@ class PalettePanel(QWidget):
         """Создаёт строку списка с подписью и кнопкой удаления."""
         row = QWidget()
         row_layout = QHBoxLayout(row)
-        row_layout.setContentsMargins(4, 1, 4, 1)
-        row_layout.setSpacing(4)
+        row_layout.setContentsMargins(8, 4, 8, 4)
+        row_layout.setSpacing(6)
         label = QLabel(text, row)
         label.setToolTip(text)
         label.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         remove = QPushButton("X", row)
-        remove.setObjectName("dangerButton")
-        remove.setFixedWidth(28)
+        remove.setObjectName("dangerSmallBtn")
+        remove.setFixedSize(28, 28)
         remove.setToolTip("Удалить из палитры")
         remove.clicked.connect(on_remove)
-        row_layout.addWidget(label, 1)
-        row_layout.addWidget(remove)
+        row_layout.addWidget(label, 1, Qt.AlignVCenter)
+        row_layout.addWidget(remove, 0, Qt.AlignVCenter)
         return row, label
 
     def _fill_category(self, category: str) -> None:
@@ -158,7 +167,9 @@ class PalettePanel(QWidget):
                     self.remove_palette_item(cat, idx)
                 ),
             )
-            item.setSizeHint(row.sizeHint())
+            item.setSizeHint(
+                QSize(0, max(42, row.sizeHint().height() + 10))
+            )
             list_widget.setItemWidget(item, row)
 
     def refresh(self) -> None:
@@ -173,7 +184,9 @@ class PalettePanel(QWidget):
                 info,
                 lambda _checked=False, idx=index: self.remove_info(idx),
             )
-            item.setSizeHint(row.sizeHint())
+            item.setSizeHint(
+                QSize(0, max(42, row.sizeHint().height() + 10))
+            )
             self.info_list.setItemWidget(item, row)
 
     # ------------------------------------------------------------------
@@ -189,6 +202,7 @@ class PalettePanel(QWidget):
             self.refresh()
             self.hub.refresh()
             self.changed.emit()
+            self.palette_changed.emit()
         return added
 
     def remove_palette_item(self, category: str, index: int) -> bool:
@@ -198,6 +212,7 @@ class PalettePanel(QWidget):
             self.refresh()
             self.hub.refresh()
             self.changed.emit()
+            self.palette_changed.emit()
         return removed
 
     # ------------------------------------------------------------------
@@ -205,14 +220,16 @@ class PalettePanel(QWidget):
     # ------------------------------------------------------------------
 
     def add_info(self, name: str | None = None) -> bool:
-        """Добавляет инфопоршень (из поля или переданного значения)."""
-        value = self.info_edit.text() if name is None else name
+        """Добавляет инфопоршень из поля ввода или переданного имени."""
+        raw = name if isinstance(name, str) else self.info_input.text()
+        value = raw.strip()
         added = self.workspace.add_info_portion(value)
         if added:
-            self.info_edit.clear()
+            self.info_input.clear()
             self.refresh()
             self.hub.refresh()
             self.changed.emit()
+            self.palette_changed.emit()
         return added
 
     def remove_info(self, index: int) -> bool:
@@ -222,6 +239,7 @@ class PalettePanel(QWidget):
             self.refresh()
             self.hub.refresh()
             self.changed.emit()
+            self.palette_changed.emit()
         return removed
 
     def add_info_portion(self, name: str) -> bool:

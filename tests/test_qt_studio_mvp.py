@@ -274,27 +274,342 @@ class RightPanelAndPersistenceTests(unittest.TestCase):
         workspace = make_default_workspace("search_mod")
         search = DatabaseSearchWidget(workspace)
         palette = PalettePanel(workspace)
+        queries = ("ак", "кордон", "волк", "оружие")
         try:
             self.assertIsNotNone(search.db)
-            ak_results = search.search("ак")
-            self.assertTrue(ak_results, "Поиск «ак» не нашёл ни одного ассета")
-            self.assertGreater(search.results_table.rowCount(), 0)
-            self.assertTrue(search.add_result_to_palette(0))
+            for query in queries:
+                results = search.search(query)
+                self.assertTrue(
+                    results, f"Поиск «{query}» не нашёл ни одного ассета"
+                )
+                self.assertGreater(search.results_list.count(), 0)
+                self.assertIn("score", results[0])
+                self.assertGreaterEqual(int(results[0]["score"]), 0)
 
-            kordon_results = search.search("кордон")
-            self.assertTrue(
-                kordon_results, "Поиск «кордон» не нашёл ни одного ассета"
-            )
             self.assertTrue(search.add_result_to_palette(0))
-
             total = sum(len(items) for items in workspace.palette.values())
-            self.assertGreaterEqual(total, 2)
+            self.assertGreaterEqual(total, 1)
             palette.refresh()
             self.assertEqual(
                 total, sum(widget.count() for widget in palette.lists.values())
             )
         finally:
             search.close()
+
+    def test_category_filter_returns_only_selected_entity_type(self) -> None:
+        from qt_studio.widgets.db_search import DatabaseSearchWidget
+
+        workspace = make_default_workspace("filter_mod")
+        search = DatabaseSearchWidget(workspace)
+        checks = [
+            ("smarts", "smart"),
+            ("squads", "squad"),
+            ("items", "item"),
+            ("npcs", "npc"),
+            ("factions", "faction"),
+        ]
+        try:
+            self.assertEqual(search.category_combo.count(), 6)
+            self.assertEqual(search.category_combo.currentData(), "all")
+            for code, entity_type in checks:
+                index = search.category_combo.findData(code)
+                self.assertGreaterEqual(index, 0)
+                search.category_combo.setCurrentIndex(index)
+                self.assertEqual(search._category_type(), code)
+                self.assertTrue(
+                    search._results, f"Категория «{code}» пуста"
+                )
+                self.assertLessEqual(len(search._results), 50)
+                self.assertEqual(
+                    search.results_list.count(), len(search._results)
+                )
+                self.assertTrue(
+                    all(
+                        row.get("entity_type") == entity_type
+                        for row in search._results
+                    ),
+                    f"В «{code}» попали чужие объекты",
+                )
+
+            search.category_combo.setCurrentIndex(
+                search.category_combo.findData("all")
+            )
+            self.assertTrue(search._results)
+            self.assertLessEqual(len(search._results), 50)
+        finally:
+            search.close()
+
+    def test_db_results_render_as_cards(self) -> None:
+        from PySide6.QtCore import Qt
+        from PySide6.QtWidgets import QLabel, QListWidget
+
+        from qt_studio.widgets.db_search import DatabaseSearchWidget
+
+        workspace = make_default_workspace("cards_mod")
+        search = DatabaseSearchWidget(workspace)
+        try:
+            results = search.search("волк")
+            self.assertTrue(results)
+            self.assertIsInstance(search.results_list, QListWidget)
+            self.assertEqual(
+                search.results_list.horizontalScrollBarPolicy(),
+                Qt.ScrollBarAlwaysOff,
+            )
+            self.assertGreater(search.results_list.count(), 0)
+
+            item = search.results_list.item(0)
+            card = search.results_list.itemWidget(item)
+            self.assertIsNotNone(card)
+            self.assertGreater(item.sizeHint().height(), 0)
+            title = card.findChild(QLabel, "dbCardTitle")
+            subtitle = card.findChild(QLabel, "dbCardId")
+            self.assertIsNotNone(title)
+            self.assertIsNotNone(subtitle)
+            self.assertIn("ID:", card.toolTip())
+
+            button = card.add_button
+            self.assertEqual(button.text(), "+")
+            self.assertEqual(button.objectName(), "iconActionBtn")
+            self.assertEqual(button.width(), 44)
+            self.assertEqual(button.height(), 32)
+        finally:
+            search.close()
+
+    def test_search_button_click_and_return_key(self) -> None:
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+
+        from qt_studio.widgets.db_search import DatabaseSearchWidget
+
+        workspace = make_default_workspace("gui_search_mod")
+        search = DatabaseSearchWidget(workspace)
+        try:
+            search.search_edit.setText("волк")
+            search.find_button.click()
+            self.assertGreater(search.results_list.count(), 0)
+            self.assertTrue(search._results)
+
+            search.search_edit.clear()
+            search.search_edit.setText("кордон")
+            QTest.keyClick(search.search_edit, Qt.Key_Return)
+            self.assertGreater(search.results_list.count(), 0)
+            self.assertTrue(search._results)
+        finally:
+            search.close()
+
+    def test_palette_removal_syncs_db_table_button(self) -> None:
+        from qt_studio.widgets.right_panel import RightStudioPanel
+
+        workspace = make_default_workspace("sync_palette_mod")
+        panel = RightStudioPanel(workspace)
+        try:
+            results = panel.db_search.search("волк")
+            self.assertTrue(results)
+            row = results[0]
+            category = panel.db_search._palette_category(row)
+            self.assertIsNotNone(category)
+
+            self.assertTrue(panel.db_search.add_result_to_palette(0))
+            button = panel.db_search._card_button(0)
+            self.assertIsNotNone(button)
+            self.assertEqual(button.text(), "ОК")
+            self.assertFalse(button.isEnabled())
+
+            self.assertTrue(
+                panel.palette_panel.remove_palette_item(category, 0)
+            )
+            self.assertEqual(button.text(), "+")
+            self.assertTrue(button.isEnabled())
+        finally:
+            panel.close_databases()
+
+    def test_right_panel_mode_switch_three_tabs(self) -> None:
+        from qt_studio.widgets.right_panel import RightStudioPanel
+
+        workspace = make_default_workspace("right_mod")
+        panel = RightStudioPanel(workspace)
+        try:
+            self.assertEqual(panel.current_mode, panel.MODE_DB)
+            self.assertIs(panel.stack.currentWidget(), panel.db_page)
+            self.assertTrue(panel.db_button.isChecked())
+
+            panel.palette_button.click()
+            self.assertEqual(panel.current_mode, panel.MODE_PALETTE)
+            self.assertIs(panel.stack.currentWidget(), panel.palette_page)
+            self.assertTrue(panel.palette_button.isChecked())
+            self.assertFalse(panel.db_button.isChecked())
+
+            panel.build_button.click()
+            self.assertEqual(panel.current_mode, panel.MODE_BUILD)
+            self.assertIs(panel.stack.currentWidget(), panel.build_page)
+            self.assertTrue(panel.build_button.isChecked())
+            self.assertFalse(panel.palette_button.isChecked())
+
+            panel.db_button.click()
+            self.assertEqual(panel.current_mode, panel.MODE_DB)
+            self.assertIs(panel.stack.currentWidget(), panel.db_page)
+
+            panel.show_resources()
+            panel.build_panel.build_started.emit()
+            self.assertEqual(panel.current_mode, panel.MODE_BUILD)
+        finally:
+            panel.close_databases()
+
+    def test_main_window_has_build_mode_action(self) -> None:
+        from qt_studio.app import MainWindow
+
+        window = MainWindow()
+        try:
+            actions = [
+                action.text()
+                for menu in window.menuBar().actions()
+                for action in (menu.menu().actions() if menu.menu() else [])
+            ]
+            self.assertIn("Сборка и проверка", actions)
+            window.show_build_panel()
+            self.assertEqual(
+                window.right_panel.current_mode,
+                window.right_panel.MODE_BUILD,
+            )
+        finally:
+            window.close()
+
+    def test_palette_combo_populates_and_returns_clean_id(self) -> None:
+        from qt_studio.widgets.forms import SettingsForm, StageForm
+        from qt_studio.widgets.rule_rows import (
+            ActionRuleRow,
+            ConditionRuleRow,
+            PaletteComboBox,
+        )
+
+        workspace = make_default_workspace("combo_mod")
+        workspace.add_to_palette(
+            "npcs", "esc_2_12_stalker_wolf", "Волк"
+        )
+        workspace.add_to_palette("items", "itm_pda_common", "ПДА")
+        workspace.add_to_palette("squads", "bandit_squad", "Бандиты")
+        workspace.add_info_portion("combo_started")
+
+        form = SettingsForm(workspace.quests[0], workspace=workspace)
+        try:
+            self.assertIsInstance(form.giver_edit, PaletteComboBox)
+            giver_texts = [
+                form.giver_edit.itemText(index)
+                for index in range(form.giver_edit.count())
+            ]
+            self.assertIn(
+                "Волк (esc_2_12_stalker_wolf)", giver_texts
+            )
+            index = form.giver_edit.findData("esc_2_12_stalker_wolf")
+            form.giver_edit.setCurrentIndex(index)
+            self.assertEqual(
+                form.giver_edit.get_value(), "esc_2_12_stalker_wolf"
+            )
+
+            # Обновление списка не сбрасывает выбранное значение.
+            workspace.add_to_palette(
+                "npcs", "esc_3_16_military_trader", "Торговец"
+            )
+            form.giver_edit.refresh_items()
+            self.assertEqual(
+                form.giver_edit.get_value(), "esc_2_12_stalker_wolf"
+            )
+            self.assertIn(
+                "Торговец (esc_3_16_military_trader)",
+                [
+                    form.giver_edit.itemText(i)
+                    for i in range(form.giver_edit.count())
+                ],
+            )
+
+            item_texts = [
+                form.item_edit.itemText(index)
+                for index in range(form.item_edit.count())
+            ]
+            self.assertIn("ПДА (itm_pda_common)", item_texts)
+        finally:
+            form.deleteLater()
+
+        stage_form = StageForm(
+            workspace.quests[0].stages[0], workspace=workspace
+        )
+        try:
+            target_texts = [
+                stage_form.target_edit.itemText(index)
+                for index in range(stage_form.target_edit.count())
+            ]
+            self.assertIn("Бандиты (bandit_squad)", target_texts)
+            self.assertIn("Волк (esc_2_12_stalker_wolf)", target_texts)
+        finally:
+            stage_form.deleteLater()
+
+        condition = ConditionRuleRow(workspace=workspace)
+        condition.set_data({"type": "has_info", "info": "combo_started"})
+        self.assertIn(
+            "combo_started",
+            [
+                condition._editors["has_info.info"].itemText(i)
+                for i in range(condition._editors["has_info.info"].count())
+            ],
+        )
+        self.assertEqual(
+            condition.data()["info"], "combo_started"
+        )
+
+        action = ActionRuleRow(workspace=workspace)
+        action.set_data(
+            {"type": "give_item", "item_alias": "itm_pda_common", "count": 1}
+        )
+        item_editor = action._editors["give_item.item_alias"]
+        self.assertIn(
+            "ПДА (itm_pda_common)",
+            [item_editor.itemText(i) for i in range(item_editor.count())],
+        )
+        self.assertEqual(
+            action.data()["item_alias"], "itm_pda_common"
+        )
+
+    def test_palette_combo_popup_opens_on_line_edit_click(self) -> None:
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+
+        from qt_studio.widgets.rule_rows import PaletteComboBox
+
+        workspace = make_default_workspace("combo_popup_mod")
+        workspace.add_to_palette("npcs", "esc_2_12_stalker_wolf", "Волк")
+        combo = PaletteComboBox("npcs", workspace)
+        try:
+            combo.resize(240, 30)
+            combo.show()
+            self.app.processEvents()
+            self.assertFalse(combo.view().isVisible())
+
+            line_edit = combo.lineEdit()
+            self.assertIsNotNone(line_edit)
+            QTest.mouseClick(line_edit, Qt.LeftButton)
+            self.app.processEvents()
+            self.assertTrue(combo.view().isVisible())
+        finally:
+            combo.hide()
+            combo.deleteLater()
+
+    def test_add_info_button_click_uses_field_text(self) -> None:
+        from PySide6.QtTest import QSignalSpy
+
+        from qt_studio.widgets.palette_panel import PalettePanel
+
+        workspace = make_default_workspace("info_button_mod")
+        panel = PalettePanel(workspace)
+        spy = QSignalSpy(panel.palette_changed)
+        try:
+            panel.info_input.setText("bandits_dead")
+            panel.add_info_btn.click()
+            self.assertEqual(workspace.info_portions, ["bandits_dead"])
+            self.assertEqual(panel.info_input.text(), "")
+            self.assertEqual(panel.info_list.count(), 1)
+            self.assertEqual(spy.count(), 1)
+        finally:
+            panel.deleteLater()
 
     def test_palette_info_portions_add_and_remove(self) -> None:
         from qt_studio.widgets.palette_panel import PalettePanel

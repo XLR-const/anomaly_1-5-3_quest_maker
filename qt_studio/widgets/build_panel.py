@@ -6,12 +6,14 @@ import html
 from pathlib import Path
 from typing import Any
 
+from PySide6.QtCore import Signal
 from PySide6.QtWidgets import (
     QFileDialog,
     QHBoxLayout,
     QLabel,
     QLineEdit,
     QPushButton,
+    QSizePolicy,
     QTextEdit,
     QVBoxLayout,
     QWidget,
@@ -44,6 +46,8 @@ def _validator():
 class BuildPanel(QWidget):
     """Проверка проекта и сборка установочной ``gamedata``."""
 
+    build_started = Signal()
+
     def __init__(
         self, workspace: WorkspaceProject, parent: QWidget | None = None
     ) -> None:
@@ -74,19 +78,24 @@ class BuildPanel(QWidget):
         output_row.addWidget(QLabel("Папка вывода", self))
         self.output_edit = QLineEdit(self)
         self.output_edit.setText(self.default_output_path())
-        self.browse_button = QPushButton("...", self)
+        self.browse_button = QPushButton("Папка...", self)
         self.browse_button.setToolTip("Выбрать папку вывода")
-        self.browse_button.setFixedWidth(36)
+        self.browse_button.setSizePolicy(
+            QSizePolicy.Preferred, QSizePolicy.Fixed
+        )
         output_row.addWidget(self.output_edit, 1)
         output_row.addWidget(self.browse_button)
         layout.addLayout(output_row)
 
         buttons = QHBoxLayout()
         buttons.setSpacing(6)
-        self.validate_button = QPushButton("Проверить (Validate)", self)
-        self.build_button = QPushButton("Собрать в gamedata (Build)", self)
-        buttons.addWidget(self.validate_button)
-        buttons.addWidget(self.build_button)
+        self.validate_button = QPushButton("Проверить", self)
+        self.build_button = QPushButton("Собрать мод", self)
+        for button in (self.validate_button, self.build_button):
+            button.setSizePolicy(
+                QSizePolicy.MinimumExpanding, QSizePolicy.Fixed
+            )
+            buttons.addWidget(button, 1)
         layout.addLayout(buttons)
 
         self.log = QTextEdit(self)
@@ -209,6 +218,7 @@ class BuildPanel(QWidget):
 
     def run_build(self) -> bool:
         """Компилирует проект в выбранную папку через ``ModBuilder``."""
+        self.build_started.emit()
         self.clear_log()
         self.last_build_dir = None
         self.last_gamedata_dir = None

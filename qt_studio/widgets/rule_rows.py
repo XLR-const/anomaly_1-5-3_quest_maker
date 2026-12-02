@@ -7,16 +7,19 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import QEvent, QSignalBlocker, Qt, Signal
 from PySide6.QtWidgets import (
     QComboBox,
+    QCompleter,
     QFrame,
     QHBoxLayout,
     QLabel,
     QLineEdit,
     QPushButton,
+    QSizePolicy,
     QSpinBox,
     QStackedWidget,
     QVBoxLayout,
@@ -24,7 +27,158 @@ from PySide6.QtWidgets import (
 )
 
 from qt_studio.models import WorkspaceProject
-from qt_studio.widgets.completion import attach_line_completer
+from qt_studio.widgets.completion import get_completion_hub
+
+#: Категории, которые объединяет меню ``all_targets``.
+ALL_TARGET_CATEGORIES = ("smarts", "npcs", "squads")
+
+
+def _clean_id(text: str) -> str:
+    """Извлекает чистый ID из строки вида ``Название (id)``."""
+    value = str(text or "").strip()
+    match = re.fullmatch(r"(.*?)\s*\(([^()]*)\)\s*", value)
+    if match and match.group(2).strip():
+        return match.group(2).strip()
+    return value
+
+
+class PaletteComboBox(QComboBox):
+    """Редактируемое меню значений из палитры и инфопоршней."""
+
+    def __init__(
+        self,
+        category: str,
+        workspace: WorkspaceProject | None = None,
+        parent: QWidget | None = None,
+        value: str = "",
+        placeholder: str = "",
+    ) -> None:
+        super().__init__(parent)
+        self._category = str(category or "")
+        self._workspace = workspace
+        self.setEditable(True)
+        self.setInsertPolicy(QComboBox.NoInsert)
+        self.setMinimumContentsLength(18)
+        self.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        if placeholder and self.lineEdit() is not None:
+            self.lineEdit().setPlaceholderText(placeholder)
+
+        self._completer = QCompleter(self)
+        self._completer.setCaseSensitivity(Qt.CaseInsensitive)
+        self._completer.setCompletionMode(QCompleter.PopupCompletion)
+        try:
+            self._completer.setFilterMode(Qt.MatchContains)
+        except (AttributeError, TypeError):
+            pass
+        self._completer.setModel(self.model())
+        self.setCompleter(self._completer)
+
+        if self.lineEdit() is not None:
+            # Клик по полю ввода должен сразу раскрывать список значений.
+            self.lineEdit().installEventFilter(self)
+
+        self._hub = get_completion_hub()
+        self._hub.updated.connect(self.refresh_items)
+        self.refresh_items(keep_value=value)
+
+    def eventFilter(self, watched, event) -> bool:  # noqa: N802 (Qt API)
+        """Раскрывает список по левому клику в поле ввода."""
+        if (
+            watched is self.lineEdit()
+            and event.type() == QEvent.MouseButtonPress
+            and event.button() == Qt.LeftButton
+        ):
+            if not self.view().isVisible():
+                self.showPopup()
+        return super().eventFilter(watched, event)
+
+    def mousePressEvent(self, event) -> None:  # noqa: N802 (Qt API)
+        """Раскрывает список по левому клику в любом месте комбобокса."""
+        if event.button() == Qt.LeftButton:
+            if self.view().isVisible():
+                self.hidePopup()
+            else:
+                self.showPopup()
+            if self.lineEdit() is not None:
+                self.lineEdit().setFocus(Qt.MouseFocusReason)
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+    @property
+    def category(self) -> str:
+        """Категория источника значений."""
+        return self._category
+
+    def _sources(self) -> tuple[str, ...]:
+        if self._category == "all_targets":
+            return ALL_TARGET_CATEGORIES
+        return (self._category,)
+
+    def _entries(self) -> list[tuple[str, str]]:
+        """Возвращает пары ``(подпись, чистый id)`` без дублей."""
+        if self._workspace is None:
+            return []
+        entries: list[tuple[str, str]] = []
+        seen: set[str] = set()
+        for category in self._sources():
+            if category == "info_portions":
+                values = list(self._workspace.info_portions or [])
+                for name in values:
+                    text = str(name or "").strip()
+                    if text and text not in seen:
+                        entries.append((text, text))
+                        seen.add(text)
+                continue
+            for record in (self._workspace.palette or {}).get(category, []):
+                item_id = str(record.get("id") or "").strip()
+                if not item_id or item_id in seen:
+                    continue
+                label = str(record.get("label") or item_id).strip() or item_id
+                entries.append((f"{label} ({item_id})", item_id))
+                seen.add(item_id)
+        return entries
+
+    def refresh_items(self, keep_value: str | None = None) -> None:
+        """Перечитывает палитру, сохраняя текущее значение."""
+        target = _clean_id(self.currentText()) if keep_value is None else str(
+            keep_value or ""
+        ).strip()
+        blocker = QSignalBlocker(self)
+        try:
+            self.clear()
+            for text, item_id in self._entries():
+                self.addItem(text, item_id)
+            index = self.findData(target) if target else -1
+            if index >= 0:
+                self.setCurrentIndex(index)
+            else:
+                self.setCurrentIndex(-1)
+                self.setEditText(target)
+        finally:
+            del blocker
+
+    def get_value(self) -> str:
+        """Возвращает чистый ID/имя без скобок и подписи."""
+        index = self.currentIndex()
+        if index >= 0 and self.itemText(index) == self.currentText():
+            data = self.currentData()
+            if data is not None and str(data).strip():
+                return str(data).strip()
+        return _clean_id(self.currentText())
+
+    def set_value(self, value: str) -> None:
+        """Выбирает элемент по ID или вводит значение вручную."""
+        target = str(value or "").strip()
+        index = self.findData(target) if target else -1
+        if index >= 0:
+            self.setCurrentIndex(index)
+        else:
+            self.setCurrentIndex(-1)
+            self.setEditText(target)
+
+    #: Удобный псевдоним для внешних интеграций.
+    value = get_value
 
 # (человекочитаемая подпись, type из API)
 CONDITION_TYPES: list[tuple[str, str]] = [
@@ -174,7 +328,10 @@ class _RuleRowBase(QFrame):
             self.type_combo.addItem(label, type_name)
         self.remove_button = QPushButton("×", self)
         self.remove_button.setObjectName("dangerButton")
-        self.remove_button.setFixedWidth(30)
+        self.remove_button.setMinimumWidth(30)
+        self.remove_button.setSizePolicy(
+            QSizePolicy.Preferred, QSizePolicy.Fixed
+        )
         self.remove_button.setToolTip("Удалить строку")
         header.addWidget(self.type_combo, 1)
         header.addWidget(self.remove_button)
@@ -194,15 +351,25 @@ class _RuleRowBase(QFrame):
             for field_name, caption, kind, default in specs:
                 caption_label = QLabel(caption, page)
                 caption_label.setObjectName("fieldCaption")
-                editor = self._make_editor(kind, default, page)
-                self._editors[f"{type_name}.{field_name}"] = editor
                 completion = FIELD_COMPLETION_CATEGORIES.get(
                     (type_name, field_name)
                 )
-                if completion and isinstance(editor, QLineEdit):
-                    attach_line_completer(
-                        editor, completion, workspace=self._workspace
+                if completion and kind == "text":
+                    category = (
+                        "all_targets"
+                        if len(completion) > 1
+                        else completion[0]
                     )
+                    editor = PaletteComboBox(
+                        category,
+                        self._workspace,
+                        page,
+                        value=str(default),
+                        placeholder=caption,
+                    )
+                else:
+                    editor = self._make_editor(kind, default, page)
+                self._editors[f"{type_name}.{field_name}"] = editor
                 page_layout.addWidget(caption_label)
                 page_layout.addWidget(editor, 1)
             page_layout.addStretch(1)
@@ -263,7 +430,7 @@ class _RuleRowBase(QFrame):
             elif isinstance(editor, QSpinBox):
                 editor.valueChanged.connect(self._emit_changed)
             elif isinstance(editor, QComboBox):
-                editor.currentIndexChanged.connect(self._emit_changed)
+                editor.currentTextChanged.connect(self._emit_changed)
 
     def _emit_changed(self, *_args: Any) -> None:
         if not self._loading:
@@ -280,6 +447,8 @@ class _RuleRowBase(QFrame):
                 editor.setValue(int(value))
             except (TypeError, ValueError):
                 editor.setValue(0)
+        elif isinstance(editor, PaletteComboBox):
+            editor.set_value(str(value or ""))
         elif isinstance(editor, QComboBox):
             index = editor.findData(str(value))
             editor.setCurrentIndex(max(0, index))
@@ -290,6 +459,8 @@ class _RuleRowBase(QFrame):
             return editor.text().strip()
         if isinstance(editor, QSpinBox):
             return editor.value()
+        if isinstance(editor, PaletteComboBox):
+            return editor.get_value()
         if isinstance(editor, QComboBox):
             return str(editor.currentData())
         return ""
@@ -447,7 +618,7 @@ class ConditionListWidget(_RuleListBase):
     ) -> None:
         super().__init__(
             ConditionRuleRow,
-            "+ Добавить условие",
+            "+ Условие",
             parent,
             workspace=workspace,
         )
@@ -463,7 +634,7 @@ class ActionListWidget(_RuleListBase):
     ) -> None:
         super().__init__(
             ActionRuleRow,
-            "+ Добавить действие",
+            "+ Действие",
             parent,
             workspace=workspace,
         )
@@ -472,6 +643,7 @@ class ActionListWidget(_RuleListBase):
 __all__ = [
     "ACTION_FIELDS",
     "ACTION_TYPES",
+    "ALL_TARGET_CATEGORIES",
     "ActionListWidget",
     "ActionRuleRow",
     "CONDITION_FIELDS",
@@ -479,4 +651,5 @@ __all__ = [
     "ConditionListWidget",
     "ConditionRuleRow",
     "FIELD_COMPLETION_CATEGORIES",
+    "PaletteComboBox",
 ]

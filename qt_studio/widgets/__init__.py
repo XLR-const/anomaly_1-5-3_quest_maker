@@ -15,6 +15,7 @@ from qt_studio.widgets.rule_rows import (
     ActionRuleRow,
     ConditionListWidget,
     ConditionRuleRow,
+    PaletteComboBox,
 )
 
 __all__ = [
@@ -25,6 +26,7 @@ __all__ = [
     "ConditionListWidget",
     "ConditionRuleRow",
     "DatabaseSearchWidget",
+    "PaletteComboBox",
     "PalettePanel",
     "PhraseTreeWidget",
     "RightStudioPanel",
