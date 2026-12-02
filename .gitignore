@@ -19,3 +19,7 @@ logs/
 # Встроенные ванильные конфиги SDK должны попадать в репозиторий.
 !aqm/data/unpacked/
 !aqm/data/unpacked/**
+
+# Пользовательские сохранения Qt Studio не должны попадать в репозиторий.
+qt_studio/projects/*.json
+!qt_studio/projects/.gitkeep

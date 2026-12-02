@@ -9,6 +9,7 @@
 
 from __future__ import annotations
 
+import copy
 import textwrap
 from collections import deque
 from typing import Any, Iterable
@@ -421,7 +422,7 @@ def _build_quest(
     transfer_conditions: dict[int, dict[str, list[Any]]] = {}
 
     for stage_index, stage_draft in enumerate(stage_drafts):
-        target_squad_id: str | None = None
+        target_squad_id: str | None = _text(stage_draft.target_squad_id) or None
         squad_aliases: dict[str, str] = {}
         transition_items: list[dict[str, Any]] = []
         for raw in stage_draft.transition_conditions or []:
@@ -935,4 +936,62 @@ def generate_python_code(workspace: WorkspaceProject) -> str:
     return "\n".join(lines)
 
 
-__all__ = ["build_mod_project", "generate_python_code"]
+def _iter_strings(value: Any):
+    """Рекурсивно перебирает строковые значения черновика квеста."""
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, dict):
+        for item in value.values():
+            yield from _iter_strings(item)
+    elif isinstance(value, (list, tuple, set)):
+        for item in value:
+            yield from _iter_strings(item)
+    elif hasattr(value, "__dict__"):
+        for item in vars(value).values():
+            yield from _iter_strings(item)
+
+
+def generate_single_quest_python_code(
+    workspace: WorkspaceProject, quest_index: int
+) -> str:
+    """Генерирует автономный ``.py`` только для одного выбранного квеста.
+
+    В результат попадают диалоги/этапы этого квеста и только те кастомные
+    NPC/отряды, чьи ID реально встречаются в его черновике.
+    """
+    if not 0 <= quest_index < len(workspace.quests):
+        raise IndexError(
+            f"Индекс квеста {quest_index} вне диапазона "
+            f"0..{len(workspace.quests) - 1}."
+        )
+    quest = copy.deepcopy(workspace.quests[quest_index])
+    referenced = {
+        value.strip() for value in _iter_strings(quest) if value.strip()
+    }
+    custom_npcs = [
+        copy.deepcopy(record)
+        for record in workspace.custom_npcs
+        if str(record.get("id") or "").strip() in referenced
+    ]
+    custom_squads = [
+        copy.deepcopy(record)
+        for record in workspace.custom_squads
+        if str(record.get("id") or "").strip() in referenced
+    ]
+    single = WorkspaceProject(
+        workspace_name=workspace.workspace_name,
+        quests=[quest],
+        palette=copy.deepcopy(workspace.palette),
+        info_portions=list(workspace.info_portions),
+        custom_npcs=custom_npcs,
+        custom_squads=custom_squads,
+        vanilla_root=workspace.vanilla_root,
+    )
+    return generate_python_code(single)
+
+
+__all__ = [
+    "build_mod_project",
+    "generate_python_code",
+    "generate_single_quest_python_code",
+]

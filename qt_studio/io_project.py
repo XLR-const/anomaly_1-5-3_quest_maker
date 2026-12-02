@@ -24,6 +24,20 @@ from qt_studio.models import (
 WORKSPACE_FORMAT_VERSION = 1
 
 
+def get_default_projects_dir() -> Path:
+    """Возвращает папку пользовательских проектов ``qt_studio/projects``.
+
+    Каталог создаётся при первом обращении, а ``.gitkeep`` удерживает его в
+    репозитории (сами ``*.json`` игнорируются через ``.gitignore``).
+    """
+    directory = Path(__file__).resolve().parent / "projects"
+    directory.mkdir(parents=True, exist_ok=True)
+    keep = directory / ".gitkeep"
+    if not keep.exists():
+        keep.write_text("", encoding="utf-8")
+    return directory
+
+
 # ---------------------------------------------------------------------------
 # Dataclass -> dict
 # ---------------------------------------------------------------------------
@@ -60,6 +74,7 @@ def _stage_to_dict(stage: StageDraft) -> dict[str, Any]:
         "descr_ru": stage.descr_ru,
         "descr_en": stage.descr_en,
         "target_alias": stage.target_alias,
+        "target_squad_id": stage.target_squad_id,
         "start_actions": [dict(item) for item in stage.start_actions],
         "dialogs": [_dialog_to_dict(dialog) for dialog in stage.dialogs],
         "transition_conditions": [
@@ -108,6 +123,9 @@ def workspace_to_dict(workspace: WorkspaceProject) -> dict[str, Any]:
         "custom_squads": [
             dict(record) for record in workspace.custom_squads or []
         ],
+        "vanilla_root": workspace.vanilla_root,
+        "active_quest_index": workspace.active_quest_index,
+        "active_step_index": workspace.active_step_index,
         "quests": [_quest_to_dict(quest) for quest in workspace.quests],
     }
 
@@ -161,6 +179,7 @@ def _stage_from_dict(data: dict[str, Any]) -> StageDraft:
         descr_ru=str(data.get("descr_ru") or ""),
         descr_en=str(data.get("descr_en") or ""),
         target_alias=str(data.get("target_alias") or ""),
+        target_squad_id=str(data.get("target_squad_id") or ""),
         start_actions=[
             dict(item)
             for item in data.get("start_actions") or []
@@ -253,6 +272,9 @@ def workspace_from_dict(data: dict[str, Any]) -> WorkspaceProject:
         info_portions=info_portions,
         custom_npcs=custom_npcs,
         custom_squads=custom_squads,
+        vanilla_root=str(data.get("vanilla_root") or ""),
+        active_quest_index=max(0, int(data.get("active_quest_index") or 0)),
+        active_step_index=max(0, int(data.get("active_step_index") or 0)),
     )
 
 
@@ -285,6 +307,7 @@ def load_workspace_json(path: str | Path) -> WorkspaceProject:
 
 __all__ = [
     "WORKSPACE_FORMAT_VERSION",
+    "get_default_projects_dir",
     "load_workspace_json",
     "save_workspace_json",
     "workspace_from_dict",

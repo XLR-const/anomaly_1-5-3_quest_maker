@@ -97,6 +97,7 @@ class StageDraft:
     descr_ru: str = ""
     descr_en: str = ""
     target_alias: str = ""
+    target_squad_id: str = ""
     start_actions: list[dict[str, Any]] = field(default_factory=list)
     dialogs: list[DialogDraft] = field(default_factory=list)
     transition_conditions: list[dict[str, Any]] = field(default_factory=list)
@@ -178,6 +179,9 @@ class WorkspaceProject:
     info_portions: list[str] = field(default_factory=list)
     custom_npcs: list[dict[str, Any]] = field(default_factory=list)
     custom_squads: list[dict[str, Any]] = field(default_factory=list)
+    vanilla_root: str = ""
+    active_quest_index: int = 0
+    active_step_index: int = 0
 
     def __post_init__(self) -> None:
         if not self.quests:

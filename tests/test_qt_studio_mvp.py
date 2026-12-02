@@ -997,5 +997,178 @@ class RightPanelAndPersistenceTests(unittest.TestCase):
                 )
 
 
+class ProjectFilesAndImportTests(unittest.TestCase):
+    """Проекты в ``qt_studio/projects``, полный round-trip и импорт .py."""
+
+    def test_default_projects_dir_and_full_roundtrip(self) -> None:
+        from qt_studio.io_project import get_default_projects_dir
+
+        directory = get_default_projects_dir()
+        self.assertEqual(directory.name, "projects")
+        self.assertEqual(directory.parent.name, "qt_studio")
+        self.assertTrue(directory.is_dir())
+        self.assertTrue((directory / ".gitkeep").is_file())
+
+        workspace = make_default_workspace("roundtrip_mod")
+        workspace.add_to_palette("smarts", "zat_b7", "Шевченко")
+        workspace.add_to_palette("npcs", "esc_2_12_stalker_wolf", "Волк")
+        workspace.add_to_palette("squads", "bandit_squad", "Бандиты")
+        workspace.add_to_palette("items", "itm_pda_common", "ПДА")
+        workspace.add_info_portion("roundtrip_started")
+        workspace.vanilla_root = "C:/Anomaly"
+        workspace.active_quest_index = 1
+        workspace.active_step_index = 2
+        second = workspace.add_quest("Второй квест")
+        second.title_en = "Second quest"
+        second.stages[0].target_squad_id = "bandit_squad"
+        workspace.quests[0].stages[0].title_en = "First stage EN"
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "roundtrip.json"
+            save_workspace_json(workspace, path)
+            loaded = load_workspace_json(path)
+
+        self.assertEqual(loaded.workspace_name, "roundtrip_mod")
+        self.assertEqual(len(loaded.quests), 2)
+        self.assertEqual(loaded.quests[1].title_en, "Second quest")
+        self.assertEqual(
+            loaded.quests[0].stages[0].title_en, "First stage EN"
+        )
+        self.assertEqual(loaded.quests[1].stages[0].target_squad_id, "bandit_squad")
+        for category in ("smarts", "npcs", "squads", "items"):
+            self.assertTrue(loaded.palette[category], category)
+        self.assertEqual(loaded.info_portions, ["roundtrip_started"])
+        self.assertEqual(loaded.vanilla_root, "C:/Anomaly")
+        self.assertEqual(loaded.active_quest_index, 1)
+        self.assertEqual(loaded.active_step_index, 2)
+
+    def test_import_reference_scripts_and_recompile(self) -> None:
+        from qt_studio.importer import import_python_script
+
+        examples = [
+            PROJECT_ROOT / "examples" / "custom_npc_quest.py",
+            PROJECT_ROOT / "examples" / "build_golden_test.py",
+            PROJECT_ROOT / "examples" / "build_story_relay.py",
+        ]
+        for path in examples:
+            with self.subTest(script=path.name):
+                workspace = import_python_script(path)
+                self.assertTrue(workspace.quests)
+                self.assertTrue(workspace.palette["npcs"])
+                self.assertTrue(workspace.info_portions)
+                for quest in workspace.quests:
+                    self.assertTrue(quest.stages)
+                    self.assertTrue(quest.take_dialog.phrases)
+                project = build_mod_project(workspace)
+                self.assertIsInstance(project, ModProject)
+                self.assertTrue(project.quests)
+                self.assertTrue(project.dialogs)
+                validator = ModValidator(None)  # type: ignore[arg-type]
+                self.assertTrue(validator.validate_project(project))
+
+    def test_export_single_quest_from_two(self) -> None:
+        from qt_studio.compiler import generate_single_quest_python_code
+
+        workspace = make_default_workspace("single_mod")
+        second = workspace.add_quest("Второй квест")
+        second.id = "second_quest"
+        second.title_ru = "Второй квест"
+        code = generate_single_quest_python_code(workspace, 1)
+        compile(code, "<single_quest>", "exec")
+        namespace: dict[str, object] = {}
+        exec(code, namespace)  # noqa: S102 - проверяем исполняемость
+        project = namespace["create_project"]()
+        self.assertIsInstance(project, ModProject)
+        self.assertEqual(list(project.quests), ["second_quest"])
+        self.assertEqual(len(project.quests), 1)
+
+
+class FileAndViewMenuTests(unittest.TestCase):
+    """Пункты меню «Файл»/«Вид» и восстановление активного квеста."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        from PySide6.QtWidgets import QApplication
+
+        cls.app = QApplication.instance() or QApplication([])
+
+    def test_file_and_view_menu_actions(self) -> None:
+        from qt_studio.app import MainWindow
+
+        window = MainWindow()
+        try:
+            texts = {
+                action.text()
+                for menu in window.menuBar().actions()
+                for action in (menu.menu().actions() if menu.menu() else [])
+            }
+            for expected in (
+                "Новый проект",
+                "Открыть проект...",
+                "Сохранить",
+                "Сохранить проект как...",
+                "Импорт проекта из .py...",
+                "Экспортировать текущий квест (.py)...",
+                "Экспортировать весь проект (.py)...",
+                "Левая панель (Скелет квеста)",
+                "Правая панель (Ресурсы и Сборка)",
+                "Показать БД",
+                "Показать Палитру",
+                "Показать Сборку",
+                "Сбросить пропорции колонок",
+            ):
+                self.assertIn(expected, texts)
+
+            editor = window.quest_editor(0)
+            window.left_panel_action.setChecked(False)
+            self.assertTrue(editor.left_panel.isHidden())
+            window.left_panel_action.setChecked(True)
+            self.assertFalse(editor.left_panel.isHidden())
+
+            window.show_palette_action.trigger()
+            self.assertEqual(
+                window.right_panel.current_mode,
+                window.right_panel.MODE_PALETTE,
+            )
+            window.show_build_action.trigger()
+            self.assertEqual(
+                window.right_panel.current_mode,
+                window.right_panel.MODE_BUILD,
+            )
+            window.reset_columns_action.trigger()
+            self.assertTrue(all(size > 0 for size in editor.splitter.sizes()))
+        finally:
+            window.close()
+
+    def test_save_open_restores_active_quest_and_stage(self) -> None:
+        from qt_studio.app import MainWindow
+
+        window = MainWindow()
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "menu_project.json"
+            try:
+                window.workspace.add_quest("Второй квест")
+                window.set_workspace(window.workspace)
+                window.workspace.active_quest_index = 1
+                window.workspace.active_step_index = 1
+                self.assertTrue(window.save_project_to(str(path)))
+                self.assertEqual(window.current_project_path, path)
+                self.assertFalse(window.is_dirty)
+                self.assertIn(path.name, window.windowTitle())
+            finally:
+                window.close()
+
+            other = MainWindow()
+            try:
+                self.assertTrue(other.open_project_from(str(path)))
+                self.assertEqual(other.tabs.currentIndex(), 1)
+                self.assertEqual(other.quest_count, 2)
+                self.assertEqual(other.workspace.active_quest_index, 1)
+                self.assertEqual(other.workspace.active_step_index, 1)
+                self.assertFalse(other.is_dirty)
+            finally:
+                other.close()
+
+
 if __name__ == "__main__":
     unittest.main()

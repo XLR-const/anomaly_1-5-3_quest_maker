@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import (
@@ -26,8 +28,16 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from qt_studio.compiler import generate_python_code
-from qt_studio.io_project import load_workspace_json, save_workspace_json
+from qt_studio.compiler import (
+    generate_python_code,
+    generate_single_quest_python_code,
+)
+from qt_studio.importer import import_python_script
+from qt_studio.io_project import (
+    get_default_projects_dir,
+    load_workspace_json,
+    save_workspace_json,
+)
 from qt_studio.models import (
     QuestDraft,
     WorkspaceProject,
@@ -124,21 +134,16 @@ class QuestEditor(QWidget):
         self.splitter.setChildrenCollapsible(False)
         layout.addWidget(self.splitter)
 
-        self.splitter.addWidget(self._build_left())
-        self.splitter.addWidget(self._build_center())
+        self.left_panel = self._build_left()
+        self.center_panel = self._build_center()
+        self.splitter.addWidget(self.left_panel)
+        self.splitter.addWidget(self.center_panel)
         self.splitter.addWidget(self._build_right())
         self.splitter.setStretchFactor(0, 0)
         self.splitter.setStretchFactor(1, 1)
         self.splitter.setStretchFactor(2, 0)
 
-        screen = QApplication.primaryScreen()
-        width = (
-            screen.availableGeometry().width() if screen is not None else 1920
-        )
-        self.splitter.setSizes(
-            [int(width * 0.21), int(width * 0.53), int(width * 0.26)]
-        )
-
+        self.reset_splitter()
         self.refresh_list(select_row=0)
 
     # ------------------------------------------------------------------
@@ -207,6 +212,24 @@ class QuestEditor(QWidget):
     def _on_palette_changed(self) -> None:
         """Палитра изменилась — обновляем активные меню без пересборки формы."""
         self.hub.refresh()
+        self.changed.emit()
+
+    def reset_splitter(self) -> None:
+        """Возвращает пропорции трёх колонок к значениям по умолчанию."""
+        screen = QApplication.primaryScreen()
+        width = (
+            screen.availableGeometry().width() if screen is not None else 1920
+        )
+        self.splitter.setSizes(
+            [int(width * 0.21), int(width * 0.53), int(width * 0.26)]
+        )
+
+    def set_panel_visible(self, side: str, visible: bool) -> None:
+        """Показывает/скрывает левую или правую колонку."""
+        if side == "left":
+            self.left_panel.setVisible(visible)
+        elif side == "right" and self.right_panel is not None:
+            self.right_panel.setVisible(visible)
 
     # ------------------------------------------------------------------
     # Список блоков
@@ -249,11 +272,13 @@ class QuestEditor(QWidget):
 
     def _select_row(self, row: int) -> None:
         self._selected_row = row
+        self.workspace.active_step_index = row
         self._show_row(row)
 
     def _on_row_changed(self, row: int) -> None:
         if self._updating_list:
             return
+        self.workspace.active_step_index = row
         self._show_row(row)
 
     def _clear_center(self) -> None:
@@ -367,6 +392,9 @@ class MainWindow(QMainWindow):
         if app is not None:
             install_wheel_guard(app)
         self.workspace = make_default_workspace()
+        self.current_project_path: Path | None = None
+        self.is_dirty = False
+        self._updating_title = False
         self.completion_hub = set_completion_hub(
             CompletionHub(self.workspace, self)
         )
@@ -427,79 +455,188 @@ class MainWindow(QMainWindow):
 
         self.statusBar().showMessage("Готово. Код пересобирается автоматически.")
         self.refresh_code()
+        self.update_window_title()
 
     # ------------------------------------------------------------------
     # Меню «Файл»
     # ------------------------------------------------------------------
 
     def _build_menu(self) -> None:
-        """Создаёт верхнее меню ``Файл``."""
+        """Создаёт верхние меню ``Файл`` и ``Вид``."""
         file_menu = self.menuBar().addMenu("Файл")
-        self.save_action = file_menu.addAction(
-            "Сохранить проект (.json)..."
+        self.new_action = file_menu.addAction("Новый проект")
+        self.new_action.setShortcut("Ctrl+N")
+        self.open_action = file_menu.addAction("Открыть проект...")
+        self.open_action.setShortcut("Ctrl+O")
+        self.save_action = file_menu.addAction("Сохранить")
+        self.save_action.setShortcut("Ctrl+S")
+        self.save_as_action = file_menu.addAction("Сохранить проект как...")
+        self.save_as_action.setShortcut("Ctrl+Shift+S")
+        file_menu.addSeparator()
+        self.import_action = file_menu.addAction("Импорт проекта из .py...")
+        self.export_current_action = file_menu.addAction(
+            "Экспортировать текущий квест (.py)..."
         )
-        self.open_action = file_menu.addAction("Открыть проект (.json)...")
         self.export_action = file_menu.addAction(
-            "Экспортировать скрипт (.py)..."
+            "Экспортировать весь проект (.py)..."
         )
-        self.save_action.triggered.connect(self.save_project_dialog)
+        self.new_action.triggered.connect(self.new_project)
         self.open_action.triggered.connect(self.open_project_dialog)
+        self.save_action.triggered.connect(self.save_project)
+        self.save_as_action.triggered.connect(self.save_project_as_dialog)
+        self.import_action.triggered.connect(self.import_script_dialog)
+        self.export_current_action.triggered.connect(
+            self.export_current_quest_dialog
+        )
         self.export_action.triggered.connect(self.export_script_dialog)
 
         view_menu = self.menuBar().addMenu("Вид")
+        self.left_panel_action = view_menu.addAction(
+            "Левая панель (Скелет квеста)"
+        )
+        self.left_panel_action.setCheckable(True)
+        self.left_panel_action.setChecked(True)
+        self.right_panel_action = view_menu.addAction(
+            "Правая панель (Ресурсы и Сборка)"
+        )
+        self.right_panel_action.setCheckable(True)
+        self.right_panel_action.setChecked(True)
+        view_menu.addSeparator()
+        self.show_db_action = view_menu.addAction("Показать БД")
+        self.show_palette_action = view_menu.addAction("Показать Палитру")
+        self.show_build_action = view_menu.addAction("Показать Сборку")
         self.resources_mode_action = view_menu.addAction(
             "Ресурсы (БД + Палитра)"
         )
         self.build_mode_action = view_menu.addAction("Сборка и проверка")
+        view_menu.addSeparator()
+        self.reset_columns_action = view_menu.addAction(
+            "Сбросить пропорции колонок"
+        )
+        self.left_panel_action.toggled.connect(self._toggle_left_panel)
+        self.right_panel_action.toggled.connect(self._toggle_right_panel)
+        self.show_db_action.triggered.connect(self.show_db_panel)
+        self.show_palette_action.triggered.connect(self.show_palette_panel)
+        self.show_build_action.triggered.connect(self.show_build_panel)
         self.resources_mode_action.triggered.connect(
             self.show_resources_panel
         )
         self.build_mode_action.triggered.connect(self.show_build_panel)
+        self.reset_columns_action.triggered.connect(self.reset_columns)
+
+    # ------------------------------------------------------------------
+    # Заголовок и «грязный» флаг
+    # ------------------------------------------------------------------
+
+    def update_window_title(self) -> None:
+        """Обновляет имя файла и звёздочку несохранённых правок."""
+        name = (
+            self.current_project_path.name
+            if self.current_project_path is not None
+            else self.workspace.workspace_name or "Без имени"
+        )
+        star = "*" if self.is_dirty else ""
+        self.setWindowTitle(
+            f"Qt Studio — {name}{star} — редактор квестов Anomaly 1.5.3"
+        )
+
+    def mark_dirty(self) -> None:
+        """Помечает рабочую зону как изменённую."""
+        if not self.is_dirty:
+            self.is_dirty = True
+            self.update_window_title()
+
+    # ------------------------------------------------------------------
+    # Вид
+    # ------------------------------------------------------------------
+
+    def _toggle_left_panel(self, visible: bool) -> None:
+        for editor in self.editors:
+            editor.set_panel_visible("left", visible)
+
+    def _toggle_right_panel(self, visible: bool) -> None:
+        for editor in self.editors:
+            editor.set_panel_visible("right", visible)
+
+    def show_db_panel(self) -> None:
+        """Переключает правую колонку на поиск по БД."""
+        panel = self.right_panel
+        if panel is not None:
+            self.right_panel_action.setChecked(True)
+            panel.show_db()
+
+    def show_palette_panel(self) -> None:
+        """Переключает правую колонку на палитру."""
+        panel = self.right_panel
+        if panel is not None:
+            self.right_panel_action.setChecked(True)
+            panel.show_palette()
 
     def show_resources_panel(self) -> None:
         """Переключает правую колонку в режим ресурсов."""
-        panel = self.right_panel
-        if panel is not None:
-            panel.show_resources()
+        self.show_db_panel()
 
     def show_build_panel(self) -> None:
         """Переключает правую колонку в режим сборки и проверки."""
         panel = self.right_panel
         if panel is not None:
+            self.right_panel_action.setChecked(True)
             panel.show_build()
 
-    def save_project_dialog(self) -> None:
-        """Спрашивает путь и сохраняет рабочую зону в JSON."""
+    def reset_columns(self) -> None:
+        """Сбрасывает пропорции колонок во всех редакторах."""
+        for editor in self.editors:
+            editor.reset_splitter()
+
+    # ------------------------------------------------------------------
+    # Файл: новый / сохранить / открыть
+    # ------------------------------------------------------------------
+
+    def new_project(self) -> None:
+        """Создаёт новую рабочую зону с одним стартовым квестом."""
+        self.set_workspace(make_default_workspace())
+        self.current_project_path = None
+        self.is_dirty = False
+        self.update_window_title()
+        self.statusBar().showMessage("Создан новый проект.", 3000)
+
+    def save_project(self) -> bool:
+        """Сохраняет в текущий файл или вызывает «Сохранить как...»."""
+        if self.current_project_path is None:
+            return self.save_project_as_dialog()
+        return self.save_project_to(str(self.current_project_path))
+
+    def save_project_as_dialog(self) -> bool:
+        """Спрашивает путь (по умолчанию ``qt_studio/projects``) и сохраняет."""
+        directory = get_default_projects_dir()
+        default = directory / f"{self.workspace.workspace_name or 'project'}.json"
         path, _ = QFileDialog.getSaveFileName(
             self,
-            "Сохранить проект",
-            f"{self.workspace.workspace_name or 'project'}.json",
+            "Сохранить проект как",
+            str(default),
             "JSON (*.json)",
         )
-        if path:
-            self.save_project_to(path)
+        if not path:
+            return False
+        target = Path(path)
+        if target.suffix.lower() != ".json":
+            target = target.with_suffix(".json")
+        return self.save_project_to(str(target))
+
+    def save_project_dialog(self) -> bool:
+        """Совместимый алиас диалога «Сохранить как...»."""
+        return self.save_project_as_dialog()
 
     def open_project_dialog(self) -> None:
-        """Спрашивает JSON-файл и загружает рабочую зону."""
+        """Спрашивает JSON-файл из ``qt_studio/projects`` и загружает его."""
         path, _ = QFileDialog.getOpenFileName(
             self,
             "Открыть проект",
-            "",
+            str(get_default_projects_dir()),
             "JSON (*.json)",
         )
         if path:
             self.open_project_from(path)
-
-    def export_script_dialog(self) -> None:
-        """Спрашивает путь и экспортирует Python-скрипт проекта."""
-        path, _ = QFileDialog.getSaveFileName(
-            self,
-            "Экспортировать скрипт",
-            f"{self.workspace.workspace_name or 'project'}.py",
-            "Python (*.py)",
-        )
-        if path:
-            self.export_script_to(path)
 
     def save_project_to(self, path: str) -> bool:
         """Сохраняет рабочую зону по указанному пути."""
@@ -508,6 +645,9 @@ class MainWindow(QMainWindow):
         except Exception as exc:  # noqa: BLE001
             QMessageBox.critical(self, "Сохранение", str(exc))
             return False
+        self.current_project_path = Path(target)
+        self.is_dirty = False
+        self.update_window_title()
         self.statusBar().showMessage(f"Проект сохранён: {target}", 5000)
         return True
 
@@ -519,8 +659,81 @@ class MainWindow(QMainWindow):
             QMessageBox.critical(self, "Открытие проекта", str(exc))
             return False
         self.set_workspace(workspace)
+        self.current_project_path = Path(path)
+        self.is_dirty = False
+        self.update_window_title()
         self.statusBar().showMessage(f"Проект открыт: {path}", 5000)
         return True
+
+    # ------------------------------------------------------------------
+    # Файл: импорт и экспорт .py
+    # ------------------------------------------------------------------
+
+    def import_script_dialog(self) -> None:
+        """Импортирует готовый Python-скрипт в рабочую зону."""
+        path, _ = QFileDialog.getOpenFileName(
+            self,
+            "Импорт проекта из .py",
+            str(get_default_projects_dir()),
+            "Python (*.py)",
+        )
+        if not path:
+            return
+        try:
+            workspace = import_python_script(path)
+        except Exception as exc:  # noqa: BLE001
+            QMessageBox.critical(self, "Импорт", str(exc))
+            return
+        self.set_workspace(workspace)
+        self.current_project_path = None
+        self.is_dirty = True
+        self.update_window_title()
+        self.statusBar().showMessage(f"Импортирован скрипт: {path}", 5000)
+
+    def export_current_quest_dialog(self) -> None:
+        """Экспортирует только активный квест в отдельный ``.py``."""
+        index = self.tabs.currentIndex()
+        if index < 0 or index >= self.quest_count:
+            index = min(self.workspace.active_quest_index, self.quest_count - 1)
+        if index < 0:
+            return
+        quest = self.workspace.quests[index]
+        directory = get_default_projects_dir()
+        default = directory / (
+            f"{self.workspace.workspace_name or 'project'}_{quest.id}.py"
+        )
+        path, _ = QFileDialog.getSaveFileName(
+            self,
+            "Экспортировать текущий квест",
+            str(default),
+            "Python (*.py)",
+        )
+        if not path:
+            return
+        try:
+            code = generate_single_quest_python_code(self.workspace, index)
+            target = Path(path)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(code, encoding="utf-8")
+        except Exception as exc:  # noqa: BLE001
+            QMessageBox.critical(self, "Экспорт квеста", str(exc))
+            return
+        self.statusBar().showMessage(
+            f"Квест экспортирован: {target}", 5000
+        )
+
+    def export_script_dialog(self) -> None:
+        """Спрашивает путь и экспортирует Python-скрипт всего проекта."""
+        directory = get_default_projects_dir()
+        default = directory / f"{self.workspace.workspace_name or 'project'}.py"
+        path, _ = QFileDialog.getSaveFileName(
+            self,
+            "Экспортировать весь проект",
+            str(default),
+            "Python (*.py)",
+        )
+        if path:
+            self.export_script_to(path)
 
     def export_script_to(self, path: str) -> bool:
         """Записывает сгенерированный Python-скрипт в файл."""
@@ -539,6 +752,8 @@ class MainWindow(QMainWindow):
 
     def set_workspace(self, workspace: WorkspaceProject) -> None:
         """Полностью заменяет рабочую зону и пересоздаёт вкладки квестов."""
+        target_quest_index = max(workspace.active_quest_index, 0)
+        target_step_index = max(workspace.active_step_index, 0)
         self._building = True
         self.tabs.blockSignals(True)
         try:
@@ -565,9 +780,18 @@ class MainWindow(QMainWindow):
                 self.stack.addWidget(self.code_page)
             self.tabs.addTab("Код (.py)")
             self._tabs_ready = True
-            self._last_valid_tab = 0
-            self.tabs.setCurrentIndex(0)
-            self.stack.setCurrentIndex(0)
+            quest_index = min(
+                target_quest_index,
+                max(len(self.editors) - 1, 0),
+            )
+            row = target_step_index
+            if self.editors:
+                editor = self.editors[quest_index]
+                row = min(row, max(editor.block_list.count() - 1, 0))
+                editor.refresh_list(select_row=row)
+            self._last_valid_tab = quest_index
+            self.tabs.setCurrentIndex(quest_index)
+            self.stack.setCurrentIndex(quest_index)
         finally:
             self.tabs.blockSignals(False)
             self._building = False
@@ -643,6 +867,7 @@ class MainWindow(QMainWindow):
             self.refresh_code()
             return
         self.stack.setCurrentIndex(index)
+        self.workspace.active_quest_index = index
         self._last_valid_tab = index
 
     def _on_tab_clicked(self, index: int) -> None:
@@ -667,12 +892,16 @@ class MainWindow(QMainWindow):
         new_index = self.quest_count - 1
         self.tabs.setCurrentIndex(new_index)
         self.stack.setCurrentIndex(new_index)
+        self.workspace.active_quest_index = new_index
+        self.workspace.active_step_index = 0
         self._last_valid_tab = new_index
+        self.mark_dirty()
         self.statusBar().showMessage(f"Создан квест «{quest.title_ru}».", 3000)
         self.refresh_code()
 
     def _on_quest_changed(self) -> None:
         self._sync_tab_titles()
+        self.mark_dirty()
         self.refresh_code()
 
     def _sync_tab_titles(self) -> None:
@@ -696,6 +925,7 @@ class MainWindow(QMainWindow):
 
     def _on_workspace_name_changed(self, text: str) -> None:
         self.workspace.workspace_name = text
+        self.mark_dirty()
         self.refresh_code()
 
     def refresh_code(self) -> None:
@@ -713,7 +943,18 @@ class MainWindow(QMainWindow):
         self.code_page.set_code(code)
 
     def closeEvent(self, event) -> None:
-        """Закрывает SQLite-соединения правых панелей."""
+        """Спрашивает о несохранённых правках и закрывает БД панелей."""
+        if self.is_dirty and self.isVisible():
+            answer = QMessageBox.question(
+                self,
+                "Несохранённые изменения",
+                "Закрыть проект без сохранения изменений?",
+                QMessageBox.Yes | QMessageBox.No,
+                QMessageBox.No,
+            )
+            if answer != QMessageBox.Yes:
+                event.ignore()
+                return
         for editor in self.editors:
             panel = editor.right_panel
             if panel is not None:
