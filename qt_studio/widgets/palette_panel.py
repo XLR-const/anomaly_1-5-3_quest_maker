@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from PySide6.QtCore import QSize, Qt, Signal
 from PySide6.QtWidgets import (
+    QDialog,
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -70,6 +71,25 @@ class PalettePanel(QWidget):
         hint.setWordWrap(True)
         layout.addWidget(hint)
 
+        custom_row = QHBoxLayout()
+        custom_row.setSpacing(6)
+        self.add_custom_npc_button = QPushButton("+ Кастомный NPC", content)
+        self.add_custom_squad_button = QPushButton(
+            "+ Кастомный отряд", content
+        )
+        for button in (
+            self.add_custom_npc_button,
+            self.add_custom_squad_button,
+        ):
+            button.setObjectName("secondaryButton")
+            button.setSizePolicy(
+                QSizePolicy.MinimumExpanding, QSizePolicy.Fixed
+            )
+            custom_row.addWidget(button, 1)
+        layout.addLayout(custom_row)
+        self.custom_npc_button = self.add_custom_npc_button
+        self.custom_squad_button = self.add_custom_squad_button
+
         for category in PALETTE_CATEGORIES:
             card = QFrame(content)
             card.setObjectName("innerCard")
@@ -119,6 +139,8 @@ class PalettePanel(QWidget):
 
         self.add_info_button.clicked.connect(self.add_info)
         self.info_edit.returnPressed.connect(self.add_info)
+        self.add_custom_npc_button.clicked.connect(self.create_custom_npc)
+        self.add_custom_squad_button.clicked.connect(self.create_custom_squad)
         self.category_lists = self.lists
         # Понятные псевдонимы для тестов и внешних интеграций.
         self.add_info_btn = self.add_info_button
@@ -174,6 +196,7 @@ class PalettePanel(QWidget):
 
     def refresh(self) -> None:
         """Перерисовывает палитру и инфопоршни из рабочей зоны."""
+        self.workspace.sync_custom_palette()
         for category in PALETTE_CATEGORIES:
             self._fill_category(category)
         self.info_list.clear()
@@ -206,7 +229,7 @@ class PalettePanel(QWidget):
         return added
 
     def remove_palette_item(self, category: str, index: int) -> bool:
-        """Удаляет запись палитры по индексу."""
+        """Удаляет запись палитры; кастомная сущность удаляется следом."""
         removed = self.workspace.remove_from_palette(category, index)
         if removed:
             self.refresh()
@@ -214,6 +237,65 @@ class PalettePanel(QWidget):
             self.changed.emit()
             self.palette_changed.emit()
         return removed
+
+    # ------------------------------------------------------------------
+    # Кастомные NPC и отряды
+    # ------------------------------------------------------------------
+
+    def create_custom_npc(self) -> None:
+        """Открывает диалог создания кастомного NPC."""
+        from qt_studio.widgets.custom_entities import CustomNpcDialog
+
+        dialog = CustomNpcDialog(self.workspace, self)
+        if dialog.exec() == QDialog.Accepted and dialog.result_data:
+            self.add_custom_npc(dialog.result_data)
+
+    def create_custom_squad(self) -> None:
+        """Открывает диалог создания кастомного отряда."""
+        from qt_studio.widgets.custom_entities import CustomSquadDialog
+
+        dialog = CustomSquadDialog(self.workspace, self)
+        if dialog.exec() == QDialog.Accepted and dialog.result_data:
+            self.add_custom_squad(dialog.result_data)
+
+    def add_custom_npc(
+        self, record: dict, label: str = ""
+    ) -> bool:
+        """Добавляет кастомного NPC в проект и обновляет палитру."""
+        added = self.workspace.add_custom_npc(record, label)
+        if added:
+            self._notify_palette_changed()
+        return added
+
+    def add_custom_squad(
+        self, record: dict, label: str = ""
+    ) -> bool:
+        """Добавляет кастомный отряд в проект и обновляет палитру."""
+        added = self.workspace.add_custom_squad(record, label)
+        if added:
+            self._notify_palette_changed()
+        return added
+
+    def remove_custom_npc(self, index: int) -> bool:
+        """Удаляет кастомного NPC по индексу."""
+        removed = self.workspace.remove_custom_npc(index)
+        if removed:
+            self._notify_palette_changed()
+        return removed
+
+    def remove_custom_squad(self, index: int) -> bool:
+        """Удаляет кастомный отряд по индексу."""
+        removed = self.workspace.remove_custom_squad(index)
+        if removed:
+            self._notify_palette_changed()
+        return removed
+
+    def _notify_palette_changed(self) -> None:
+        """Перерисовывает списки и рассылает сигналы обновления."""
+        self.refresh()
+        self.hub.refresh()
+        self.changed.emit()
+        self.palette_changed.emit()
 
     # ------------------------------------------------------------------
     # Инфопоршни

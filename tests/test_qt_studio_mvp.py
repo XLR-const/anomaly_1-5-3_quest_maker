@@ -14,7 +14,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from aqm import ModProject, SpawnSquad  # noqa: E402
+from aqm import ModProject, SpawnNpcItem, SpawnSquad  # noqa: E402
 from aqm.core.validator import ProjectValidator as ModValidator  # noqa: E402
 from qt_studio.compiler import build_mod_project, generate_python_code  # noqa: E402
 from qt_studio.io_project import (  # noqa: E402
@@ -122,6 +122,86 @@ class WorkspaceModelTests(unittest.TestCase):
         spawn = built.on_start_actions[0]
         self.assertIsInstance(spawn, SpawnSquad)
         self.assertEqual(spawn.squad_alias, built.target_squad_id)
+
+    def test_spawn_npc_item_action_compiles(self) -> None:
+        workspace = make_default_workspace("npc_item_mod")
+        stage = workspace.quests[0].stages[0]
+        stage.start_actions.append(
+            {
+                "type": "spawn_npc_item",
+                "item_alias": "itm_pda_common",
+                "target_alias": "esc_2_12_stalker_wolf",
+                "count": 3,
+            }
+        )
+
+        project = build_mod_project(workspace)
+        action = project.quests["starter_quest"].stages[0].on_start_actions[0]
+        self.assertIsInstance(action, SpawnNpcItem)
+        self.assertEqual(action.item_alias, "itm_pda_common")
+        self.assertEqual(action.target_alias, "esc_2_12_stalker_wolf")
+        self.assertEqual(action.count, 3)
+
+    def test_custom_npc_and_squad_roundtrip_and_compile(self) -> None:
+        workspace = make_default_workspace("custom_mod")
+        npc_data = {
+            "id": "custom_mod_envoy",
+            "name_ru": "Связной",
+            "faction": "stalker",
+            "template_npc_id": "esc_2_12_stalker_wolf",
+            "spawn_smart": "zat_b7",
+            "immortal": True,
+            "supplies": ["itm_pda_common"],
+        }
+        squad_data = {
+            "id": "custom_mod_squad",
+            "faction": "bandit",
+            "template_squad_id": "bandit_squad",
+            "target_smart": "zat_b7",
+            "npc_in_squad": [3, 3],
+            "death_infos": ["custom_mod_squad_dead"],
+        }
+        self.assertTrue(workspace.add_custom_npc(npc_data))
+        self.assertTrue(workspace.add_custom_squad(squad_data))
+        self.assertTrue(
+            any(
+                "[Custom]" in record["label"]
+                for record in workspace.palette["npcs"]
+            )
+        )
+
+        project = build_mod_project(workspace)
+        self.assertEqual(project.npcs["custom_mod_envoy"].name_ru, "Связной")
+        self.assertTrue(project.npcs["custom_mod_envoy"].immortal)
+        self.assertEqual(
+            project.squads["custom_mod_squad"].npc_in_squad, [3, 3]
+        )
+        self.assertEqual(
+            project.squads["custom_mod_squad"].death_infos,
+            ["custom_mod_squad_dead"],
+        )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "custom.json"
+            save_workspace_json(workspace, path)
+            loaded = load_workspace_json(path)
+
+        self.assertEqual(loaded.custom_npcs[0]["id"], "custom_mod_envoy")
+        self.assertEqual(loaded.custom_squads[0]["id"], "custom_mod_squad")
+        npc_index = next(
+            index
+            for index, record in enumerate(loaded.palette["npcs"])
+            if record["id"] == "custom_mod_envoy"
+        )
+        self.assertTrue(loaded.remove_from_palette("npcs", npc_index))
+        self.assertEqual(loaded.custom_npcs, [])
+        squad_index = next(
+            index
+            for index, record in enumerate(loaded.palette["squads"])
+            if record["id"] == "custom_mod_squad"
+        )
+        self.assertTrue(loaded.remove_from_palette("squads", squad_index))
+        self.assertEqual(loaded.custom_squads, [])
 
     def test_generated_code_executes_and_validates(self) -> None:
         workspace = make_default_workspace("code_mod")
@@ -658,6 +738,79 @@ class RightPanelAndPersistenceTests(unittest.TestCase):
         self.assertEqual(loaded.palette["items"][0]["id"], "itm_pda_common")
         self.assertEqual(loaded.palette["npcs"][0]["label"], "Волк")
         self.assertEqual(loaded.info_portions, ["json_mod_started"])
+
+    def test_palette_creates_and_removes_custom_entities(self) -> None:
+        from qt_studio.widgets.palette_panel import PalettePanel
+
+        workspace = make_default_workspace("custom_panel_mod")
+        panel = PalettePanel(workspace)
+        try:
+            self.assertIn("Кастомный NPC", panel.add_custom_npc_button.text())
+            self.assertIn(
+                "Кастомный отряд", panel.add_custom_squad_button.text()
+            )
+            self.assertTrue(
+                panel.add_custom_npc(
+                    {
+                        "id": "custom_panel_npc",
+                        "name_ru": "Тестовый NPC",
+                        "faction": "stalker",
+                        "template_npc_id": "esc_2_12_stalker_wolf",
+                    }
+                )
+            )
+            self.assertTrue(
+                panel.add_custom_squad(
+                    {
+                        "id": "custom_panel_squad",
+                        "faction": "bandit",
+                        "template_squad_id": "bandit_squad",
+                    }
+                )
+            )
+            self.assertEqual(workspace.custom_npcs[0]["id"], "custom_panel_npc")
+            self.assertEqual(
+                workspace.custom_squads[0]["id"], "custom_panel_squad"
+            )
+            self.assertEqual(panel.lists["npcs"].count(), 1)
+            self.assertEqual(panel.lists["squads"].count(), 1)
+            self.assertTrue(panel.remove_palette_item("npcs", 0))
+            self.assertEqual(workspace.custom_npcs, [])
+            self.assertTrue(panel.remove_palette_item("squads", 0))
+            self.assertEqual(workspace.custom_squads, [])
+        finally:
+            panel.deleteLater()
+
+    def test_build_panel_captures_logs_and_passes_vanilla_root(self) -> None:
+        import logging
+        from unittest.mock import patch
+
+        from qt_studio.widgets.build_panel import BuildPanel
+
+        workspace = make_default_workspace("log_mod")
+        panel = BuildPanel(workspace)
+        try:
+            with panel.capture_logs():
+                logging.getLogger("aqm.test").info("info from compiler")
+                logging.getLogger("aqm.test").warning("warning from compiler")
+            log = panel.log.toPlainText()
+            self.assertIn("info from compiler", log)
+            self.assertIn("[INFO]", log)
+            self.assertIn("warning from compiler", log)
+            self.assertIn("[WARNING]", log)
+
+            with tempfile.TemporaryDirectory() as tmp:
+                vanilla = Path(tmp) / "vanilla"
+                vanilla.mkdir()
+                panel.vanilla_root_edit.setText(str(vanilla))
+                with patch("aqm.compiler.builder.ModBuilder") as builder_cls:
+                    builder_cls.return_value.build_project.return_value = False
+                    self.assertFalse(panel.run_build())
+                    builder_cls.assert_called_once()
+                    passed = builder_cls.call_args.kwargs["vanilla_root"]
+                    self.assertEqual(passed, vanilla.resolve())
+        finally:
+            panel.deleteLater()
 
     def test_validate_and_build_panel(self) -> None:
         from qt_studio.widgets.build_panel import BuildPanel

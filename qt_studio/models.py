@@ -171,6 +171,8 @@ class WorkspaceProject:
         default_factory=_empty_palette
     )
     info_portions: list[str] = field(default_factory=list)
+    custom_npcs: list[dict[str, Any]] = field(default_factory=list)
+    custom_squads: list[dict[str, Any]] = field(default_factory=list)
 
     def __post_init__(self) -> None:
         if not self.quests:
@@ -195,12 +197,152 @@ class WorkspaceProject:
                 normalized[category].append({"id": item_id, "label": label})
         self.palette = normalized
 
+        self.custom_npcs = self._normalize_custom_records(
+            self.custom_npcs, "npcs", "name_ru"
+        )
+        self.custom_squads = self._normalize_custom_records(
+            self.custom_squads, "squads", "name_ru"
+        )
+
         unique_infos: list[str] = []
         for info in self.info_portions or []:
             value = str(info or "").strip()
             if value and value not in unique_infos:
                 unique_infos.append(value)
         self.info_portions = unique_infos
+
+    def _normalize_custom_records(
+        self,
+        records: list[dict[str, Any]] | None,
+        category: str,
+        label_key: str,
+    ) -> list[dict[str, Any]]:
+        """Очищает кастомные записи и гарантирует их наличие в палитре."""
+        normalized: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        for record in records or []:
+            if not isinstance(record, dict):
+                continue
+            entity_id = str(record.get("id") or "").strip()
+            if not entity_id or entity_id in seen:
+                continue
+            seen.add(entity_id)
+            data = dict(record)
+            data["id"] = entity_id
+            normalized.append(data)
+            if not any(
+                str(item.get("id") or "") == entity_id
+                for item in self.palette.get(category, [])
+            ):
+                label = str(data.get(label_key) or entity_id).strip() or entity_id
+                if not label.startswith("[Custom]"):
+                    label = f"[Custom] {label}"
+                self.palette[category].append(
+                    {"id": entity_id, "label": label}
+                )
+        return normalized
+
+    def sync_custom_palette(self) -> None:
+        """Гарантирует, что кастомные сущности видны в палитре."""
+        self.custom_npcs = self._normalize_custom_records(
+            self.custom_npcs, "npcs", "name_ru"
+        )
+        self.custom_squads = self._normalize_custom_records(
+            self.custom_squads, "squads", "name_ru"
+        )
+
+    def _remove_palette_by_id(self, category: str, item_id: str) -> bool:
+        """Удаляет запись палитры по ID без рекурсии в кастомные списки."""
+        bucket = self.palette.get(category, [])
+        for index, record in enumerate(bucket):
+            if str(record.get("id") or "") == item_id:
+                del bucket[index]
+                return True
+        return False
+
+    def _drop_custom_by_id(self, kind: str, entity_id: str) -> bool:
+        """Удаляет кастомную сущность по ID, не трогая палитру."""
+        bucket = self.custom_npcs if kind == "npcs" else self.custom_squads
+        for index, record in enumerate(bucket):
+            if str(record.get("id") or "") == entity_id:
+                del bucket[index]
+                return True
+        return False
+
+    def add_custom_npc(
+        self, record: dict[str, Any], label: str = ""
+    ) -> bool:
+        """Добавляет кастомного NPC в список и палитру с меткой ``[Custom]``."""
+        data = dict(record or {})
+        npc_id = str(data.get("id") or "").strip()
+        if not npc_id or any(
+            str(item.get("id") or "") == npc_id for item in self.custom_npcs
+        ):
+            return False
+        data["id"] = npc_id
+        self.custom_npcs.append(data)
+        text = label or str(data.get("name_ru") or npc_id).strip() or npc_id
+        if not text.startswith("[Custom]"):
+            text = f"[Custom] {text}"
+        self.add_to_palette("npcs", npc_id, text)
+        return True
+
+    def add_custom_squad(
+        self, record: dict[str, Any], label: str = ""
+    ) -> bool:
+        """Добавляет кастомный отряд в список и палитру с меткой ``[Custom]``."""
+        data = dict(record or {})
+        squad_id = str(data.get("id") or "").strip()
+        if not squad_id or any(
+            str(item.get("id") or "") == squad_id
+            for item in self.custom_squads
+        ):
+            return False
+        data["id"] = squad_id
+        self.custom_squads.append(data)
+        text = (
+            label
+            or str(data.get("name_ru") or squad_id).strip()
+            or squad_id
+        )
+        if not text.startswith("[Custom]"):
+            text = f"[Custom] {text}"
+        self.add_to_palette("squads", squad_id, text)
+        return True
+
+    def remove_custom_npc(self, index: int) -> bool:
+        """Удаляет кастомного NPC по индексу вместе с записью палитры."""
+        if not 0 <= index < len(self.custom_npcs):
+            return False
+        npc_id = str(self.custom_npcs[index].get("id") or "")
+        del self.custom_npcs[index]
+        self._remove_palette_by_id("npcs", npc_id)
+        return True
+
+    def remove_custom_squad(self, index: int) -> bool:
+        """Удаляет кастомный отряд по индексу вместе с записью палитры."""
+        if not 0 <= index < len(self.custom_squads):
+            return False
+        squad_id = str(self.custom_squads[index].get("id") or "")
+        del self.custom_squads[index]
+        self._remove_palette_by_id("squads", squad_id)
+        return True
+
+    def remove_custom_npc_by_id(self, npc_id: str) -> bool:
+        """Удаляет кастомного NPC по ID вместе с записью палитры."""
+        value = str(npc_id or "").strip()
+        if not value or not self._drop_custom_by_id("npcs", value):
+            return False
+        self._remove_palette_by_id("npcs", value)
+        return True
+
+    def remove_custom_squad_by_id(self, squad_id: str) -> bool:
+        """Удаляет кастомный отряд по ID вместе с записью палитры."""
+        value = str(squad_id or "").strip()
+        if not value or not self._drop_custom_by_id("squads", value):
+            return False
+        self._remove_palette_by_id("squads", value)
+        return True
 
     def add_to_palette(
         self, category: str, item_id: str, label: str = ""
@@ -218,11 +360,16 @@ class WorkspaceProject:
         return True
 
     def remove_from_palette(self, category: str, index: int) -> bool:
-        """Удаляет запись палитры по индексу."""
+        """Удаляет запись палитры; кастомные сущности удаляются следом."""
         bucket = self.palette.get(category)
         if not bucket or not 0 <= index < len(bucket):
             return False
+        item_id = str(bucket[index].get("id") or "")
         del bucket[index]
+        if category == "npcs":
+            self._drop_custom_by_id("npcs", item_id)
+        elif category == "squads":
+            self._drop_custom_by_id("squads", item_id)
         return True
 
     def add_info_portion(self, name: str) -> bool:

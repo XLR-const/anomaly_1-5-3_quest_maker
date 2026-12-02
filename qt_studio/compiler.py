@@ -16,6 +16,7 @@ from typing import Any, Iterable
 from aqm import (
     ClearSmart,
     CompleteTask,
+    CustomNpc,
     CustomSquad,
     Dialog,
     DontHasInfo,
@@ -500,11 +501,34 @@ def _build_quest(
     return quest, dialogs, squads
 
 
+def _custom_npcs(workspace: WorkspaceProject) -> dict[str, CustomNpc]:
+    """Валидирует кастомных NPC рабочей зоны через ``CustomNpc``."""
+    result: dict[str, CustomNpc] = {}
+    for raw in workspace.custom_npcs or []:
+        if not isinstance(raw, dict):
+            continue
+        npc = CustomNpc.model_validate(dict(raw))
+        result[npc.id] = npc
+    return result
+
+
+def _custom_squads(workspace: WorkspaceProject) -> dict[str, CustomSquad]:
+    """Валидирует кастомные отряды рабочей зоны через ``CustomSquad``."""
+    result: dict[str, CustomSquad] = {}
+    for raw in workspace.custom_squads or []:
+        if not isinstance(raw, dict):
+            continue
+        squad = CustomSquad.model_validate(dict(raw))
+        result[squad.id] = squad
+    return result
+
+
 def build_mod_project(workspace: WorkspaceProject) -> ModProject:
     """Детерминированно собирает реальный ``ModProject`` из черновика."""
     quests: dict[str, Quest] = {}
     dialogs: dict[str, Dialog] = {}
-    squads: dict[str, CustomSquad] = {}
+    npcs = _custom_npcs(workspace)
+    squads = _custom_squads(workspace)
     used_quest_ids: set[str] = set()
     used_dialog_ids: set[str] = set()
 
@@ -520,7 +544,8 @@ def build_mod_project(workspace: WorkspaceProject) -> ModProject:
             draft, quest_id, used_dialog_ids
         )
         quests[quest_id] = quest
-        squads.update(quest_squads)
+        for squad_id, squad in quest_squads.items():
+            squads.setdefault(squad_id, squad)
         for dialog in quest_dialogs:
             dialogs[dialog.id] = dialog
 
@@ -529,6 +554,7 @@ def build_mod_project(workspace: WorkspaceProject) -> ModProject:
         required_mods=[],
         quests=quests,
         dialogs=dialogs,
+        npcs=npcs,
         squads=squads,
     )
 
@@ -686,10 +712,28 @@ def _render_squad(squad: CustomSquad, variable: str) -> str:
         lines.append(
             f"    template_squad_id={_render_value(squad.template_squad_id)},"
         )
+    if squad.npc:
+        lines.append(f"    npc={squad.npc!r},")
+    if squad.npc_random:
+        lines.append(f"    npc_random={squad.npc_random!r},")
+    if squad.npc_in_squad:
+        lines.append(f"    npc_in_squad={squad.npc_in_squad!r},")
+    if squad.target_smart:
+        lines.append(
+            f"    target_smart={_render_value(squad.target_smart)},"
+        )
+    if squad.story_id:
+        lines.append(f"    story_id={_render_value(squad.story_id)},")
     if squad.death_infos:
         lines.append(f"    death_infos={squad.death_infos!r},")
     lines.append(")")
     return "\n".join(lines)
+
+
+def _render_npc(npc: CustomNpc, variable: str) -> str:
+    """Печатает конструктор ``CustomNpc`` из валидированной модели."""
+    payload = npc.model_dump(exclude_none=True, by_alias=False)
+    return f"{variable} = CustomNpc(**{payload!r})"
 
 
 def _render_stage(stage: Stage, indent: str) -> str:
@@ -778,6 +822,8 @@ def _collect_imports(project: ModProject) -> set[str]:
     names = {"Dialog", "ModProject", "Phrase", "Quest", "Stage"}
     if project.squads:
         names.add("CustomSquad")
+    if project.npcs:
+        names.add("CustomNpc")
     for quest in project.quests.values():
         for stage in quest.stages.values():
             for action in stage.on_start_actions:
@@ -828,6 +874,14 @@ def generate_python_code(workspace: WorkspaceProject) -> str:
         lines.append("")
         lines.extend(textwrap.indent(block, "    ").splitlines())
 
+    npc_variables: dict[str, str] = {}
+    for index, npc_id in enumerate(project.npcs, start=1):
+        variable = f"npc_{index}"
+        npc_variables[npc_id] = variable
+        block = _render_npc(project.npcs[npc_id], variable)
+        lines.append("")
+        lines.extend(textwrap.indent(block, "    ").splitlines())
+
     quest_variables: dict[str, str] = {}
     for index, quest_id in enumerate(project.quests, start=1):
         variable = f"quest_{index}"
@@ -851,6 +905,11 @@ def generate_python_code(workspace: WorkspaceProject) -> str:
     for dialog_id, variable in dialog_variables.items():
         lines.append(f"            {variable}.id: {variable},")
     lines.append("        },")
+    if npc_variables:
+        lines.append("        npcs={")
+        for npc_id, variable in npc_variables.items():
+            lines.append(f"            {variable}.id: {variable},")
+        lines.append("        },")
     if squad_variables:
         lines.append("        squads={")
         for squad_id, variable in squad_variables.items():

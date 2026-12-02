@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import html
+import logging
+from contextlib import contextmanager
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 
 from PySide6.QtCore import Signal
 from PySide6.QtWidgets import (
@@ -41,6 +43,38 @@ def _validator():
     except Exception:  # noqa: BLE001
         pass
     return ProjectValidator, "validate_project"
+
+
+class _BuildLogHandler(logging.Handler):
+    """Пишет сообщения компилятора прямо в окно логов панели «Сборка»."""
+
+    COLORS = {
+        "WARNING": "#f4c66a",
+        "ERROR": "#ff7b86",
+        "CRITICAL": "#ff7b86",
+        "DEBUG": "#9aa4b2",
+    }
+
+    def __init__(self, panel: "BuildPanel") -> None:
+        super().__init__(level=logging.INFO)
+        self._panel = panel
+
+    def emit(self, record: logging.LogRecord) -> None:
+        """Форматирует запись и передаёт её в QTextEdit панели."""
+        try:
+            message = record.getMessage()
+            if record.exc_info:
+                formatter = logging.Formatter()
+                message = (
+                    f"{message}\n"
+                    f"{formatter.formatException(record.exc_info)}"
+                )
+            self._panel._append(
+                f"[{record.levelname}] {message}",
+                self.COLORS.get(record.levelname),
+            )
+        except Exception:  # noqa: BLE001 - логирование не должно ломать сборку
+            self.handleError(record)
 
 
 class BuildPanel(QWidget):
@@ -87,6 +121,29 @@ class BuildPanel(QWidget):
         output_row.addWidget(self.browse_button)
         layout.addLayout(output_row)
 
+        vanilla_row = QHBoxLayout()
+        vanilla_row.setSpacing(6)
+        vanilla_row.addWidget(
+            QLabel("Папка распакованных конфигов (необязательно)", self)
+        )
+        self.vanilla_edit = QLineEdit(self)
+        self.vanilla_edit.setPlaceholderText(
+            "Необязательно: корень распакованной игры (_unpacked)"
+        )
+        self.vanilla_edit.setText(self.default_vanilla_root())
+        self.vanilla_browse_button = QPushButton("Обзор...", self)
+        self.vanilla_browse_button.setToolTip(
+            "Выбрать папку распакованных конфигов"
+        )
+        self.vanilla_browse_button.setSizePolicy(
+            QSizePolicy.Preferred, QSizePolicy.Fixed
+        )
+        vanilla_row.addWidget(self.vanilla_edit, 1)
+        vanilla_row.addWidget(self.vanilla_browse_button)
+        layout.addLayout(vanilla_row)
+        self.vanilla_root_edit = self.vanilla_edit
+        self.vanilla_root_button = self.vanilla_browse_button
+
         buttons = QHBoxLayout()
         buttons.setSpacing(6)
         self.validate_button = QPushButton("Проверить", self)
@@ -110,6 +167,7 @@ class BuildPanel(QWidget):
         self.validate_button.clicked.connect(self.run_validation)
         self.build_button.clicked.connect(self.run_build)
         self.browse_button.clicked.connect(self.choose_output_dir)
+        self.vanilla_browse_button.clicked.connect(self.choose_vanilla_dir)
 
     # ------------------------------------------------------------------
     # Пути и журнал
@@ -120,6 +178,11 @@ class BuildPanel(QWidget):
         name = (self.workspace.workspace_name or "mod").strip() or "mod"
         return str(Path("output") / name)
 
+    def default_vanilla_root(self) -> str:
+        """Подставляет ``./_unpacked``, если папка существует."""
+        candidate = Path("_unpacked")
+        return str(candidate) if candidate.is_dir() else ""
+
     def choose_output_dir(self) -> None:
         """Диалог выбора папки вывода."""
         selected = QFileDialog.getExistingDirectory(
@@ -127,6 +190,35 @@ class BuildPanel(QWidget):
         )
         if selected:
             self.output_edit.setText(selected)
+
+    def choose_vanilla_dir(self) -> None:
+        """Диалог выбора папки распакованных конфигов."""
+        selected = QFileDialog.getExistingDirectory(
+            self, "Папка распакованных конфигов", self.vanilla_edit.text()
+        )
+        if selected:
+            self.vanilla_edit.setText(selected)
+
+    @contextmanager
+    def capture_logs(self) -> Iterator[None]:
+        """Ловит ``INFO``/``WARNING``/``ERROR`` корневого логгера в журнал."""
+        handler = _BuildLogHandler(self)
+        root = logging.getLogger()
+        aqm_logger = logging.getLogger("aqm")
+        old_root_level = root.level
+        old_aqm_level = aqm_logger.level
+        if root.level == logging.NOTSET or root.level > logging.INFO:
+            root.setLevel(logging.INFO)
+        if aqm_logger.level == logging.NOTSET or aqm_logger.level > logging.INFO:
+            aqm_logger.setLevel(logging.INFO)
+        root.addHandler(handler)
+        try:
+            yield
+        finally:
+            root.removeHandler(handler)
+            root.setLevel(old_root_level)
+            aqm_logger.setLevel(old_aqm_level)
+            handler.close()
 
     def _append(self, text: str, color: str | None = None) -> None:
         """Дописывает строку в журнал (с опциональным цветом)."""
@@ -149,62 +241,63 @@ class BuildPanel(QWidget):
     def run_validation(self) -> bool:
         """Собирает ModProject и запускает валидатор ``aqm``."""
         self.clear_log()
-        try:
-            project = build_mod_project(self.workspace)
-        except Exception as exc:  # noqa: BLE001 - ошибки показываем в лог
-            self._append(
-                f"[ERROR] Не удалось собрать ModProject: "
-                f"{type(exc).__name__}: {exc}",
-                "#ff7b86",
-            )
-            return False
-
-        try:
-            validator_cls, method_name = _validator()
+        with self.capture_logs():
             try:
-                validator = validator_cls(None)  # type: ignore[arg-type]
-            except TypeError:
-                validator = validator_cls()
-            method = getattr(validator, method_name)
-            result = method(project)
-        except Exception as exc:  # noqa: BLE001
-            self._append(
-                f"[ERROR] Валидатор недоступен: "
-                f"{type(exc).__name__}: {exc}",
-                "#ff7b86",
-            )
-            return False
-
-        if isinstance(result, bool):
-            if result:
-                self._append("[OK] Ошибок не обнаружено", "#6fe3a2")
-            else:
+                project = build_mod_project(self.workspace)
+            except Exception as exc:  # noqa: BLE001 - ошибки показываем в лог
                 self._append(
-                    "[ERROR] Валидатор нашёл ошибки. "
-                    "Подробности в logs/app.log.",
+                    f"[ERROR] Не удалось собрать ModProject: "
+                    f"{type(exc).__name__}: {exc}",
                     "#ff7b86",
                 )
-            return result
+                return False
 
-        errors = list(getattr(result, "errors", []) or [])
-        warnings = list(getattr(result, "warnings", []) or [])
-        for issue in errors:
-            self._append(
-                f"[ERROR] {getattr(issue, 'code', '')}: "
-                f"{getattr(issue, 'message', issue)}",
-                "#ff7b86",
-            )
-        for issue in warnings:
-            self._append(
-                f"[WARNING] {getattr(issue, 'code', '')}: "
-                f"{getattr(issue, 'message', issue)}",
-                "#f4c66a",
-            )
-        if errors:
-            self._append(f"[ERROR] Ошибок: {len(errors)}", "#ff7b86")
-            return False
-        self._append("[OK] Ошибок не обнаружено", "#6fe3a2")
-        return True
+            try:
+                validator_cls, method_name = _validator()
+                try:
+                    validator = validator_cls(None)  # type: ignore[arg-type]
+                except TypeError:
+                    validator = validator_cls()
+                method = getattr(validator, method_name)
+                result = method(project)
+            except Exception as exc:  # noqa: BLE001
+                self._append(
+                    f"[ERROR] Валидатор недоступен: "
+                    f"{type(exc).__name__}: {exc}",
+                    "#ff7b86",
+                )
+                return False
+
+            if isinstance(result, bool):
+                if result:
+                    self._append("[OK] Ошибок не обнаружено", "#6fe3a2")
+                else:
+                    self._append(
+                        "[ERROR] Валидатор нашёл ошибки. "
+                        "Подробности в logs/app.log.",
+                        "#ff7b86",
+                    )
+                return result
+
+            errors = list(getattr(result, "errors", []) or [])
+            warnings = list(getattr(result, "warnings", []) or [])
+            for issue in errors:
+                self._append(
+                    f"[ERROR] {getattr(issue, 'code', '')}: "
+                    f"{getattr(issue, 'message', issue)}",
+                    "#ff7b86",
+                )
+            for issue in warnings:
+                self._append(
+                    f"[WARNING] {getattr(issue, 'code', '')}: "
+                    f"{getattr(issue, 'message', issue)}",
+                    "#f4c66a",
+                )
+            if errors:
+                self._append(f"[ERROR] Ошибок: {len(errors)}", "#ff7b86")
+                return False
+            self._append("[OK] Ошибок не обнаружено", "#6fe3a2")
+            return True
 
     # ------------------------------------------------------------------
     # Сборка
@@ -223,82 +316,89 @@ class BuildPanel(QWidget):
         self.last_build_dir = None
         self.last_gamedata_dir = None
         self.last_files = []
-        try:
-            project = build_mod_project(self.workspace)
-        except Exception as exc:  # noqa: BLE001
-            self._append(
-                f"[ERROR] Не удалось собрать ModProject: "
-                f"{type(exc).__name__}: {exc}",
-                "#ff7b86",
-            )
-            return False
+        with self.capture_logs():
+            try:
+                project = build_mod_project(self.workspace)
+            except Exception as exc:  # noqa: BLE001
+                self._append(
+                    f"[ERROR] Не удалось собрать ModProject: "
+                    f"{type(exc).__name__}: {exc}",
+                    "#ff7b86",
+                )
+                return False
 
-        output_dir = self._target_dir()
-        output_root = output_dir.parent
-        try:
-            from aqm.compiler.builder import ModBuilder
-
-            builder = ModBuilder(
-                output_dir=output_root,
-                vanilla_root=None,
+            output_dir = self._target_dir()
+            output_root = output_dir.parent
+            vanilla_text = self.vanilla_edit.text().strip()
+            vanilla_root = (
+                Path(vanilla_text).expanduser().resolve()
+                if vanilla_text
+                else None
             )
             try:
-                success = builder.build_project(project, validate=False)
-            finally:
-                builder.close()
-        except Exception as exc:  # noqa: BLE001
-            self._append(
-                f"[ERROR] Сборка не удалась: {type(exc).__name__}: {exc}",
-                "#ff7b86",
+                from aqm.compiler.builder import ModBuilder
+
+                builder = ModBuilder(
+                    output_dir=output_root,
+                    vanilla_root=vanilla_root,
+                )
+                try:
+                    success = builder.build_project(project, validate=False)
+                finally:
+                    builder.close()
+            except Exception as exc:  # noqa: BLE001
+                self._append(
+                    f"[ERROR] Сборка не удалась: {type(exc).__name__}: {exc}",
+                    "#ff7b86",
+                )
+                return False
+
+            if not success:
+                self._append(
+                    "[ERROR] Сборка не удалась. Подробности в logs/app.log.",
+                    "#ff7b86",
+                )
+                return False
+
+            gamedata_candidates = [
+                path for path in output_root.rglob("gamedata") if path.is_dir()
+            ]
+            if not gamedata_candidates:
+                self._append(
+                    f"[ERROR] Папка gamedata не создана в {output_dir}",
+                    "#ff7b86",
+                )
+                return False
+
+            newest = max(
+                gamedata_candidates,
+                key=lambda path: path.stat().st_mtime,
             )
-            return False
+            built_project_dir = newest.parent
+            if built_project_dir.resolve() != output_dir.resolve():
+                import shutil
 
-        if not success:
-            self._append(
-                "[ERROR] Сборка не удалась. Подробности в logs/app.log.",
-                "#ff7b86",
+                output_dir.mkdir(parents=True, exist_ok=True)
+                for item in list(built_project_dir.iterdir()):
+                    destination = output_dir / item.name
+                    if destination.exists():
+                        if destination.is_dir():
+                            shutil.rmtree(destination)
+                        else:
+                            destination.unlink()
+                    shutil.move(str(item), str(destination))
+                built_project_dir.rmdir()
+
+            gamedata = output_dir / "gamedata"
+            self.last_gamedata_dir = gamedata
+            self.last_build_dir = gamedata.parent
+            self.last_files = sorted(
+                path for path in gamedata.rglob("*") if path.is_file()
             )
-            return False
-
-        gamedata_candidates = [
-            path for path in output_root.rglob("gamedata") if path.is_dir()
-        ]
-        if not gamedata_candidates:
-            self._append(
-                f"[ERROR] Папка gamedata не создана в {output_dir}",
-                "#ff7b86",
-            )
-            return False
-
-        newest = max(
-            gamedata_candidates,
-            key=lambda path: path.stat().st_mtime,
-        )
-        built_project_dir = newest.parent
-        if built_project_dir.resolve() != output_dir.resolve():
-            import shutil
-
-            output_dir.mkdir(parents=True, exist_ok=True)
-            for item in list(built_project_dir.iterdir()):
-                destination = output_dir / item.name
-                if destination.exists():
-                    if destination.is_dir():
-                        shutil.rmtree(destination)
-                    else:
-                        destination.unlink()
-                shutil.move(str(item), str(destination))
-            built_project_dir.rmdir()
-
-        gamedata = output_dir / "gamedata"
-        self.last_gamedata_dir = gamedata
-        self.last_build_dir = gamedata.parent
-        self.last_files = sorted(
-            path for path in gamedata.rglob("*") if path.is_file()
-        )
-        self._append(f"[OK] Сборка завершена: {gamedata}", "#6fe3a2")
-        for path in self.last_files:
-            self._append(f"  {path.relative_to(gamedata)}")
-        return True
+            self._append(f"[OK] Сборка завершена: {gamedata}", "#6fe3a2")
+            for path in self.last_files:
+                self._append(f"  {path.relative_to(gamedata)}")
+            return True
 
     # Совместимые псевдонимы.
     def validate(self) -> bool:

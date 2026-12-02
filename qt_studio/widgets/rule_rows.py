@@ -10,7 +10,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from PySide6.QtCore import QEvent, QSignalBlocker, Qt, Signal
+from PySide6.QtCore import QEvent, QSignalBlocker, Qt, QTimer, Signal
 from PySide6.QtWidgets import (
     QComboBox,
     QCompleter,
@@ -79,7 +79,21 @@ class PaletteComboBox(QComboBox):
 
         self._hub = get_completion_hub()
         self._hub.updated.connect(self.refresh_items)
+        self._popup_pending = False
         self.refresh_items(keep_value=value)
+
+    def _schedule_popup(self) -> None:
+        """Открывает popup после обработки клика, не давая ему закрыться."""
+        if self._popup_pending or self.view().isVisible():
+            return
+        self._popup_pending = True
+        QTimer.singleShot(0, self._open_popup_deferred)
+
+    def _open_popup_deferred(self) -> None:
+        """Отложенный показ списка (первый клик срабатывает стабильно)."""
+        self._popup_pending = False
+        if self.isVisible() and not self.view().isVisible():
+            self.showPopup()
 
     def eventFilter(self, watched, event) -> bool:  # noqa: N802 (Qt API)
         """Раскрывает список по левому клику в поле ввода."""
@@ -88,17 +102,13 @@ class PaletteComboBox(QComboBox):
             and event.type() == QEvent.MouseButtonPress
             and event.button() == Qt.LeftButton
         ):
-            if not self.view().isVisible():
-                self.showPopup()
+            self._schedule_popup()
         return super().eventFilter(watched, event)
 
     def mousePressEvent(self, event) -> None:  # noqa: N802 (Qt API)
         """Раскрывает список по левому клику в любом месте комбобокса."""
         if event.button() == Qt.LeftButton:
-            if self.view().isVisible():
-                self.hidePopup()
-            else:
-                self.showPopup()
+            self._schedule_popup()
             if self.lineEdit() is not None:
                 self.lineEdit().setFocus(Qt.MouseFocusReason)
             event.accept()
@@ -113,6 +123,10 @@ class PaletteComboBox(QComboBox):
     def _sources(self) -> tuple[str, ...]:
         if self._category == "all_targets":
             return ALL_TARGET_CATEGORIES
+        if "+" in self._category:
+            return tuple(
+                part for part in self._category.split("+") if part
+            )
         return (self._category,)
 
     def _entries(self) -> list[tuple[str, str]]:
@@ -202,7 +216,7 @@ ACTION_TYPES: list[tuple[str, str]] = [
     ("Забрать деньги", "take_money"),
     ("Заспавнить отряд", "spawn_squad"),
     ("Очистить смарт", "clear_smart"),
-    ("Заспавнить предмет у цели", "spawn_npc_item"),
+    ("Заспавнить предмет у отряда / NPC", "spawn_npc_item"),
     ("Направить отряд", "set_target"),
     ("Удалить отряд", "remove_squad"),
 ]
@@ -259,9 +273,9 @@ ACTION_FIELDS: dict[str, list[FieldSpec]] = {
     ],
     "clear_smart": [("smart_alias", "ID смарта", "text", "")],
     "spawn_npc_item": [
-        ("item_alias", "ID предмета", "text", ""),
-        ("target_alias", "ID цели/смарта", "text", ""),
-        ("count", "Кол-во", "int", 1),
+        ("item_alias", "Предмет", "text", ""),
+        ("target_alias", "Отряд или NPC", "text", ""),
+        ("count", "Количество", "int", 1),
     ],
     "set_target": [
         ("squad_alias", "ID отряда", "text", ""),
@@ -287,7 +301,7 @@ FIELD_COMPLETION_CATEGORIES: dict[tuple[str, str], tuple[str, ...]] = {
     ("spawn_squad", "smart_alias"): ("smarts",),
     ("clear_smart", "smart_alias"): ("smarts",),
     ("spawn_npc_item", "item_alias"): ("items",),
-    ("spawn_npc_item", "target_alias"): ("smarts", "npcs", "squads"),
+    ("spawn_npc_item", "target_alias"): ("npcs", "squads"),
     ("set_target", "squad_alias"): ("squads",),
     ("set_target", "smart_alias"): ("smarts",),
     ("remove_squad", "squad_alias"): ("squads",),
@@ -355,11 +369,14 @@ class _RuleRowBase(QFrame):
                     (type_name, field_name)
                 )
                 if completion and kind == "text":
-                    category = (
-                        "all_targets"
-                        if len(completion) > 1
-                        else completion[0]
-                    )
+                    if len(completion) > 1:
+                        category = (
+                            "all_targets"
+                            if tuple(completion) == ALL_TARGET_CATEGORIES
+                            else "+".join(completion)
+                        )
+                    else:
+                        category = completion[0]
                     editor = PaletteComboBox(
                         category,
                         self._workspace,

@@ -190,7 +190,7 @@ class QuestEditor(QWidget):
         self.scroll = QScrollArea(self)
         self.scroll.setObjectName("centerScroll")
         self.scroll.setWidgetResizable(True)
-        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
         self.scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
         self.scroll.setFrameShape(QFrame.NoFrame)
         return self.scroll

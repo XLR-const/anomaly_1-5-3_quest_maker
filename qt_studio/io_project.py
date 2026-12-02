@@ -99,6 +99,10 @@ def workspace_to_dict(workspace: WorkspaceProject) -> dict[str, Any]:
         "workspace_name": workspace.workspace_name,
         "palette": palette,
         "info_portions": list(workspace.info_portions or []),
+        "custom_npcs": [dict(record) for record in workspace.custom_npcs or []],
+        "custom_squads": [
+            dict(record) for record in workspace.custom_squads or []
+        ],
         "quests": [_quest_to_dict(quest) for quest in workspace.quests],
     }
 
@@ -222,11 +226,23 @@ def workspace_from_dict(data: dict[str, Any]) -> WorkspaceProject:
     info_portions = [
         str(item) for item in data.get("info_portions") or [] if str(item).strip()
     ]
+    custom_npcs = [
+        dict(item)
+        for item in data.get("custom_npcs") or []
+        if isinstance(item, dict)
+    ]
+    custom_squads = [
+        dict(item)
+        for item in data.get("custom_squads") or []
+        if isinstance(item, dict)
+    ]
     return WorkspaceProject(
         workspace_name=str(data.get("workspace_name") or "my_story_mod"),
         quests=quests,
         palette=palette,
         info_portions=info_portions,
+        custom_npcs=custom_npcs,
+        custom_squads=custom_squads,
     )
 
 
