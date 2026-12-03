@@ -562,6 +562,92 @@ class QtStudioWindowTests(unittest.TestCase):
         self.assertEqual(len(dialog.phrases[0].children), 1)
         self.assertEqual(dialog.phrases[0].children[0].speaker, "npc")
 
+    def test_rule_rows_fit_center_scroll_without_hscrollbar(self) -> None:
+        from qt_studio.app import MainWindow
+
+        window = MainWindow()
+        try:
+            window.resize(1440, 900)
+            window.show()
+            self.app.processEvents()
+            editor = window.quest_editor(0)
+            scroll = editor.scroll
+
+            def assert_fits(label: str) -> None:
+                self.app.processEvents()
+                self.assertIsNotNone(scroll.widget())
+                assert scroll.widget() is not None
+                self.assertLessEqual(
+                    scroll.widget().width(),
+                    scroll.viewport().width(),
+                    label,
+                )
+                self.assertFalse(
+                    scroll.horizontalScrollBar().isVisible(), label
+                )
+
+            editor.block_list.setCurrentRow(0)
+            self.app.processEvents()
+            settings = editor._form
+            settings.on_init_actions.add_row(
+                {
+                    "type": "clear_smart",
+                    "smart_alias": "zat_b7",
+                    "faction": "army",
+                    "keep_story_ids": "squad_one,squad_two",
+                    "allow_giver_smart": True,
+                }
+            )
+            bridge_row = settings.on_init_actions.add_row(
+                {
+                    "type": "start_next_quest",
+                    "target_quest_id": editor.quest.id,
+                    "add_bridge_stage": True,
+                    "bridge_title": "Подготовить снаряжение",
+                    "bridge_descr": "Соберите вещи перед походом.",
+                }
+            )
+            bridge_row._bridge_check.setChecked(True)
+            assert_fits("settings")
+
+            editor.block_list.setCurrentRow(1)
+            assert_fits("take dialog")
+
+            editor.block_list.setCurrentRow(2)
+            self.app.processEvents()
+            stage_form = editor._stage_form
+            self.assertIsNotNone(stage_form)
+            assert stage_form is not None
+            stage_form.start_actions.add_row(
+                {
+                    "type": "clear_smart",
+                    "smart_alias": "zat_b7",
+                    "faction": "army",
+                }
+            )
+            stage_bridge = stage_form.start_actions.add_row(
+                {
+                    "type": "start_next_quest",
+                    "target_quest_id": editor.quest.id,
+                    "add_bridge_stage": True,
+                }
+            )
+            stage_bridge._bridge_check.setChecked(True)
+            if stage_form._dialog_trees:
+                tree = stage_form._dialog_trees[0]
+                tree.tree.setCurrentItem(tree.tree.topLevelItem(0))
+                tree.actions.add_row(
+                    {
+                        "type": "clear_smart",
+                        "smart_alias": "zat_b7",
+                        "faction": "army",
+                    }
+                )
+            assert_fits("stage and dialog")
+        finally:
+            window.is_dirty = False
+            window.close()
+
     def test_wheel_guard_blocks_closed_combo_and_spin(self) -> None:
         from PySide6.QtCore import QPoint, QPointF, Qt
         from PySide6.QtGui import QWheelEvent

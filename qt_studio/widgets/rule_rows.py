@@ -12,8 +12,10 @@ from typing import Any
 
 from PySide6.QtCore import QEvent, QSignalBlocker, Qt, QTimer, Signal
 from PySide6.QtWidgets import (
+    QCheckBox,
     QComboBox,
     QCompleter,
+    QFormLayout,
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -58,8 +60,9 @@ class PaletteComboBox(QComboBox):
         self._workspace = workspace
         self.setEditable(True)
         self.setInsertPolicy(QComboBox.NoInsert)
-        self.setMinimumContentsLength(18)
+        self.setMinimumContentsLength(8)
         self.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         if placeholder and self.lineEdit() is not None:
             self.lineEdit().setPlaceholderText(placeholder)
 
@@ -214,8 +217,9 @@ class QuestComboBox(QComboBox):
         self._workspace = workspace
         self.setEditable(True)
         self.setInsertPolicy(QComboBox.NoInsert)
-        self.setMinimumContentsLength(22)
+        self.setMinimumContentsLength(8)
         self.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         if placeholder and self.lineEdit() is not None:
             self.lineEdit().setPlaceholderText(placeholder)
         self.refresh_items(keep_value=value)
@@ -350,12 +354,12 @@ ACTION_FIELDS: dict[str, list[FieldSpec]] = {
         (
             "add_bridge_stage",
             "Добавить промежуточный этап-связку в КПК",
-            "bool",
+            "check",
             False,
         ),
-        ("bridge_title", "Заголовок задачи в КПК", "text", ""),
-        ("bridge_descr", "Описание в КПК", "text", ""),
-        ("bridge_target_alias", "Метка на карте", "text", ""),
+        ("bridge_title", "Заголовок в КПК:", "text", ""),
+        ("bridge_descr", "Описание в КПК:", "text", ""),
+        ("bridge_target_alias", "Метка на карте:", "text", ""),
     ],
     "give_info": [("info", "Имя поршня", "text", "")],
     "remove_info": [("info", "Имя поршня", "text", "")],
@@ -457,22 +461,28 @@ class _RuleRowBase(QFrame):
         root = QVBoxLayout(self)
         root.setContentsMargins(8, 6, 8, 6)
         root.setSpacing(5)
+        self._root = root
 
         header = QHBoxLayout()
         header.setSpacing(6)
+        self._header = header
         self.type_combo = QComboBox(self)
-        self.type_combo.setMinimumWidth(190)
+        self.type_combo.setMinimumWidth(200)
+        self.type_combo.setMaximumWidth(250)
+        self.type_combo.setSizeAdjustPolicy(
+            QComboBox.AdjustToMinimumContentsLengthWithIcon
+        )
+        self.type_combo.setMinimumContentsLength(18)
         for label, type_name in types:
             self.type_combo.addItem(label, type_name)
-        self.remove_button = QPushButton("×", self)
+        self.remove_button = QPushButton("x", self)
         self.remove_button.setObjectName("dangerButton")
-        self.remove_button.setMinimumWidth(30)
+        self.remove_button.setFixedSize(28, 28)
         self.remove_button.setSizePolicy(
-            QSizePolicy.Preferred, QSizePolicy.Fixed
+            QSizePolicy.Fixed, QSizePolicy.Fixed
         )
         self.remove_button.setToolTip("Удалить строку")
-        header.addWidget(self.type_combo, 1)
-        header.addWidget(self.remove_button)
+        header.addWidget(self.type_combo, 0)
         root.addLayout(header)
 
         self.stack = QStackedWidget(self)
@@ -489,6 +499,10 @@ class _RuleRowBase(QFrame):
             for field_name, caption, kind, default in specs:
                 caption_label = QLabel(caption, page)
                 caption_label.setObjectName("fieldCaption")
+                caption_label.setSizePolicy(
+                    QSizePolicy.Ignored, QSizePolicy.Preferred
+                )
+                caption_label.setToolTip(caption)
                 completion = FIELD_COMPLETION_CATEGORIES.get(
                     (type_name, field_name)
                 )
@@ -524,12 +538,17 @@ class _RuleRowBase(QFrame):
                 self._editors[key] = editor
                 self._field_labels[key] = caption_label
                 self._kinds[key] = kind
+                if len(specs) == 1:
+                    editor.setMaximumWidth(280)
                 page_layout.addWidget(caption_label)
                 page_layout.addWidget(editor, 1)
-            page_layout.addStretch(1)
+            if not specs or len(specs) == 1:
+                page_layout.addStretch(1)
             self.stack.addWidget(page)
             self._pages[type_name] = page
-        root.addWidget(self.stack)
+        self.stack.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+        header.addWidget(self.stack, 1)
+        header.addWidget(self.remove_button, 0)
 
         self.type_combo.currentIndexChanged.connect(self._on_type_changed)
         self.remove_button.clicked.connect(
@@ -559,6 +578,10 @@ class _RuleRowBase(QFrame):
             combo.addItem("Да", True)
             combo.setCurrentIndex(1 if default else 0)
             return combo
+        if kind == "check":
+            check = QCheckBox(parent)
+            check.setChecked(bool(default))
+            return check
         line = QLineEdit(parent)
         line.setPlaceholderText("...")
         if kind == "list":
@@ -630,6 +653,9 @@ class _RuleRowBase(QFrame):
                 editor.textChanged.connect(self._emit_changed)
             elif isinstance(editor, QSpinBox):
                 editor.valueChanged.connect(self._emit_changed)
+            elif isinstance(editor, QCheckBox):
+                editor.toggled.connect(self._emit_changed)
+                editor.toggled.connect(self._refresh_dynamic_visibility)
             elif isinstance(editor, QComboBox):
                 editor.currentTextChanged.connect(self._emit_changed)
                 editor.currentIndexChanged.connect(
@@ -656,6 +682,8 @@ class _RuleRowBase(QFrame):
                 editor.setValue(int(value))
             except (TypeError, ValueError):
                 editor.setValue(0)
+        elif isinstance(editor, QCheckBox):
+            editor.setChecked(bool(value))
         elif isinstance(editor, (PaletteComboBox, QuestComboBox)):
             editor.set_value(str(value or ""))
         elif isinstance(editor, QComboBox):
@@ -678,6 +706,8 @@ class _RuleRowBase(QFrame):
             return editor.text().strip()
         if isinstance(editor, QSpinBox):
             return editor.value()
+        if isinstance(editor, QCheckBox):
+            return editor.isChecked()
         if isinstance(editor, (PaletteComboBox, QuestComboBox)):
             return editor.get_value()
         if isinstance(editor, QComboBox):
@@ -766,7 +796,77 @@ class ActionRuleRow(_RuleRowBase):
             workspace=workspace,
             task_id=task_id,
         )
+        self._build_bridge_layout()
         self._connect_editors()
+        self._apply_type()
+
+    def _build_bridge_layout(self) -> None:
+        """Оставляет цель и чекбокс в верхней строке, поля связки — снизу."""
+        self._target_editor = self._editors[
+            "start_next_quest.target_quest_id"
+        ]
+        self._bridge_check = self._editors[
+            "start_next_quest.add_bridge_stage"
+        ]
+        self._target_editor.setMinimumWidth(180)
+        self._target_editor.setMaximumWidth(320)
+        self._bridge_check.setText("Этап-связка в КПК")
+        self._bridge_check.setToolTip(
+            "Добавить промежуточный этап-связку в КПК"
+        )
+        self._bridge_check.setSizePolicy(
+            QSizePolicy.Preferred, QSizePolicy.Fixed
+        )
+        title_editor = self._editors.get("start_next_quest.bridge_title")
+        if isinstance(title_editor, QLineEdit):
+            title_editor.setPlaceholderText("Заголовок задачи в КПК")
+        descr_editor = self._editors.get("start_next_quest.bridge_descr")
+        if isinstance(descr_editor, QLineEdit):
+            descr_editor.setPlaceholderText("Описание задачи в КПК")
+
+        panel = QFrame(self)
+        panel.setObjectName("bridgePanel")
+        form = QFormLayout(panel)
+        form.setContentsMargins(9, 8, 9, 8)
+        form.setSpacing(7)
+        form.setFieldGrowthPolicy(QFormLayout.AllNonFixedFieldsGrow)
+        for field_name in (
+            "bridge_title",
+            "bridge_descr",
+            "bridge_target_alias",
+        ):
+            key = f"start_next_quest.{field_name}"
+            label = self._field_labels.get(key)
+            editor = self._editors.get(key)
+            if editor is not None:
+                form.addRow(label, editor)
+        panel.setVisible(False)
+        self._bridge_panel = panel
+        self._root.addWidget(panel)
+
+    def _apply_type(self) -> None:
+        super()._apply_type()
+        is_start_next = self.current_type() == "start_next_quest"
+        check = getattr(self, "_bridge_check", None)
+        panel = getattr(self, "_bridge_panel", None)
+        if panel is not None:
+            panel.setVisible(
+                bool(
+                    is_start_next
+                    and check is not None
+                    and check.isChecked()
+                )
+            )
+
+    def _refresh_dynamic_visibility(self, *_args: Any) -> None:
+        super()._refresh_dynamic_visibility(*_args)
+        check = getattr(self, "_bridge_check", None)
+        panel = getattr(self, "_bridge_panel", None)
+        if (
+            panel is not None
+            and self.current_type() == "start_next_quest"
+        ):
+            panel.setVisible(bool(check is not None and check.isChecked()))
 
 
 class _RuleListBase(QWidget):
