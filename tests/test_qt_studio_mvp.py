@@ -105,6 +105,124 @@ class WorkspaceModelTests(unittest.TestCase):
         self.assertEqual(dialog.phrases[4].text_ru, "Ветка игрока")
         self.assertTrue(all(key == phrase.id for key, phrase in dialog.phrases.items()))
 
+    def test_start_next_quest_bridge_removes_early_complete_and_links(self) -> None:
+        from aqm import CompleteTask, GiveInfo, GiveTask, HasInfo
+
+        workspace = make_default_workspace("bridge_mod")
+        first = workspace.quests[0]
+        first.id = "quest_1"
+        first.title_ru = "Первый квест"
+        first.complete_info = "quest_1_done"
+        second = workspace.add_quest("Второй квест")
+        second.id = "quest_2"
+        second.title_ru = "Второй квест"
+
+        root = first.take_dialog.phrases[0]
+        root.actions.append(
+            {"type": "complete_task", "task_id": "quest_1"}
+        )
+        root.actions.append(
+            {
+                "type": "start_next_quest",
+                "target_quest_id": "quest_2",
+                "add_bridge_stage": True,
+                "bridge_title": "Подготовить снаряжение",
+                "bridge_descr": "Соберите вещи перед походом.",
+                "bridge_target_alias": "",
+            }
+        )
+
+        project = build_mod_project(workspace)
+        first_quest = project.quests["quest_1"]
+        second_quest = project.quests["quest_2"]
+
+        first_actions = []
+        for dialog_id in first_quest.dialog_ids:
+            first_actions.extend(
+                action
+                for phrase in project.dialogs[dialog_id].phrases.values()
+                for action in phrase.actions
+            )
+        for stage in first_quest.stages.values():
+            first_actions.extend(stage.on_start_actions)
+        self.assertFalse(
+            any(
+                isinstance(action, CompleteTask)
+                and action.task_id == "quest_1"
+                for action in first_actions
+            )
+        )
+
+        bridge = first_quest.stages[max(first_quest.stages)]
+        self.assertEqual(bridge.title_ru, "Подготовить снаряжение")
+        self.assertEqual(bridge.descr_ru, "Соберите вещи перед походом.")
+        self.assertFalse(bridge.target_alias)
+        self.assertEqual(len(first_quest.stages), 2)
+
+        source_dialog = project.dialogs[first_quest.dialog_id]
+        self.assertTrue(
+            any(
+                isinstance(action, GiveInfo)
+                and action.info == "quest_1_bridge_ready"
+                for phrase in source_dialog.phrases.values()
+                for action in phrase.actions
+            )
+        )
+
+        target_dialog = project.dialogs[second_quest.dialog_id]
+        self.assertTrue(
+            any(
+                isinstance(condition, HasInfo)
+                and condition.info == "quest_1_bridge_ready"
+                for condition in target_dialog.phrases[0].preconditions
+            )
+        )
+        give_phrase = next(
+            phrase
+            for phrase in target_dialog.phrases.values()
+            if any(
+                isinstance(action, GiveTask)
+                and action.task_id == "quest_2"
+                for action in phrase.actions
+            )
+        )
+        self.assertTrue(
+            any(
+                isinstance(action, CompleteTask)
+                and action.task_id == "quest_1"
+                for action in give_phrase.actions
+            )
+        )
+
+    def test_give_task_can_target_selected_quest(self) -> None:
+        from aqm import GiveTask
+
+        workspace = make_default_workspace("give_target_mod")
+        first = workspace.quests[0]
+        first.id = "quest_a"
+        second = workspace.add_quest("Второй квест")
+        second.id = "quest_b"
+
+        node = next(
+            node
+            for root in first.take_dialog.phrases
+            for node in root.walk()
+            if any(
+                item.get("type") == "give_task" for item in node.actions
+            )
+        )
+        node.actions = [{"type": "give_task", "task_id": "quest_b"}]
+
+        project = build_mod_project(workspace)
+        take_dialog = project.dialogs[project.quests["quest_a"].dialog_id]
+        give = next(
+            action
+            for phrase in take_dialog.phrases.values()
+            for action in phrase.actions
+            if isinstance(action, GiveTask)
+        )
+        self.assertEqual(give.task_id, "quest_b")
+
     def test_squad_death_condition_registers_custom_squad(self) -> None:
         workspace = make_default_workspace("squad_mod")
         stage = workspace.quests[0].stages[0]
@@ -803,6 +921,36 @@ class RightPanelAndPersistenceTests(unittest.TestCase):
         self.assertEqual(
             action.data()["item_alias"], "itm_pda_common"
         )
+
+    def test_action_rule_row_quest_dropdown_selects_target(self) -> None:
+        from qt_studio.widgets.rule_rows import ActionRuleRow, QuestComboBox
+
+        workspace = make_default_workspace("quest_combo_mod")
+        workspace.quests[0].id = "quest_a"
+        second = workspace.add_quest("Второй квест")
+        second.id = "quest_b"
+
+        default_row = ActionRuleRow(workspace=workspace, task_id="quest_a")
+        try:
+            self.assertEqual(default_row.data()["task_id"], "quest_a")
+            editor = default_row._editors["give_task.task_id"]
+            self.assertIsInstance(editor, QuestComboBox)
+            self.assertEqual(editor.findData("quest_b") >= 0, True)
+            self.assertIn(
+                "Второй квест (quest_b)",
+                [editor.itemText(i) for i in range(editor.count())],
+            )
+        finally:
+            default_row.deleteLater()
+
+        selected_row = ActionRuleRow(workspace=workspace, task_id="quest_a")
+        try:
+            selected_row.set_data(
+                {"type": "give_task", "task_id": "quest_b"}
+            )
+            self.assertEqual(selected_row.data()["task_id"], "quest_b")
+        finally:
+            selected_row.deleteLater()
 
     def test_palette_combo_popup_opens_on_line_edit_click(self) -> None:
         from PySide6.QtCore import Qt

@@ -168,6 +168,13 @@ def _action_from_dict(
             task = _text(raw.get("task_id")) or quest_id
             return CompleteTask(task_id=task, **_extras(raw, "task_id"))
 
+        if kind == "start_next_quest":
+            # С промежуточным этапом открываем следующий квест внутренним
+            # поршнем перехода; без него условие ставится напрямую в цель.
+            if quest_id and bool(raw.get("add_bridge_stage")):
+                return GiveInfo(info=f"{quest_id}_bridge_ready")
+            return None
+
         if kind == "give_info":
             info = _text(raw.get("info"))
             return (
@@ -422,6 +429,118 @@ def _dialog_has_complete(draft: DialogDraft) -> bool:
             if any(_text(item.get("type")) == "complete_task" for item in node.actions):
                 return True
     return False
+
+
+def _walk_draft_phrases(draft: DialogDraft):
+    """Обходит все реплики черновика диалога, включая вложенные ветки."""
+    for root in draft.phrases:
+        yield from root.walk()
+
+
+def _iter_action_lists(draft: QuestDraft):
+    """Возвращает все изменяемые списки действий текущего квеста."""
+    yield draft.on_init_actions
+    yield draft.on_complete_actions
+    yield draft.on_fail_actions
+    for node in _walk_draft_phrases(draft.take_dialog):
+        yield node.actions
+    for stage in draft.stages:
+        yield stage.start_actions
+        for dialog in stage.dialogs:
+            for node in _walk_draft_phrases(dialog):
+                yield node.actions
+
+
+def _append_bridge_stage(draft: QuestDraft, raw: dict[str, Any]) -> None:
+    """Дописывает в конец квеста этап-связку для перехода к следующему."""
+    used = {stage.id for stage in draft.stages}
+    number = len(draft.stages) + 1
+    while f"s{number}" in used:
+        number += 1
+    title = _text(raw.get("bridge_title")) or "Подготовить снаряжение"
+    descr = _text(raw.get("bridge_descr"))
+    target = _text(raw.get("bridge_target_alias"))
+    draft.stages.append(
+        StageDraft(
+            id=f"s{number}",
+            title_ru=title,
+            title_en=title,
+            descr_ru=descr,
+            descr_en=descr,
+            target_alias=target,
+        )
+    )
+
+
+def _suppress_early_complete(draft: QuestDraft, refs: set[str]) -> None:
+    """Убирает ранний CompleteTask текущего квеста из всех его действий."""
+    for actions in _iter_action_lists(draft):
+        kept: list[dict[str, Any]] = []
+        for raw in actions:
+            if isinstance(raw, dict) and _text(raw.get("type")) == "complete_task":
+                task = _text(raw.get("task_id"))
+                if not task or task in refs:
+                    continue
+            kept.append(raw)
+        actions[:] = kept
+
+
+def _inject_chain_into_take(
+    draft: QuestDraft,
+    target_id: str,
+    infos: list[str],
+    completes: list[str],
+) -> None:
+    """Готовит диалог взятия целевого квеста: HasInfo и CompleteTask."""
+    roots = list(draft.take_dialog.phrases)
+    if not roots:
+        return
+    root = roots[0]
+    for info in infos:
+        if info and not any(
+            _text(item.get("type")) == "has_info"
+            and _text(item.get("info")) == info
+            for item in root.conditions
+            if isinstance(item, dict)
+        ):
+            root.conditions.append({"type": "has_info", "info": info})
+
+    if not completes:
+        return
+    target_refs = {_text(draft.id), _text(target_id), ""}
+    nodes = [node for start in roots for node in start.walk()]
+    inserted = False
+    for node in nodes:
+        gives_task = any(
+            _text(item.get("type")) == "give_task"
+            and _text(item.get("task_id")) in target_refs
+            for item in node.actions
+            if isinstance(item, dict)
+        )
+        if not gives_task:
+            continue
+        for task_id in completes:
+            if not any(
+                _text(item.get("type")) == "complete_task"
+                and _text(item.get("task_id")) == task_id
+                for item in node.actions
+                if isinstance(item, dict)
+            ):
+                node.actions.append(
+                    {"type": "complete_task", "task_id": task_id}
+                )
+        inserted = True
+    if not inserted:
+        for task_id in completes:
+            if not any(
+                _text(item.get("type")) == "complete_task"
+                and _text(item.get("task_id")) == task_id
+                for item in root.actions
+                if isinstance(item, dict)
+            ):
+                root.actions.append(
+                    {"type": "complete_task", "task_id": task_id}
+                )
 
 
 # ---------------------------------------------------------------------------
@@ -732,14 +851,74 @@ def build_mod_project(workspace: WorkspaceProject) -> ModProject:
     used_quest_ids: set[str] = set()
     used_dialog_ids: set[str] = set()
 
-    source_quests = list(workspace.quests) or [make_default_quest()]
-
+    source_quests = copy.deepcopy(
+        list(workspace.quests) or [make_default_quest()]
+    )
+    final_quest_ids: list[str] = []
     for index, draft in enumerate(source_quests, start=1):
-        quest_id = _unique(
-            make_identifier(draft.id, fallback=f"quest_{index}"),
-            used_quest_ids,
-            f"quest_{index}",
+        final_quest_ids.append(
+            _unique(
+                make_identifier(draft.id, fallback=f"quest_{index}"),
+                used_quest_ids,
+                f"quest_{index}",
+            )
         )
+
+    index_by_ref: dict[str, int] = {}
+    for index, (draft, quest_id) in enumerate(
+        zip(source_quests, final_quest_ids)
+    ):
+        for ref in (_text(draft.id), quest_id):
+            if ref:
+                index_by_ref.setdefault(ref, index)
+
+    suppressed: set[int] = set()
+    chain_targets: dict[int, dict[str, list[str]]] = {}
+    for index, draft in enumerate(source_quests):
+        for actions in _iter_action_lists(draft):
+            for raw in list(actions):
+                if not isinstance(raw, dict):
+                    continue
+                if _text(raw.get("type")) != "start_next_quest":
+                    continue
+                target_ref = _text(raw.get("target_quest_id"))
+                target_index = index_by_ref.get(target_ref)
+                if target_index is None or target_index == index:
+                    continue
+                entry = chain_targets.setdefault(
+                    target_index, {"infos": [], "completes": []}
+                )
+                bridge = bool(raw.get("add_bridge_stage"))
+                if bridge:
+                    suppressed.add(index)
+                    info = f"{final_quest_ids[index]}_bridge_ready"
+                    _append_bridge_stage(draft, raw)
+                    current_id = final_quest_ids[index]
+                    if current_id not in entry["completes"]:
+                        entry["completes"].append(current_id)
+                else:
+                    info = (
+                        _text(draft.complete_info)
+                        or f"{final_quest_ids[index]}_done"
+                    )
+                if info and info not in entry["infos"]:
+                    entry["infos"].append(info)
+
+    for index in suppressed:
+        draft = source_quests[index]
+        _suppress_early_complete(
+            draft, {_text(draft.id), final_quest_ids[index]}
+        )
+    for index, entry in chain_targets.items():
+        _inject_chain_into_take(
+            source_quests[index],
+            final_quest_ids[index],
+            entry["infos"],
+            entry["completes"],
+        )
+
+    for index, draft in enumerate(source_quests):
+        quest_id = final_quest_ids[index]
         quest, quest_dialogs, quest_squads = _build_quest(
             draft, quest_id, used_dialog_ids
         )

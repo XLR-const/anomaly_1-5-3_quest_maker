@@ -199,6 +199,88 @@ class PaletteComboBox(QComboBox):
     #: Удобный псевдоним для внешних интеграций.
     value = get_value
 
+
+class QuestComboBox(QComboBox):
+    """Редактируемое меню квестов проекта в формате ``Название (quest_id)``."""
+
+    def __init__(
+        self,
+        workspace: WorkspaceProject | None = None,
+        parent: QWidget | None = None,
+        value: str = "",
+        placeholder: str = "",
+    ) -> None:
+        super().__init__(parent)
+        self._workspace = workspace
+        self.setEditable(True)
+        self.setInsertPolicy(QComboBox.NoInsert)
+        self.setMinimumContentsLength(22)
+        self.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        if placeholder and self.lineEdit() is not None:
+            self.lineEdit().setPlaceholderText(placeholder)
+        self.refresh_items(keep_value=value)
+
+    def _entries(self) -> list[tuple[str, str]]:
+        """Возвращает пары ``(подпись, quest_id)`` без дублей."""
+        if self._workspace is None:
+            return []
+        entries: list[tuple[str, str]] = []
+        seen: set[str] = set()
+        for quest in self._workspace.quests:
+            quest_id = str(getattr(quest, "id", "") or "").strip()
+            if not quest_id or quest_id in seen:
+                continue
+            title = str(getattr(quest, "title_ru", "") or "").strip()
+            label = title or quest_id
+            entries.append((f"{label} ({quest_id})", quest_id))
+            seen.add(quest_id)
+        return entries
+
+    def refresh_items(self, keep_value: str | None = None) -> None:
+        """Перечитывает список квестов, сохраняя текущее значение."""
+        target = _clean_id(self.currentText()) if keep_value is None else str(
+            keep_value or ""
+        ).strip()
+        blocker = QSignalBlocker(self)
+        try:
+            self.clear()
+            for text, quest_id in self._entries():
+                self.addItem(text, quest_id)
+            index = self.findData(target) if target else -1
+            if index >= 0:
+                self.setCurrentIndex(index)
+            else:
+                self.setCurrentIndex(-1)
+                self.setEditText(target)
+        finally:
+            del blocker
+
+    def get_value(self) -> str:
+        """Возвращает чистый ID выбранного квеста."""
+        index = self.currentIndex()
+        if index >= 0 and self.itemText(index) == self.currentText():
+            data = self.currentData()
+            if data is not None and str(data).strip():
+                return str(data).strip()
+        return _clean_id(self.currentText())
+
+    def set_workspace(self, workspace: WorkspaceProject | None) -> None:
+        """Подключает новую рабочую зону и перечитывает квесты."""
+        self._workspace = workspace
+        self.refresh_items()
+
+    def set_value(self, value: str) -> None:
+        """Выбирает квест по ID или вводит значение вручную."""
+        target = str(value or "").strip()
+        index = self.findData(target) if target else -1
+        if index >= 0:
+            self.setCurrentIndex(index)
+        else:
+            self.setCurrentIndex(-1)
+            self.setEditText(target)
+
+    value = get_value
+
 # (человекочитаемая подпись, type из API)
 CONDITION_TYPES: list[tuple[str, str]] = [
     ("Есть инфопоршень", "has_info"),
@@ -213,6 +295,7 @@ CONDITION_TYPES: list[tuple[str, str]] = [
 ACTION_TYPES: list[tuple[str, str]] = [
     ("Запустить квест", "give_task"),
     ("Завершить квест", "complete_task"),
+    ("Открыть следующий квест", "start_next_quest"),
     ("Включить поршень", "give_info"),
     ("Убрать поршень", "remove_info"),
     ("Выдать предмет", "give_item"),
@@ -260,8 +343,20 @@ CONDITION_FIELDS: dict[str, list[FieldSpec]] = {
 }
 
 ACTION_FIELDS: dict[str, list[FieldSpec]] = {
-    "give_task": [],
+    "give_task": [("task_id", "Целевой квест", "quest", "")],
     "complete_task": [],
+    "start_next_quest": [
+        ("target_quest_id", "Целевой квест", "quest", ""),
+        (
+            "add_bridge_stage",
+            "Добавить промежуточный этап-связку в КПК",
+            "bool",
+            False,
+        ),
+        ("bridge_title", "Заголовок задачи в КПК", "text", ""),
+        ("bridge_descr", "Описание в КПК", "text", ""),
+        ("bridge_target_alias", "Метка на карте", "text", ""),
+    ],
     "give_info": [("info", "Имя поршня", "text", "")],
     "remove_info": [("info", "Имя поршня", "text", "")],
     "give_item": [
@@ -312,6 +407,7 @@ FIELD_COMPLETION_CATEGORIES: dict[tuple[str, str], tuple[str, ...]] = {
     ("warfare_capture", "smart_alias"): ("smarts",),
     ("warfare_capture", "enemy_squad_alias"): ("squads",),
     ("warfare_capture", "ally_squad_alias"): ("squads",),
+    ("start_next_quest", "bridge_target_alias"): ("all_targets",),
     ("give_info", "info"): ("info_portions",),
     ("remove_info", "info"): ("info_portions",),
     ("give_item", "item_alias"): ("items",),
@@ -352,6 +448,7 @@ class _RuleRowBase(QFrame):
         self._workspace = workspace
         self._task_id = str(task_id or "")
         self._editors: dict[str, QWidget] = {}
+        self._field_labels: dict[str, QLabel] = {}
         self._pages: dict[str, QWidget] = {}
         self._kinds: dict[str, str] = {}
         self._extra_data: dict[str, Any] = {}
@@ -395,7 +492,17 @@ class _RuleRowBase(QFrame):
                 completion = FIELD_COMPLETION_CATEGORIES.get(
                     (type_name, field_name)
                 )
-                if completion and kind == "text":
+                if kind == "quest":
+                    default_value = str(default or "").strip()
+                    if not default_value and type_name == "give_task":
+                        default_value = self._task_id
+                    editor = QuestComboBox(
+                        self._workspace,
+                        page,
+                        value=default_value,
+                        placeholder="Квест проекта",
+                    )
+                elif completion and kind == "text":
                     if len(completion) > 1:
                         category = (
                             "all_targets"
@@ -413,8 +520,10 @@ class _RuleRowBase(QFrame):
                     )
                 else:
                     editor = self._make_editor(kind, default, page)
-                self._editors[f"{type_name}.{field_name}"] = editor
-                self._kinds[f"{type_name}.{field_name}"] = kind
+                key = f"{type_name}.{field_name}"
+                self._editors[key] = editor
+                self._field_labels[key] = caption_label
+                self._kinds[key] = kind
                 page_layout.addWidget(caption_label)
                 page_layout.addWidget(editor, 1)
             page_layout.addStretch(1)
@@ -470,6 +579,27 @@ class _RuleRowBase(QFrame):
             self.stack.setCurrentWidget(page)
         enabled = bool(self._field_specs.get(type_name))
         self.stack.setVisible(enabled)
+        self._refresh_dynamic_visibility()
+
+    def _refresh_dynamic_visibility(self, *_args: Any) -> None:
+        """Скрывает поля связки, пока чекбокс промежуточного этапа выключен."""
+        if self.current_type() != "start_next_quest":
+            return
+        bridge_enabled = bool(
+            self._get_field("start_next_quest.add_bridge_stage")
+        )
+        for field_name in (
+            "bridge_title",
+            "bridge_descr",
+            "bridge_target_alias",
+        ):
+            key = f"start_next_quest.{field_name}"
+            label = self._field_labels.get(key)
+            editor = self._editors.get(key)
+            if label is not None:
+                label.setVisible(bridge_enabled)
+            if editor is not None:
+                editor.setVisible(bridge_enabled)
 
     def _on_type_changed(self, _index: int) -> None:
         self._apply_type()
@@ -484,13 +614,13 @@ class _RuleRowBase(QFrame):
         """Подключает к строке актуальную рабочую зону и палитру."""
         self._workspace = workspace
         for editor in self._editors.values():
-            if isinstance(editor, PaletteComboBox):
+            if isinstance(editor, (PaletteComboBox, QuestComboBox)):
                 editor.set_workspace(workspace)
 
     def refresh_combos(self) -> None:
-        """Перечитывает значения палитры, сохраняя выбранные ID."""
+        """Перечитывает значения палитры и квестов, сохраняя выбранные ID."""
         for editor in self._editors.values():
-            if isinstance(editor, PaletteComboBox):
+            if isinstance(editor, (PaletteComboBox, QuestComboBox)):
                 editor.refresh_items()
 
     def _connect_editors(self) -> None:
@@ -502,6 +632,9 @@ class _RuleRowBase(QFrame):
                 editor.valueChanged.connect(self._emit_changed)
             elif isinstance(editor, QComboBox):
                 editor.currentTextChanged.connect(self._emit_changed)
+                editor.currentIndexChanged.connect(
+                    self._refresh_dynamic_visibility
+                )
 
     def _emit_changed(self, *_args: Any) -> None:
         if not self._loading:
@@ -523,7 +656,7 @@ class _RuleRowBase(QFrame):
                 editor.setValue(int(value))
             except (TypeError, ValueError):
                 editor.setValue(0)
-        elif isinstance(editor, PaletteComboBox):
+        elif isinstance(editor, (PaletteComboBox, QuestComboBox)):
             editor.set_value(str(value or ""))
         elif isinstance(editor, QComboBox):
             target = value
@@ -545,7 +678,7 @@ class _RuleRowBase(QFrame):
             return editor.text().strip()
         if isinstance(editor, QSpinBox):
             return editor.value()
-        if isinstance(editor, PaletteComboBox):
+        if isinstance(editor, (PaletteComboBox, QuestComboBox)):
             return editor.get_value()
         if isinstance(editor, QComboBox):
             return editor.currentData()
@@ -589,7 +722,11 @@ class _RuleRowBase(QFrame):
             type_name, []
         ):
             result[field_name] = self._get_field(f"{type_name}.{field_name}")
-        if type_name in {"give_task", "complete_task"} and self._task_id:
+        if type_name == "give_task":
+            result["task_id"] = (
+                str(result.get("task_id") or "").strip() or self._task_id
+            )
+        elif type_name == "complete_task" and self._task_id:
             result["task_id"] = self._task_id
         return result
 
@@ -795,4 +932,5 @@ __all__ = [
     "ConditionRuleRow",
     "FIELD_COMPLETION_CATEGORIES",
     "PaletteComboBox",
+    "QuestComboBox",
 ]

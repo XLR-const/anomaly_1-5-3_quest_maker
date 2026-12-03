@@ -145,6 +145,17 @@ class SettingsForm(QWidget):
         self.story_check.setChecked(quest.is_storyline)
         self.warfare_check = QCheckBox("Только Warfare", card)
         self.warfare_check.setChecked(quest.requires_warfare)
+        self.complete_info_edit = PaletteComboBox(
+            "info_portions",
+            self._workspace,
+            card,
+            value=quest.effective_complete_info(),
+            placeholder="Поршень завершения квеста",
+        )
+        self.complete_info_edit.setToolTip(
+            "Инфопоршень, выдаваемый при завершении квеста."
+        )
+        self.complete_info_combo = self.complete_info_edit
 
         form.addRow("Название", self.title_edit)
         form.addRow("", self.title_en_field)
@@ -162,19 +173,15 @@ class SettingsForm(QWidget):
         form.addRow("", reward_hint)
         form.addRow("", self.story_check)
         form.addRow("", self.warfare_check)
+        form.addRow(
+            "Поршень завершения (complete_info)", self.complete_info_edit
+        )
         body.addLayout(form)
         root.addWidget(card)
 
-        # Цепочка сюжета: доступность после другого квеста и поршень завершения.
-        chain_card, chain_body = _make_card(
-            "Цепочка сюжета",
-            "Выберите, после какого квеста доступен этот квест. Условие "
-            "HasInfo автоматически добавляется в корневую реплику взятия.",
-        )
-        chain_form = QFormLayout()
-        chain_form.setSpacing(8)
-        chain_form.setFieldGrowthPolicy(QFormLayout.AllNonFixedFieldsGrow)
-        self.available_after_combo = QComboBox(chain_card)
+        # Совместимый скрытый селектор связки: отдельная карточка больше не
+        # показывается, но старые проекты и API продолжают работать.
+        self.available_after_combo = QComboBox(self)
         self.available_after_combo.addItem("Сразу с начала игры", "")
         self._quest_options: list[tuple[str, str]] = []
         for other in (self._workspace.quests if self._workspace else []):
@@ -186,43 +193,27 @@ class SettingsForm(QWidget):
             self._quest_options.append((other.id, other.effective_complete_info()))
         self.after_quest_combo = self.available_after_combo
         self._select_available_quest(quest.available_info)
-        self.complete_info_edit = PaletteComboBox(
-            "info_portions",
-            self._workspace,
-            chain_card,
-            value=quest.effective_complete_info(),
-            placeholder="Поршень завершения квеста",
-        )
-        self.complete_info_edit.setToolTip(
-            "Инфопоршень, выдаваемый при завершении квеста."
-        )
-        self.complete_info_combo = self.complete_info_edit
         self.available_after = self.available_after_combo
-        chain_form.addRow("Доступен после квеста", self.available_after_combo)
-        chain_form.addRow(
-            "Поршень завершения (complete_info)", self.complete_info_edit
-        )
-        chain_body.addLayout(chain_form)
-        root.addWidget(chain_card)
+        self.available_after_combo.hide()
 
         events_card, events_body = _make_card(
             "События при старте / завершении квеста",
             "Действия уровня квеста: старт, награда и провал/отмена.",
         )
         self.on_init_actions = ActionListWidget(
-            events_card, workspace=self._workspace
+            events_card, workspace=self._workspace, task_id=quest.id
         )
         self.on_init_actions.set_items(
             [dict(item) for item in quest.on_init_actions]
         )
         self.on_complete_actions = ActionListWidget(
-            events_card, workspace=self._workspace
+            events_card, workspace=self._workspace, task_id=quest.id
         )
         self.on_complete_actions.set_items(
             [dict(item) for item in quest.on_complete_actions]
         )
         self.on_fail_actions = ActionListWidget(
-            events_card, workspace=self._workspace
+            events_card, workspace=self._workspace, task_id=quest.id
         )
         self.on_fail_actions.set_items(
             [dict(item) for item in quest.on_fail_actions]
