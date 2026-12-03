@@ -2120,7 +2120,9 @@ class FreeDialogsTests(unittest.TestCase):
 
             self.assertIsInstance(condition, ConditionRuleRow)
             self.assertIsInstance(action, ActionRuleRow)
-            self.assertTrue(tree.editor_scroll.widgetResizable())
+            self.assertTrue(page.center_scroll.widgetResizable())
+            self.assertFalse(hasattr(tree, "editor_scroll"))
+            self.assertIs(tree.editor_card.parent(), tree)
             self.assertGreaterEqual(tree.conditions.height(), 30)
             self.assertGreaterEqual(tree.actions.height(), 30)
             self.assertGreaterEqual(tree.conditions.add_button.height(), 24)
@@ -2175,6 +2177,102 @@ class FreeDialogsTests(unittest.TestCase):
         self.assertEqual(len(quest.stages), 1)
         stage = quest.stages[0]
         self.assertFalse(stage.target_alias)
+
+    def test_side_task_once_ui_flow_saves_give_and_complete(self) -> None:
+        from aqm import CompleteTask, GiveMoney, GiveTask, TakeItem
+        from qt_studio.widgets.free_dialogs import FreeDialogsWidget
+
+        workspace = make_default_workspace("side_flow_mod")
+        workspace.add_to_palette("npcs", "esc_2_12_stalker_wolf", "Волк")
+        workspace.add_to_palette("items", "itm_pda_common", "ПДА")
+        widget = FreeDialogsWidget(workspace)
+        try:
+            dialog = widget.add_dialog()
+            widget.id_edit.setText("side_dialog")
+            widget.mode_combo.setCurrentIndex(
+                widget.mode_combo.findData("side_task_once")
+            )
+            widget.npc_edit.set_value("esc_2_12_stalker_wolf")
+            widget.task_title_edit.setText("Помощь Волку")
+            self.app.processEvents()
+
+            offer = PhraseNode(id="p_offer", speaker="npc", text_ru="Есть работа?")
+            agree = PhraseNode(id="p_agree", speaker="actor", text_ru="Да")
+            turnin = PhraseNode(id="p_turnin", speaker="actor", text_ru="Вот ПДА")
+            dialog.phrases = [offer, agree, turnin]
+            widget.tree.set_dialog(dialog)
+
+            widget.tree.tree.setCurrentItem(widget.tree.tree.topLevelItem(1))
+            self.app.processEvents()
+            give_row = widget.tree.actions.add_row({"type": "give_task"})
+            self.assertEqual(give_row.data()["task_id"], "side_dialog_task")
+
+            widget.tree.tree.setCurrentItem(widget.tree.tree.topLevelItem(2))
+            self.app.processEvents()
+            widget.tree.actions.add_row({"type": "complete_task"})
+            widget.tree.actions.add_row(
+                {
+                    "type": "take_item",
+                    "item_alias": "itm_pda_common",
+                    "count": 1,
+                }
+            )
+            widget.tree.actions.add_row({"type": "give_money", "amount": 500})
+            self.app.processEvents()
+        finally:
+            widget.deleteLater()
+
+        project = build_mod_project(workspace)
+        task_id = "side_dialog_task"
+        built = project.dialogs["side_dialog"]
+        actions = [
+            action
+            for phrase in built.phrases.values()
+            for action in phrase.actions
+        ]
+        self.assertTrue(
+            any(
+                isinstance(action, GiveTask) and action.task_id == task_id
+                for action in actions
+            )
+        )
+        self.assertTrue(
+            any(
+                isinstance(action, CompleteTask) and action.task_id == task_id
+                for action in actions
+            )
+        )
+        self.assertTrue(any(isinstance(action, TakeItem) for action in actions))
+        self.assertTrue(any(isinstance(action, GiveMoney) for action in actions))
+        quest = project.quests[task_id]
+        self.assertEqual(quest.npc_id, "esc_2_12_stalker_wolf")
+        self.assertEqual(quest.giver_npc_id, "esc_2_12_stalker_wolf")
+        self.assertEqual(quest.dialog_id, "side_dialog")
+
+        code = generate_python_code(workspace)
+        namespace: dict[str, object] = {}
+        exec(code, namespace)  # noqa: S102 - проверяем экспорт
+        exported = namespace["create_project"]()
+        exported_actions = [
+            action
+            for phrase in exported.dialogs["side_dialog"].phrases.values()
+            for action in phrase.actions
+        ]
+        self.assertTrue(
+            any(
+                isinstance(action, GiveTask) and action.task_id == task_id
+                for action in exported_actions
+            )
+        )
+        self.assertTrue(
+            any(
+                isinstance(action, CompleteTask) and action.task_id == task_id
+                for action in exported_actions
+            )
+        )
+        self.assertEqual(
+            exported.quests[task_id].npc_id, "esc_2_12_stalker_wolf"
+        )
 
     def test_free_dialog_widget_json_compile_and_import(self) -> None:
         from qt_studio.importer import import_python_script

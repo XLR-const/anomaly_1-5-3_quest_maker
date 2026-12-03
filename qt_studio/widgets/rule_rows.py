@@ -181,6 +181,11 @@ class PaletteComboBox(QComboBox):
                 return str(data).strip()
         return _clean_id(self.currentText())
 
+    def set_workspace(self, workspace: WorkspaceProject | None) -> None:
+        """Подключает новую рабочую зону и перечитывает палитру."""
+        self._workspace = workspace
+        self.refresh_items()
+
     def set_value(self, value: str) -> None:
         """Выбирает элемент по ID или вводит значение вручную."""
         target = str(value or "").strip()
@@ -337,6 +342,7 @@ class _RuleRowBase(QFrame):
         fields: dict[str, list[FieldSpec]],
         parent: QWidget | None = None,
         workspace: WorkspaceProject | None = None,
+        task_id: str = "",
     ) -> None:
         super().__init__(parent)
         self.setObjectName("ruleRow")
@@ -344,6 +350,7 @@ class _RuleRowBase(QFrame):
         self._types = types
         self._field_specs = fields
         self._workspace = workspace
+        self._task_id = str(task_id or "")
         self._editors: dict[str, QWidget] = {}
         self._pages: dict[str, QWidget] = {}
         self._kinds: dict[str, str] = {}
@@ -469,6 +476,23 @@ class _RuleRowBase(QFrame):
         if not self._loading:
             self.changed.emit()
 
+    def set_task_id(self, task_id: str) -> None:
+        """Запоминает контекстный ID задачи для GiveTask/CompleteTask."""
+        self._task_id = str(task_id or "")
+
+    def set_workspace(self, workspace: WorkspaceProject | None) -> None:
+        """Подключает к строке актуальную рабочую зону и палитру."""
+        self._workspace = workspace
+        for editor in self._editors.values():
+            if isinstance(editor, PaletteComboBox):
+                editor.set_workspace(workspace)
+
+    def refresh_combos(self) -> None:
+        """Перечитывает значения палитры, сохраняя выбранные ID."""
+        for editor in self._editors.values():
+            if isinstance(editor, PaletteComboBox):
+                editor.refresh_items()
+
     def _connect_editors(self) -> None:
         """Подключает сигналы всех редакторов к changed."""
         for editor in self._editors.values():
@@ -565,6 +589,8 @@ class _RuleRowBase(QFrame):
             type_name, []
         ):
             result[field_name] = self._get_field(f"{type_name}.{field_name}")
+        if type_name in {"give_task", "complete_task"} and self._task_id:
+            result["task_id"] = self._task_id
         return result
 
 
@@ -575,9 +601,14 @@ class ConditionRuleRow(_RuleRowBase):
         self,
         parent: QWidget | None = None,
         workspace: WorkspaceProject | None = None,
+        task_id: str = "",
     ) -> None:
         super().__init__(
-            CONDITION_TYPES, CONDITION_FIELDS, parent, workspace=workspace
+            CONDITION_TYPES,
+            CONDITION_FIELDS,
+            parent,
+            workspace=workspace,
+            task_id=task_id,
         )
         self._connect_editors()
 
@@ -589,9 +620,14 @@ class ActionRuleRow(_RuleRowBase):
         self,
         parent: QWidget | None = None,
         workspace: WorkspaceProject | None = None,
+        task_id: str = "",
     ) -> None:
         super().__init__(
-            ACTION_TYPES, ACTION_FIELDS, parent, workspace=workspace
+            ACTION_TYPES,
+            ACTION_FIELDS,
+            parent,
+            workspace=workspace,
+            task_id=task_id,
         )
         self._connect_editors()
 
@@ -607,10 +643,12 @@ class _RuleListBase(QWidget):
         add_label: str,
         parent: QWidget | None = None,
         workspace: WorkspaceProject | None = None,
+        task_id: str = "",
     ) -> None:
         super().__init__(parent)
         self._row_factory = row_factory
         self._workspace = workspace
+        self._task_id = str(task_id or "")
         self._rows: list[_RuleRowBase] = []
         self._loading = False
 
@@ -637,6 +675,23 @@ class _RuleListBase(QWidget):
         """Прячет пустую рамку списка, пока в ней нет строк."""
         self.rows_container.setVisible(bool(self._rows))
 
+    def set_task_id(self, task_id: str) -> None:
+        """Синхронизирует контекст задачи во всех строках списка."""
+        self._task_id = str(task_id or "")
+        for row in self._rows:
+            row.set_task_id(self._task_id)
+
+    def set_workspace(self, workspace: WorkspaceProject | None) -> None:
+        """Подключает новую рабочую зону ко всем строкам списка."""
+        self._workspace = workspace
+        for row in self._rows:
+            row.set_workspace(workspace)
+
+    def refresh_combos(self) -> None:
+        """Перечитывает палитру во всех строках списка."""
+        for row in self._rows:
+            row.refresh_combos()
+
     def _clear_rows(self) -> None:
         for row in self._rows:
             self.rows_layout.removeWidget(row)
@@ -647,7 +702,9 @@ class _RuleListBase(QWidget):
 
     def add_row(self, data: dict[str, Any] | None = None, emit: bool = True):
         """Добавляет строку; при ``emit=False`` сигнал не испускается."""
-        row = self._row_factory(self, workspace=self._workspace)
+        row = self._row_factory(
+            self, workspace=self._workspace, task_id=self._task_id
+        )
         row.set_data(data or {})
         row.changed.connect(self._on_row_changed)
         row.remove_requested.connect(self._remove_row)
@@ -697,12 +754,14 @@ class ConditionListWidget(_RuleListBase):
         self,
         parent: QWidget | None = None,
         workspace: WorkspaceProject | None = None,
+        task_id: str = "",
     ) -> None:
         super().__init__(
             ConditionRuleRow,
             "+ Условие",
             parent,
             workspace=workspace,
+            task_id=task_id,
         )
 
 
@@ -713,12 +772,14 @@ class ActionListWidget(_RuleListBase):
         self,
         parent: QWidget | None = None,
         workspace: WorkspaceProject | None = None,
+        task_id: str = "",
     ) -> None:
         super().__init__(
             ActionRuleRow,
             "+ Действие",
             parent,
             workspace=workspace,
+            task_id=task_id,
         )
 
 

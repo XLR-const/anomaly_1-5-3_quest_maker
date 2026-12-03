@@ -12,7 +12,6 @@ from PySide6.QtWidgets import (
     QLayout,
     QPlainTextEdit,
     QPushButton,
-    QScrollArea,
     QSizePolicy,
     QTreeWidget,
     QTreeWidgetItem,
@@ -43,9 +42,11 @@ class PhraseTreeWidget(QWidget):
         self,
         parent: QWidget | None = None,
         workspace: WorkspaceProject | None = None,
+        task_id: str = "",
     ) -> None:
         super().__init__(parent)
         self._workspace = workspace
+        self._task_id = str(task_id or "")
         self._phrases: list[PhraseNode] = []
         self._loading = False
         self._selected: PhraseNode | None = None
@@ -121,10 +122,10 @@ class PhraseTreeWidget(QWidget):
         editor_layout.addWidget(self.text_en_field)
 
         self.conditions = ConditionListWidget(
-            editor_card, workspace=self._workspace
+            editor_card, workspace=self._workspace, task_id=self._task_id
         )
         self.actions = ActionListWidget(
-            editor_card, workspace=self._workspace
+            editor_card, workspace=self._workspace, task_id=self._task_id
         )
         for rules in (self.conditions, self.actions):
             rules.setSizePolicy(
@@ -138,18 +139,9 @@ class PhraseTreeWidget(QWidget):
         editor_layout.addWidget(self._section("Условия показа", self.conditions))
         editor_layout.addWidget(self._section("Действия при выборе", self.actions))
 
-        self.editor_scroll = QScrollArea(self)
-        self.editor_scroll.setObjectName("phraseEditorScroll")
-        self.editor_scroll.setWidgetResizable(True)
-        self.editor_scroll.setFrameShape(QFrame.NoFrame)
-        self.editor_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        self.editor_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
-        self.editor_scroll.setMinimumHeight(260)
-        self.editor_scroll.setSizePolicy(
-            QSizePolicy.Preferred, QSizePolicy.Expanding
-        )
-        self.editor_scroll.setWidget(editor_card)
-        root.addWidget(self.editor_scroll, 1)
+        # Внешний скролл находится в FreeDialogsWidget: карточка редактора
+        # растёт по вертикали вместе со строками условий и действий.
+        root.addWidget(editor_card, 1)
 
         self.player_button.clicked.connect(self.add_player_phrase)
         self.npc_button.clicked.connect(self.add_npc_phrase)
@@ -197,8 +189,24 @@ class PhraseTreeWidget(QWidget):
         if layout is not None:
             layout.activate()
         self.editor_card.updateGeometry()
-        self.editor_scroll.widget().updateGeometry()
         self.updateGeometry()
+
+    def set_task_id(self, task_id: str) -> None:
+        """Синхронизирует контекстный ID задачи во всех строках действий."""
+        self._task_id = str(task_id or "")
+        for rules in (self.conditions, self.actions):
+            rules.set_task_id(self._task_id)
+
+    def set_workspace(self, workspace: WorkspaceProject | None) -> None:
+        """Подключает актуальную рабочую зону к вложенным редакторам."""
+        self._workspace = workspace
+        for rules in (self.conditions, self.actions):
+            rules.set_workspace(workspace)
+
+    def refresh_combos(self) -> None:
+        """Перечитывает палитру во всех выпадающих меню дерева реплик."""
+        for rules in (self.conditions, self.actions):
+            rules.refresh_combos()
 
     # ------------------------------------------------------------------
     # Данные

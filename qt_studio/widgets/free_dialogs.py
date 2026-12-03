@@ -137,7 +137,26 @@ class FreeDialogsWidget(QWidget):
 
         self.right_panel = RightStudioPanel(self.workspace, self.right_holder)
         self.right_panel.setMinimumWidth(300)
+        palette_signal = getattr(self.right_panel, "palette_changed", None)
+        if palette_signal is not None:
+            palette_signal.connect(self.refresh_combos)
         layout.addWidget(self.right_panel)
+
+    def _task_context(self) -> str:
+        """Контекстный ID побочной задачи текущего диалога."""
+        if self._current is None:
+            return ""
+        mode = str(getattr(self._current, "mode", "repeatable") or "repeatable")
+        if mode not in TASK_MODES:
+            return ""
+        return f"{self._current.id}_task"
+
+    def refresh_combos(self, *_args) -> None:
+        """Перечитывает палитру во всех полях свободных диалогов."""
+        self.npc_edit.refresh_items()
+        self.task_target_edit.refresh_items()
+        self.conditions.refresh_combos()
+        self.tree.refresh_combos()
 
     # ------------------------------------------------------------------
     # Левая колонка
@@ -234,11 +253,13 @@ class FreeDialogsWidget(QWidget):
         self.task_descr_edit.setMaximumHeight(90)
         self.task_descr_edit.textChanged.connect(self._on_task_changed)
         task_form.addRow("Описание задачи", self.task_descr_edit)
-        self.task_target_edit = QLineEdit(self.task_box)
-        self.task_target_edit.setPlaceholderText(
-            "Необязательная метка на карте (пусто — без метки)"
+        self.task_target_edit = PaletteComboBox(
+            "smarts",
+            self.workspace,
+            self.task_box,
+            placeholder="Необязательная метка на карте (пусто — без метки)",
         )
-        self.task_target_edit.textChanged.connect(self._on_task_changed)
+        self.task_target_edit.currentTextChanged.connect(self._on_task_changed)
         task_form.addRow("Цель/метка", self.task_target_edit)
         self.task_box.setVisible(False)
         settings_layout.addWidget(self.task_box)
@@ -261,7 +282,11 @@ class FreeDialogsWidget(QWidget):
         tree_heading = QLabel("Дерево реплик", tree_card)
         tree_heading.setObjectName("cardTitle")
         tree_layout.addWidget(tree_heading)
-        self.tree = PhraseTreeWidget(tree_card, workspace=self.workspace)
+        self.tree = PhraseTreeWidget(
+            tree_card,
+            workspace=self.workspace,
+            task_id=self._task_context(),
+        )
         self.tree.setSizePolicy(
             QSizePolicy.Expanding, QSizePolicy.MinimumExpanding
         )
@@ -289,6 +314,10 @@ class FreeDialogsWidget(QWidget):
         """Подключает новую рабочую зону."""
         self.workspace = workspace
         self._current = None
+        self.npc_edit.set_workspace(workspace)
+        self.task_target_edit.set_workspace(workspace)
+        self.conditions.set_workspace(workspace)
+        self.tree.set_workspace(workspace)
         self._install_right_panel()
         self.refresh()
 
@@ -333,8 +362,9 @@ class FreeDialogsWidget(QWidget):
                 self.mode_combo.setCurrentIndex(0)
                 self.task_title_edit.clear()
                 self.task_descr_edit.clear()
-                self.task_target_edit.clear()
+                self.task_target_edit.set_value("")
                 self.task_box.setVisible(False)
+                self.tree.set_task_id("")
             finally:
                 self._loading = False
             self.center_stack.setCurrentWidget(self.placeholder)
@@ -356,10 +386,11 @@ class FreeDialogsWidget(QWidget):
             )
             self.task_title_edit.setText(dialog.task_title_ru)
             self.task_descr_edit.setPlainText(dialog.task_descr_ru)
-            self.task_target_edit.setText(dialog.task_target_alias)
+            self.task_target_edit.set_value(dialog.task_target_alias)
             self.task_box.setVisible(
                 (dialog.mode or "repeatable") in TASK_MODES
             )
+            self.tree.set_task_id(self._task_context())
             self.tree.set_dialog(dialog)
         finally:
             self._loading = False
@@ -379,6 +410,7 @@ class FreeDialogsWidget(QWidget):
         if not value:
             return
         self._current.id = value
+        self.tree.set_task_id(self._task_context())
         self._refresh_row_label()
         self.changed.emit()
 
@@ -388,6 +420,7 @@ class FreeDialogsWidget(QWidget):
         mode = str(self.mode_combo.currentData() or "repeatable")
         self._current.mode = mode
         self.task_box.setVisible(mode in TASK_MODES)
+        self.tree.set_task_id(self._task_context())
         self.changed.emit()
 
     def _on_task_changed(self) -> None:
@@ -395,13 +428,13 @@ class FreeDialogsWidget(QWidget):
             return
         self._current.task_title_ru = self.task_title_edit.text().strip()
         self._current.task_descr_ru = self.task_descr_edit.toPlainText().strip()
-        self._current.task_target_alias = self.task_target_edit.text().strip()
+        self._current.task_target_alias = self.task_target_edit.get_value()
         self.changed.emit()
 
     def _on_npc_changed(self, text: str) -> None:
         if self._loading or self._current is None:
             return
-        self._current.npc_id = str(text or "").strip()
+        self._current.npc_id = self.npc_edit.get_value()
         self._refresh_row_label()
         self.changed.emit()
 

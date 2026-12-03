@@ -162,9 +162,11 @@ def _action_from_dict(
     kind = _text(raw.get("type"))
     try:
         if kind == "give_task":
-            return GiveTask(task_id=quest_id, **_extras(raw, "task_id"))
+            task = _text(raw.get("task_id")) or quest_id
+            return GiveTask(task_id=task, **_extras(raw, "task_id"))
         if kind == "complete_task":
-            return CompleteTask(task_id=quest_id, **_extras(raw, "task_id"))
+            task = _text(raw.get("task_id")) or quest_id
+            return CompleteTask(task_id=task, **_extras(raw, "task_id"))
 
         if kind == "give_info":
             info = _text(raw.get("info"))
@@ -334,6 +336,9 @@ def _build_dialog(
     numbers: dict[int, int] = {id(node): index for index, node in enumerate(ordered)}
 
     mode = _text(getattr(draft, "mode", "repeatable"))
+    # Действия реплик свободного диалога должны ссылаться на его задачу,
+    # а не на первый квест рабочей зоны.
+    action_task_id = task_id or quest_id or ""
     done_info = (
         f"{_text(draft.id) or dialog_id}_done"
         if mode == "one_time"
@@ -376,7 +381,7 @@ def _build_dialog(
             text_en=_text(node.text_en) or node.text_ru,
             next_phrases=next_ids,
             preconditions=_conditions(node.conditions),
-            actions=_actions(node_actions, quest_id),
+            actions=_actions(node_actions, action_task_id),
         )
 
     return Dialog(

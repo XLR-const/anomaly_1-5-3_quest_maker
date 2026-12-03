@@ -214,8 +214,11 @@ class QuestEditor(QWidget):
         return panel
 
     def _on_palette_changed(self) -> None:
-        """Палитра изменилась — обновляем активные меню без пересборки формы."""
+        """Палитра изменилась — обновляем активные меню и свободные диалоги."""
         self.hub.refresh()
+        page = getattr(self, "free_dialogs_page", None)
+        if page is not None:
+            page.refresh_combos()
         self.changed.emit()
 
     def reset_splitter(self) -> None:
