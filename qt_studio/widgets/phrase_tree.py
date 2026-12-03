@@ -9,8 +9,10 @@ from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QLabel,
+    QLayout,
     QPlainTextEdit,
     QPushButton,
+    QScrollArea,
     QSizePolicy,
     QTreeWidget,
     QTreeWidgetItem,
@@ -80,15 +82,23 @@ class PhraseTreeWidget(QWidget):
         self.tree.setHeaderHidden(True)
         self.tree.setIndentation(22)
         self.tree.setMinimumHeight(200)
+        self.tree.setSizePolicy(
+            QSizePolicy.MinimumExpanding, QSizePolicy.MinimumExpanding
+        )
         self.tree.setAlternatingRowColors(False)
         root.addWidget(self.tree, 2)
 
         editor_card = QFrame(self)
         editor_card.setObjectName("innerCard")
         editor_layout = QVBoxLayout(editor_card)
-        editor_layout.setContentsMargins(10, 9, 10, 10)
+        editor_layout.setContentsMargins(10, 9, 10, 24)
         editor_layout.setSpacing(6)
+        editor_layout.setSizeConstraint(QLayout.SetMinimumSize)
         editor_card.setMinimumHeight(300)
+        editor_card.setSizePolicy(
+            QSizePolicy.Preferred, QSizePolicy.MinimumExpanding
+        )
+        self.editor_card = editor_card
 
         caption = QLabel("Текст реплики (RUS)", editor_card)
         caption.setObjectName("fieldCaption")
@@ -96,6 +106,9 @@ class PhraseTreeWidget(QWidget):
         self.text_edit = QPlainTextEdit(editor_card)
         self.text_edit.setPlaceholderText("Введите реплику...")
         self.text_edit.setMinimumHeight(110)
+        self.text_edit.setSizePolicy(
+            QSizePolicy.Expanding, QSizePolicy.MinimumExpanding
+        )
         editor_layout.addWidget(self.text_edit)
 
         self.text_en_field = EngTextField(
@@ -113,9 +126,30 @@ class PhraseTreeWidget(QWidget):
         self.actions = ActionListWidget(
             editor_card, workspace=self._workspace
         )
+        for rules in (self.conditions, self.actions):
+            rules.setSizePolicy(
+                QSizePolicy.Preferred, QSizePolicy.Minimum
+            )
+            rules.add_button.setSizePolicy(
+                QSizePolicy.Fixed, QSizePolicy.Fixed
+            )
+            rules.add_button.setMinimumHeight(28)
+            rules.changed.connect(self._apply_rule_sizing)
         editor_layout.addWidget(self._section("Условия показа", self.conditions))
         editor_layout.addWidget(self._section("Действия при выборе", self.actions))
-        root.addWidget(editor_card, 1)
+
+        self.editor_scroll = QScrollArea(self)
+        self.editor_scroll.setObjectName("phraseEditorScroll")
+        self.editor_scroll.setWidgetResizable(True)
+        self.editor_scroll.setFrameShape(QFrame.NoFrame)
+        self.editor_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.editor_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+        self.editor_scroll.setMinimumHeight(260)
+        self.editor_scroll.setSizePolicy(
+            QSizePolicy.Preferred, QSizePolicy.Expanding
+        )
+        self.editor_scroll.setWidget(editor_card)
+        root.addWidget(self.editor_scroll, 1)
 
         self.player_button.clicked.connect(self.add_player_phrase)
         self.npc_button.clicked.connect(self.add_npc_phrase)
@@ -141,6 +175,30 @@ class PhraseTreeWidget(QWidget):
         layout.addWidget(label)
         layout.addWidget(widget)
         return frame
+
+    def _apply_rule_sizing(self) -> None:
+        """Не даёт строкам условий/действий сжиматься по вертикали."""
+        for rules in (self.conditions, self.actions):
+            rules.setSizePolicy(
+                QSizePolicy.Preferred, QSizePolicy.Minimum
+            )
+            rules.add_button.setSizePolicy(
+                QSizePolicy.Fixed, QSizePolicy.Fixed
+            )
+            for index in range(rules.rows_layout.count()):
+                item = rules.rows_layout.itemAt(index)
+                row = item.widget() if item is not None else None
+                if row is not None:
+                    row.setSizePolicy(
+                        QSizePolicy.Preferred, QSizePolicy.Fixed
+                    )
+            rules.updateGeometry()
+        layout = self.editor_card.layout()
+        if layout is not None:
+            layout.activate()
+        self.editor_card.updateGeometry()
+        self.editor_scroll.widget().updateGeometry()
+        self.updateGeometry()
 
     # ------------------------------------------------------------------
     # Данные
@@ -234,6 +292,7 @@ class PhraseTreeWidget(QWidget):
             self.conditions.set_items([dict(item) for item in node.conditions])
             self.actions.set_items([dict(item) for item in node.actions])
         self._loading = False
+        self._apply_rule_sizing()
         self._update_selection_actions()
 
     def _update_selection_actions(self) -> None:

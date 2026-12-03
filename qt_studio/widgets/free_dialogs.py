@@ -262,11 +262,24 @@ class FreeDialogsWidget(QWidget):
         tree_heading.setObjectName("cardTitle")
         tree_layout.addWidget(tree_heading)
         self.tree = PhraseTreeWidget(tree_card, workspace=self.workspace)
+        self.tree.setSizePolicy(
+            QSizePolicy.Expanding, QSizePolicy.MinimumExpanding
+        )
+        self.tree.changed.connect(self._refresh_tree_layout)
         self.tree.changed.connect(self.changed)
-        tree_layout.addWidget(self.tree)
+        tree_layout.addWidget(self.tree, 1)
         layout.addWidget(tree_card)
         layout.addStretch(1)
         return panel
+
+    def _refresh_tree_layout(self) -> None:
+        """Пересчитывает высоту дерева после добавления условий/действий."""
+        self.tree.adjustSize()
+        self.tree.updateGeometry()
+        content = self.center_scroll.widget()
+        if content is not None:
+            content.adjustSize()
+            content.updateGeometry()
 
     # ------------------------------------------------------------------
     # Данные

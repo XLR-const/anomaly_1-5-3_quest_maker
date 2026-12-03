@@ -2090,6 +2090,50 @@ class FreeDialogsTests(unittest.TestCase):
         finally:
             widget.deleteLater()
 
+    def test_phrase_editor_actions_stay_visible_and_unsquashed(self) -> None:
+        from qt_studio.app import MainWindow
+        from qt_studio.widgets.rule_rows import ActionRuleRow, ConditionRuleRow
+
+        window = MainWindow()
+        try:
+            window.resize(1200, 800)
+            window.show()
+            window._switch_mode("free_dialogs")
+            self.app.processEvents()
+            page = window.free_dialogs_page
+            page.add_dialog()
+            self.app.processEvents()
+            tree = page.tree
+            tree.tree.setCurrentItem(tree.tree.topLevelItem(0))
+            self.app.processEvents()
+            self.assertTrue(tree.conditions.rows_container.isHidden())
+            self.assertTrue(tree.actions.rows_container.isHidden())
+            self.assertGreaterEqual(tree.conditions.add_button.height(), 24)
+            self.assertGreaterEqual(tree.actions.add_button.height(), 24)
+            condition = tree.conditions.add_row(
+                {"type": "has_info", "info": "phrase_rule_ready"}
+            )
+            action = tree.actions.add_row(
+                {"type": "give_info", "info": "phrase_action_done"}
+            )
+            self.app.processEvents()
+
+            self.assertIsInstance(condition, ConditionRuleRow)
+            self.assertIsInstance(action, ActionRuleRow)
+            self.assertTrue(tree.editor_scroll.widgetResizable())
+            self.assertGreaterEqual(tree.conditions.height(), 30)
+            self.assertGreaterEqual(tree.actions.height(), 30)
+            self.assertGreaterEqual(tree.conditions.add_button.height(), 24)
+            self.assertGreaterEqual(tree.actions.add_button.height(), 24)
+            self.assertGreaterEqual(condition.height(), 24)
+            self.assertGreaterEqual(action.height(), 24)
+            self.assertFalse(tree.conditions.rows_container.isHidden())
+            self.assertFalse(tree.actions.rows_container.isHidden())
+        finally:
+            window.is_dirty = False
+            window.close()
+            window.deleteLater()
+
     def test_one_time_free_dialog_adds_done_info(self) -> None:
         workspace = make_default_workspace("one_time_mod")
         dialog = workspace.add_free_dialog()

@@ -340,6 +340,7 @@ class _RuleRowBase(QFrame):
     ) -> None:
         super().__init__(parent)
         self.setObjectName("ruleRow")
+        self.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)
         self._types = types
         self._field_specs = fields
         self._workspace = workspace
@@ -616,15 +617,25 @@ class _RuleListBase(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(5)
-        self.rows_layout = QVBoxLayout()
+        self.rows_container = QWidget(self)
+        self.rows_layout = QVBoxLayout(self.rows_container)
         self.rows_layout.setContentsMargins(0, 0, 0, 0)
         self.rows_layout.setSpacing(5)
-        layout.addLayout(self.rows_layout)
+        self.rows_container.setVisible(False)
+        layout.addWidget(self.rows_container)
 
         self.add_button = QPushButton(add_label, self)
         self.add_button.setObjectName("secondaryButton")
+        self.add_button.setSizePolicy(
+            QSizePolicy.Preferred, QSizePolicy.Fixed
+        )
+        self.add_button.setMinimumHeight(30)
         layout.addWidget(self.add_button, 0, Qt.AlignLeft)
         self.add_button.clicked.connect(lambda: self.add_row({}))
+
+    def _sync_rows_visibility(self) -> None:
+        """Прячет пустую рамку списка, пока в ней нет строк."""
+        self.rows_container.setVisible(bool(self._rows))
 
     def _clear_rows(self) -> None:
         for row in self._rows:
@@ -632,6 +643,7 @@ class _RuleListBase(QWidget):
             row.setParent(None)
             row.deleteLater()
         self._rows.clear()
+        self._sync_rows_visibility()
 
     def add_row(self, data: dict[str, Any] | None = None, emit: bool = True):
         """Добавляет строку; при ``emit=False`` сигнал не испускается."""
@@ -641,6 +653,7 @@ class _RuleListBase(QWidget):
         row.remove_requested.connect(self._remove_row)
         self.rows_layout.addWidget(row)
         self._rows.append(row)
+        self._sync_rows_visibility()
         if emit and not self._loading:
             self.changed.emit()
         return row
@@ -652,6 +665,7 @@ class _RuleListBase(QWidget):
         self.rows_layout.removeWidget(row)
         row.setParent(None)
         row.deleteLater()
+        self._sync_rows_visibility()
         if not self._loading:
             self.changed.emit()
 
