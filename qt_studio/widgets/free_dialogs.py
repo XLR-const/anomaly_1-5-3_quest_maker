@@ -4,14 +4,19 @@ from __future__ import annotations
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
+    QComboBox,
     QFormLayout,
     QFrame,
     QHBoxLayout,
     QLabel,
+    QLineEdit,
     QListWidget,
+    QPlainTextEdit,
     QPushButton,
+    QScrollArea,
     QSizePolicy,
     QSplitter,
+    QStackedWidget,
     QVBoxLayout,
     QWidget,
 )
@@ -19,6 +24,22 @@ from PySide6.QtWidgets import (
 from qt_studio.models import DialogDraft, WorkspaceProject
 from qt_studio.widgets.phrase_tree import PhraseTreeWidget
 from qt_studio.widgets.rule_rows import ConditionListWidget, PaletteComboBox
+
+DIALOG_MODES = (
+    ("repeatable", "Многоразовый диалог без КПК"),
+    ("one_time", "Одноразовый диалог без КПК"),
+    ("side_task_once", "Одноразовое побочное задание в КПК"),
+    ("side_task_repeatable", "Повторяемое побочное задание в КПК"),
+)
+
+TASK_MODES = {"side_task_once", "side_task_repeatable"}
+
+HINT_TEXT = (
+    "Здесь создаются разговоры о лоре, торговля/обмен и лёгкие побочные "
+    "активности (поиск предметов, заказы торговцев — с записью в КПК или "
+    "без неё). Для больших сюжетных глав с цепочкой этапов используйте "
+    "вкладку \"Квесты\"."
+)
 
 
 class FreeDialogsWidget(QWidget):
@@ -35,6 +56,7 @@ class FreeDialogsWidget(QWidget):
         self.workspace = workspace
         self._loading = False
         self._current: DialogDraft | None = None
+        self.right_panel = None
 
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 6, 0, 0)
@@ -47,16 +69,75 @@ class FreeDialogsWidget(QWidget):
         title.setObjectName("cardTitle")
         root.addWidget(title)
 
-        splitter = QSplitter(Qt.Horizontal, self)
-        splitter.setChildrenCollapsible(False)
-        root.addWidget(splitter, 1)
+        hint = QLabel(HINT_TEXT, self)
+        hint.setObjectName("mutedLabel")
+        hint.setWordWrap(True)
+        root.addWidget(hint)
 
-        splitter.addWidget(self._build_left())
-        splitter.addWidget(self._build_center())
-        splitter.setStretchFactor(0, 0)
-        splitter.setStretchFactor(1, 1)
+        self.splitter = QSplitter(Qt.Horizontal, self)
+        self.splitter.setChildrenCollapsible(False)
+        root.addWidget(self.splitter, 1)
+
+        self.splitter.addWidget(self._build_left())
+
+        self.center_stack = QStackedWidget(self)
+        self.placeholder = QLabel(
+            "Нет свободных диалогов. Нажмите \"+ Диалог\" слева внизу",
+            self.center_stack,
+        )
+        self.placeholder.setObjectName("mutedLabel")
+        self.placeholder.setAlignment(Qt.AlignCenter)
+        self.placeholder.setWordWrap(True)
+        self.center_stack.addWidget(self.placeholder)
+
+        self.center_scroll = QScrollArea(self.center_stack)
+        self.center_scroll.setWidgetResizable(True)
+        self.center_scroll.setFrameShape(QFrame.NoFrame)
+        self.center_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+        self.center_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+        self.center_scroll.setWidget(self._build_center())
+        self.center_stack.addWidget(self.center_scroll)
+        self.splitter.addWidget(self.center_stack)
+
+        self.right_holder = QWidget(self.splitter)
+        right_layout = QVBoxLayout(self.right_holder)
+        right_layout.setContentsMargins(8, 4, 0, 0)
+        right_layout.setSpacing(0)
+        self.right_holder.setMinimumWidth(300)
+        self.splitter.addWidget(self.right_holder)
+        self._install_right_panel()
+
+        self.splitter.setStretchFactor(0, 0)
+        self.splitter.setStretchFactor(1, 1)
+        self.splitter.setStretchFactor(2, 0)
 
         self.refresh()
+
+    # ------------------------------------------------------------------
+    # Правая колонка (БД / Палитра / Сборка)
+    # ------------------------------------------------------------------
+
+    def _install_right_panel(self) -> None:
+        """Создаёт правую панель, сохраняя её на месте при смене режима."""
+        layout = self.right_holder.layout()
+        while layout.count():
+            item = layout.takeAt(0)
+            widget = item.widget()
+            if widget is not None:
+                close = getattr(widget, "close_databases", None)
+                if callable(close):
+                    try:
+                        close()
+                    except Exception:  # noqa: BLE001
+                        pass
+                widget.setParent(None)
+                widget.deleteLater()
+
+        from qt_studio.widgets.right_panel import RightStudioPanel
+
+        self.right_panel = RightStudioPanel(self.workspace, self.right_holder)
+        self.right_panel.setMinimumWidth(300)
+        layout.addWidget(self.right_panel)
 
     # ------------------------------------------------------------------
     # Левая колонка
@@ -101,7 +182,7 @@ class FreeDialogsWidget(QWidget):
     def _build_center(self) -> QWidget:
         panel = QWidget(self)
         layout = QVBoxLayout(panel)
-        layout.setContentsMargins(0, 4, 0, 0)
+        layout.setContentsMargins(0, 4, 8, 0)
         layout.setSpacing(8)
 
         settings_card = QFrame(panel)
@@ -109,13 +190,25 @@ class FreeDialogsWidget(QWidget):
         settings_layout = QVBoxLayout(settings_card)
         settings_layout.setContentsMargins(14, 12, 14, 12)
         settings_layout.setSpacing(8)
-        heading = QLabel("Собеседник и условия показа", settings_card)
+        heading = QLabel("Собеседник и режим диалога", settings_card)
         heading.setObjectName("cardTitle")
         settings_layout.addWidget(heading)
 
         form = QFormLayout()
         form.setSpacing(8)
         form.setFieldGrowthPolicy(QFormLayout.AllNonFixedFieldsGrow)
+
+        self.id_edit = QLineEdit(settings_card)
+        self.id_edit.setPlaceholderText("Уникальный ID диалога")
+        self.id_edit.textChanged.connect(self._on_id_changed)
+        form.addRow("ID диалога", self.id_edit)
+
+        self.mode_combo = QComboBox(settings_card)
+        for value, label in DIALOG_MODES:
+            self.mode_combo.addItem(label, value)
+        self.mode_combo.currentIndexChanged.connect(self._on_mode_changed)
+        form.addRow("Режим диалога", self.mode_combo)
+
         self.npc_edit = PaletteComboBox(
             "npcs",
             self.workspace,
@@ -125,6 +218,30 @@ class FreeDialogsWidget(QWidget):
         self.npc_edit.currentTextChanged.connect(self._on_npc_changed)
         form.addRow("Собеседник NPC", self.npc_edit)
         settings_layout.addLayout(form)
+
+        self.task_box = QWidget(settings_card)
+        task_form = QFormLayout(self.task_box)
+        task_form.setContentsMargins(0, 0, 0, 0)
+        task_form.setSpacing(8)
+        task_form.setFieldGrowthPolicy(QFormLayout.AllNonFixedFieldsGrow)
+        self.task_title_edit = QLineEdit(self.task_box)
+        self.task_title_edit.setPlaceholderText("Заголовок задачи в КПК")
+        self.task_title_edit.textChanged.connect(self._on_task_changed)
+        task_form.addRow("Заголовок задачи в КПК", self.task_title_edit)
+        self.task_descr_edit = QPlainTextEdit(self.task_box)
+        self.task_descr_edit.setPlaceholderText("Описание задачи в КПК")
+        self.task_descr_edit.setMinimumHeight(64)
+        self.task_descr_edit.setMaximumHeight(90)
+        self.task_descr_edit.textChanged.connect(self._on_task_changed)
+        task_form.addRow("Описание задачи", self.task_descr_edit)
+        self.task_target_edit = QLineEdit(self.task_box)
+        self.task_target_edit.setPlaceholderText(
+            "Необязательная метка на карте (пусто — без метки)"
+        )
+        self.task_target_edit.textChanged.connect(self._on_task_changed)
+        task_form.addRow("Цель/метка", self.task_target_edit)
+        self.task_box.setVisible(False)
+        settings_layout.addWidget(self.task_box)
 
         self.conditions = ConditionListWidget(
             settings_card, workspace=self.workspace
@@ -147,7 +264,8 @@ class FreeDialogsWidget(QWidget):
         self.tree = PhraseTreeWidget(tree_card, workspace=self.workspace)
         self.tree.changed.connect(self.changed)
         tree_layout.addWidget(self.tree)
-        layout.addWidget(tree_card, 1)
+        layout.addWidget(tree_card)
+        layout.addStretch(1)
         return panel
 
     # ------------------------------------------------------------------
@@ -158,7 +276,17 @@ class FreeDialogsWidget(QWidget):
         """Подключает новую рабочую зону."""
         self.workspace = workspace
         self._current = None
+        self._install_right_panel()
         self.refresh()
+
+    @staticmethod
+    def _dialog_label(dialog: DialogDraft) -> str:
+        """Подпись диалога в списке: ID, первая реплика и собеседник."""
+        first = ""
+        if dialog.phrases:
+            first = " ".join((dialog.phrases[0].text_ru or "").split())
+        speaker = dialog.npc_id or "без NPC"
+        return f"{dialog.id}  ·  {first or 'без текста'}  ·  {speaker}"
 
     def refresh(self, select_row: int | None = None) -> None:
         """Перечитывает список свободных диалогов."""
@@ -167,12 +295,7 @@ class FreeDialogsWidget(QWidget):
         try:
             self.dialog_list.clear()
             for dialog in self.workspace.free_dialogs:
-                label = (
-                    (dialog.phrases[0].text_ru if dialog.phrases else "")
-                    or dialog.id
-                )
-                speaker = dialog.npc_id or "без NPC"
-                self.dialog_list.addItem(f"{label}  ·  {speaker}")
+                self.dialog_list.addItem(self._dialog_label(dialog))
             if self.dialog_list.count():
                 row = max(0, min(row, self.dialog_list.count() - 1))
                 self.dialog_list.setCurrentRow(row)
@@ -190,43 +313,83 @@ class FreeDialogsWidget(QWidget):
             self._current = None
             self._loading = True
             try:
+                self.id_edit.clear()
                 self.npc_edit.set_value("")
                 self.conditions.set_items([])
                 self.tree.set_phrases([])
-                self.npc_edit.setEnabled(False)
-                self.conditions.setEnabled(False)
-                self.tree.setEnabled(False)
+                self.mode_combo.setCurrentIndex(0)
+                self.task_title_edit.clear()
+                self.task_descr_edit.clear()
+                self.task_target_edit.clear()
+                self.task_box.setVisible(False)
             finally:
                 self._loading = False
+            self.center_stack.setCurrentWidget(self.placeholder)
             return
         dialog = self.workspace.free_dialogs[row]
         self._current = dialog
         self._loading = True
         try:
+            self.id_edit.setEnabled(True)
             self.npc_edit.setEnabled(True)
             self.conditions.setEnabled(True)
             self.tree.setEnabled(True)
+            self.id_edit.setText(dialog.id)
+            index = self.mode_combo.findData(dialog.mode or "repeatable")
+            self.mode_combo.setCurrentIndex(index if index >= 0 else 0)
             self.npc_edit.set_value(dialog.npc_id)
             self.conditions.set_items(
                 [dict(item) for item in dialog.preconditions]
             )
+            self.task_title_edit.setText(dialog.task_title_ru)
+            self.task_descr_edit.setPlainText(dialog.task_descr_ru)
+            self.task_target_edit.setText(dialog.task_target_alias)
+            self.task_box.setVisible(
+                (dialog.mode or "repeatable") in TASK_MODES
+            )
             self.tree.set_dialog(dialog)
         finally:
             self._loading = False
+        self.center_stack.setCurrentWidget(self.center_scroll)
+
+    def _refresh_row_label(self) -> None:
+        """Обновляет подпись текущей строки списка."""
+        row = self.dialog_list.currentRow()
+        if self._current is None or not 0 <= row < self.dialog_list.count():
+            return
+        self.dialog_list.item(row).setText(self._dialog_label(self._current))
+
+    def _on_id_changed(self, text: str) -> None:
+        if self._loading or self._current is None:
+            return
+        value = str(text or "").strip()
+        if not value:
+            return
+        self._current.id = value
+        self._refresh_row_label()
+        self.changed.emit()
+
+    def _on_mode_changed(self, *_args) -> None:
+        if self._loading or self._current is None:
+            return
+        mode = str(self.mode_combo.currentData() or "repeatable")
+        self._current.mode = mode
+        self.task_box.setVisible(mode in TASK_MODES)
+        self.changed.emit()
+
+    def _on_task_changed(self) -> None:
+        if self._loading or self._current is None:
+            return
+        self._current.task_title_ru = self.task_title_edit.text().strip()
+        self._current.task_descr_ru = self.task_descr_edit.toPlainText().strip()
+        self._current.task_target_alias = self.task_target_edit.text().strip()
+        self.changed.emit()
 
     def _on_npc_changed(self, text: str) -> None:
         if self._loading or self._current is None:
             return
         self._current.npc_id = str(text or "").strip()
-        row = self.dialog_list.currentRow()
-        if 0 <= row < self.dialog_list.count():
-            label = (
-                (self._current.phrases[0].text_ru if self._current.phrases else "")
-                or self._current.id
-            )
-            self.dialog_list.item(row).setText(
-                f"{label}  ·  {self._current.npc_id or 'без NPC'}"
-            )
+        self._refresh_row_label()
         self.changed.emit()
 
     def _on_conditions_changed(self) -> None:
@@ -265,4 +428,4 @@ class FreeDialogsWidget(QWidget):
         return True
 
 
-__all__ = ["FreeDialogsWidget"]
+__all__ = ["DIALOG_MODES", "FreeDialogsWidget"]

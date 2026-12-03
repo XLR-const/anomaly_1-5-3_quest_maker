@@ -75,6 +75,10 @@ class DialogDraft:
     npc_id: str = ""
     phrases: list[PhraseNode] = field(default_factory=list)
     preconditions: list[dict[str, Any]] = field(default_factory=list)
+    mode: str = "repeatable"
+    task_title_ru: str = ""
+    task_descr_ru: str = ""
+    task_target_alias: str = ""
 
     def __post_init__(self) -> None:
         if not self.phrases:

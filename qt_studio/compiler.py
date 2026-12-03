@@ -333,6 +333,23 @@ def _build_dialog(
     ordered = _walk_bfs(roots)
     numbers: dict[int, int] = {id(node): index for index, node in enumerate(ordered)}
 
+    mode = _text(getattr(draft, "mode", "repeatable"))
+    done_info = (
+        f"{_text(draft.id) or dialog_id}_done"
+        if mode == "one_time"
+        else ""
+    )
+    precondition_items = [dict(item) for item in draft.preconditions]
+    if done_info and not any(
+        _text(item.get("type")) == "dont_has_info"
+        and _text(item.get("info")) == done_info
+        for item in precondition_items
+        if isinstance(item, dict)
+    ):
+        precondition_items.append(
+            {"type": "dont_has_info", "info": done_info}
+        )
+
     phrases: dict[int, Phrase] = {}
     for node in ordered:
         number = numbers[id(node)]
@@ -341,13 +358,25 @@ def _build_dialog(
             for child in node.children
             if id(child) in numbers
         ]
+        node_actions = [dict(item) for item in node.actions]
+        if (
+            done_info
+            and not node.children
+            and not any(
+                _text(item.get("type")) == "give_info"
+                and _text(item.get("info")) == done_info
+                for item in node_actions
+                if isinstance(item, dict)
+            )
+        ):
+            node_actions.append({"type": "give_info", "info": done_info})
         phrases[number] = Phrase(
             id=number,
             text_ru=node.text_ru,
             text_en=_text(node.text_en) or node.text_ru,
             next_phrases=next_ids,
             preconditions=_conditions(node.conditions),
-            actions=_actions(node.actions, quest_id),
+            actions=_actions(node_actions, quest_id),
         )
 
     return Dialog(
@@ -356,7 +385,7 @@ def _build_dialog(
         npc_location=npc_location,
         task_id=(task_id or quest_id or None),
         role=role,
-        preconditions=_conditions(draft.preconditions),
+        preconditions=_conditions(precondition_items),
         phrases=phrases,
     )
 
@@ -602,8 +631,9 @@ def _build_free_dialog(
     draft: DialogDraft,
     dialog_id: str,
     used_dialog_ids: set[str],
+    task_id: str | None = None,
 ) -> Dialog:
-    """Собирает свободный диалог NPC с ``task_id=None``."""
+    """Собирает свободный диалог NPC с ``task_id=None`` или ID побочки."""
     unique_id = _unique(
         dialog_id or make_identifier(draft.id, fallback="free_dialog"),
         used_dialog_ids,
@@ -617,7 +647,52 @@ def _build_free_dialog(
         giver,
         role=None,
         npc_location=_infer_npc_location(giver),
-        task_id="",
+        task_id=task_id or "",
+    )
+
+
+def _build_side_task_quest(
+    draft: DialogDraft,
+    quest_id: str,
+    dialog_id: str,
+    mode: str,
+) -> Quest:
+    """Собирает компактный побочный квест для диалога свободной активности."""
+    giver = _text(draft.npc_id)
+    title = _text(draft.task_title_ru) or "Побочное задание"
+    descr = _text(draft.task_descr_ru)
+    stage = Stage(
+        id=0,
+        title_ru=title,
+        title_en=title,
+        descr_ru=descr,
+        descr_en=descr,
+        target_alias=_text(draft.task_target_alias),
+        target_squad_id=None,
+        on_start_actions=[],
+        descr_variants=[],
+        target_variants=[],
+        warfare_capture=None,
+    )
+    return Quest(
+        id=quest_id,
+        npc_id=giver or None,
+        giver_npc_id=giver or None,
+        npc_location=_infer_npc_location(giver),
+        dialog_id=dialog_id,
+        dialog_ids=[dialog_id],
+        title_ru=title,
+        title_en=title,
+        descr_ru=descr,
+        descr_en=descr,
+        is_storyline=(mode == "side_task_once"),
+        requires_warfare=False,
+        stages={0: stage},
+        transfer_conditions={},
+        on_init_actions=[],
+        on_complete_actions=[],
+        on_fail_actions=[],
+        complete_info=f"{quest_id}_done",
     )
 
 
@@ -669,10 +744,27 @@ def build_mod_project(workspace: WorkspaceProject) -> ModProject:
         for dialog in quest_dialogs:
             dialogs[dialog.id] = dialog
 
-    for draft in workspace.free_dialogs or []:
+    for index, draft in enumerate(workspace.free_dialogs or [], start=1):
         fallback = make_identifier(draft.id, fallback="free_dialog")
-        dialog = _build_free_dialog(draft, fallback, used_dialog_ids)
+        mode = _text(getattr(draft, "mode", "repeatable"))
+        task_id: str | None = None
+        if mode in {"side_task_once", "side_task_repeatable"}:
+            task_id = _unique(
+                make_identifier(
+                    f"{_text(draft.id) or fallback}_task",
+                    fallback=f"side_task_{index}",
+                ),
+                used_quest_ids,
+                f"side_task_{index}",
+            )
+        dialog = _build_free_dialog(
+            draft, fallback, used_dialog_ids, task_id=task_id
+        )
         dialogs[dialog.id] = dialog
+        if task_id is not None:
+            quests[task_id] = _build_side_task_quest(
+                draft, task_id, dialog.id, mode
+            )
 
     return ModProject(
         name=_text(workspace.workspace_name) or "Qt Studio Project",

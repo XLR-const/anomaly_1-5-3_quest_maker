@@ -8,6 +8,7 @@ from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import (
     QApplication,
+    QButtonGroup,
     QFileDialog,
     QFrame,
     QHBoxLayout,
@@ -406,6 +407,7 @@ class MainWindow(QMainWindow):
         self._building = True
         self._handling_plus = False
         self._tabs_ready = False
+        self._mode = "quests"
 
         central = QWidget(self)
         root = QVBoxLayout(central)
@@ -433,6 +435,28 @@ class MainWindow(QMainWindow):
         top_layout.addWidget(self.workspace_edit, 1)
         top_layout.addStretch(1)
         top_layout.addWidget(hint)
+
+        self.mode_group = QButtonGroup(self)
+        self.mode_group.setExclusive(True)
+        self.mode_buttons: dict[str, QPushButton] = {}
+        for mode, text in (
+            ("quests", "Квесты"),
+            ("story", "Карта сюжета"),
+            ("free_dialogs", "Свободные диалоги"),
+            ("merge", "Слияние (Merge)"),
+            ("code", "Код (.py)"),
+        ):
+            button = QPushButton(text, top)
+            button.setObjectName("modeButton")
+            button.setCheckable(True)
+            button.clicked.connect(
+                lambda _checked=False, value=mode: self._switch_mode(value)
+            )
+            self.mode_group.addButton(button)
+            self.mode_buttons[mode] = button
+            top_layout.addWidget(button)
+        self.quests_mode_button = self.mode_buttons["quests"]
+        self.quests_mode_button.setChecked(True)
         root.addWidget(top)
 
         # Полоска вкладок.
@@ -803,10 +827,6 @@ class MainWindow(QMainWindow):
             for quest in workspace.quests:
                 self._append_quest_page(quest)
             self.tabs.addTab("+")
-            self.tabs.addTab("Карта сюжета")
-            self.tabs.addTab("Свободные диалоги")
-            self.tabs.addTab("Слияние (Merge)")
-            self.tabs.addTab("Код (.py)")
             for page in (
                 self.story_page,
                 self.free_dialogs_page,
@@ -825,6 +845,8 @@ class MainWindow(QMainWindow):
                 row = min(row, max(editor.block_list.count() - 1, 0))
                 editor.refresh_list(select_row=row)
             self._last_valid_tab = quest_index
+            self._mode = "quests"
+            self._sync_mode_buttons()
             self.tabs.setCurrentIndex(quest_index)
             self.stack.setCurrentIndex(quest_index)
         finally:
@@ -834,7 +856,9 @@ class MainWindow(QMainWindow):
 
     @property
     def right_panel(self) -> RightStudioPanel | None:
-        """Правая панель текущего редактора квеста."""
+        """Правая панель активного режима (квест или свободный диалог)."""
+        if self.stack.currentWidget() is self.free_dialogs_page:
+            return self.free_dialogs_page.right_panel
         if not self.editors:
             return None
         index = min(max(self.tabs.currentIndex(), 0), len(self.editors) - 1)
@@ -848,10 +872,6 @@ class MainWindow(QMainWindow):
         for quest in self.workspace.quests:
             self._append_quest_page(quest)
         self.tabs.addTab("+")
-        self.tabs.addTab("Карта сюжета")
-        self.tabs.addTab("Свободные диалоги")
-        self.tabs.addTab("Слияние (Merge)")
-        self.tabs.addTab("Код (.py)")
         for page in (
             self.story_page,
             self.free_dialogs_page,
@@ -860,6 +880,7 @@ class MainWindow(QMainWindow):
         ):
             self.stack.addWidget(page)
         self._tabs_ready = True
+        self._sync_mode_buttons()
         self.tabs.setCurrentIndex(0)
         self.stack.setCurrentIndex(0)
 
@@ -892,23 +913,62 @@ class MainWindow(QMainWindow):
 
     @property
     def story_index(self) -> int:
-        """Индекс вкладки ``Карта сюжета``."""
-        return self.quest_count + 1
+        """Индекс страницы ``Карта сюжета`` в стеке."""
+        return self.quest_count
 
     @property
     def free_dialogs_index(self) -> int:
-        """Индекс вкладки ``Свободные диалоги``."""
-        return self.quest_count + 2
+        """Индекс страницы ``Свободные диалоги`` в стеке."""
+        return self.quest_count + 1
 
     @property
     def merge_index(self) -> int:
-        """Индекс вкладки ``Слияние (Merge)``."""
-        return self.quest_count + 3
+        """Индекс страницы ``Слияние (Merge)`` в стеке."""
+        return self.quest_count + 2
 
     @property
     def code_index(self) -> int:
-        """Индекс вкладки ``Код (.py)``."""
-        return self.quest_count + 4
+        """Индекс страницы ``Код (.py)`` в стеке."""
+        return self.quest_count + 3
+
+    def _sync_mode_buttons(self) -> None:
+        """Подсвечивает системную кнопку активного режима."""
+        button = self.mode_buttons.get(self._mode)
+        if button is not None:
+            button.setChecked(True)
+
+    def _switch_mode(self, mode: str) -> None:
+        """Переключает рабочую зону в один из системных режимов."""
+        if self._building:
+            return
+        if mode == "quests":
+            self._mode = "quests"
+            index = self.tabs.currentIndex()
+            if not 0 <= index < self.quest_count:
+                index = min(
+                    max(self.workspace.active_quest_index, 0),
+                    max(self.quest_count - 1, 0),
+                )
+                self.tabs.setCurrentIndex(index)
+            self.stack.setCurrentIndex(index)
+            self.workspace.active_quest_index = index
+            self._last_valid_tab = index
+        elif mode == "story":
+            self._mode = "story"
+            self.story_page.refresh()
+            self.stack.setCurrentWidget(self.story_page)
+        elif mode == "free_dialogs":
+            self._mode = "free_dialogs"
+            self.free_dialogs_page.refresh()
+            self.stack.setCurrentWidget(self.free_dialogs_page)
+        elif mode == "merge":
+            self._mode = "merge"
+            self.stack.setCurrentWidget(self.merge_page)
+        elif mode == "code":
+            self._mode = "code"
+            self.stack.setCurrentWidget(self.code_page)
+            self.refresh_code()
+        self._sync_mode_buttons()
 
     def _on_tab_changed(self, index: int) -> None:
         if self._building or index < 0:
@@ -917,32 +977,31 @@ class MainWindow(QMainWindow):
             if not self._handling_plus:
                 self.tabs.setCurrentIndex(self._last_valid_tab)
             return
-        if index == self.code_index:
-            self.stack.setCurrentWidget(self.code_page)
-            self._last_valid_tab = index
-            self.refresh_code()
+        if not 0 <= index < self.quest_count:
             return
-        if index == self.story_index:
-            self.story_page.refresh()
-            self.stack.setCurrentWidget(self.story_page)
-            self._last_valid_tab = index
-            return
-        if index == self.free_dialogs_index:
-            self.free_dialogs_page.refresh()
-            self.stack.setCurrentWidget(self.free_dialogs_page)
-            self._last_valid_tab = index
-            return
-        if index == self.merge_index:
-            self.stack.setCurrentWidget(self.merge_page)
-            self._last_valid_tab = index
-            return
+        self._mode = "quests"
+        self._sync_mode_buttons()
         self.stack.setCurrentIndex(index)
         self.workspace.active_quest_index = index
         self._last_valid_tab = index
 
     def _on_tab_clicked(self, index: int) -> None:
         if index != self.plus_index:
+            if 0 <= index < self.quest_count:
+                self._mode = "quests"
+                self._sync_mode_buttons()
+                self.tabs.setCurrentIndex(index)
+                self.stack.setCurrentIndex(index)
+                self.workspace.active_quest_index = index
+                self._last_valid_tab = index
             return
+        self._mode = "quests"
+        self._sync_mode_buttons()
+        quest_index = min(
+            max(self._last_valid_tab, 0), max(self.quest_count - 1, 0)
+        )
+        self.tabs.setCurrentIndex(quest_index)
+        self.stack.setCurrentIndex(quest_index)
         self._handling_plus = True
         try:
             title, accepted = QInputDialog.getText(
@@ -965,6 +1024,8 @@ class MainWindow(QMainWindow):
         self.workspace.active_quest_index = new_index
         self.workspace.active_step_index = 0
         self._last_valid_tab = new_index
+        self._mode = "quests"
+        self._sync_mode_buttons()
         self.mark_dirty()
         self.statusBar().showMessage(f"Создан квест «{quest.title_ru}».", 3000)
         self.refresh_code()
@@ -981,14 +1042,15 @@ class MainWindow(QMainWindow):
                 self.tabs.setTabText(index, title)
 
     def select_code_tab(self) -> None:
-        """Открывает вкладку ``Код (.py)`` (удобно для тестов)."""
-        self.tabs.setCurrentIndex(self.code_index)
-        self.refresh_code()
+        """Открывает страницу ``Код (.py)`` (удобно для тестов)."""
+        self._switch_mode("code")
 
     def _open_quest_by_index(self, index: int) -> None:
         """Открывает квест на редактирование (двойной клик по карте)."""
         if not 0 <= index < self.quest_count:
             return
+        self._mode = "quests"
+        self._sync_mode_buttons()
         self.tabs.setCurrentIndex(index)
         self.stack.setCurrentIndex(index)
         self.workspace.active_quest_index = index
@@ -1050,6 +1112,9 @@ class MainWindow(QMainWindow):
             panel = editor.right_panel
             if panel is not None:
                 panel.close_databases()
+        free_panel = self.free_dialogs_page.right_panel
+        if free_panel is not None:
+            free_panel.close_databases()
         super().closeEvent(event)
 
 

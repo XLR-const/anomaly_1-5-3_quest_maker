@@ -63,6 +63,10 @@ def _dialog_to_dict(dialog: DialogDraft) -> dict[str, Any]:
         "npc_id": dialog.npc_id,
         "preconditions": [dict(item) for item in dialog.preconditions],
         "phrases": [_phrase_to_dict(node) for node in dialog.phrases],
+        "mode": dialog.mode,
+        "task_title_ru": dialog.task_title_ru,
+        "task_descr_ru": dialog.task_descr_ru,
+        "task_target_alias": dialog.task_target_alias,
     }
 
 
@@ -195,6 +199,10 @@ def _dialog_from_dict(data: dict[str, Any]) -> DialogDraft:
             for item in data.get("preconditions") or []
             if isinstance(item, dict)
         ],
+        mode=str(data.get("mode") or "repeatable"),
+        task_title_ru=str(data.get("task_title_ru") or ""),
+        task_descr_ru=str(data.get("task_descr_ru") or ""),
+        task_target_alias=str(data.get("task_target_alias") or ""),
     )
 
 

@@ -15,6 +15,8 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 from aqm import (  # noqa: E402
+    DontHasInfo,
+    GiveInfo,
     ModBuilder,
     ModProject,
     SpawnNpcItem,
@@ -389,18 +391,30 @@ class QtStudioWindowTests(unittest.TestCase):
         window = MainWindow()
         try:
             self.assertEqual(window.quest_count, 1)
-            self.assertGreaterEqual(window.tabs.count(), 3)
+            self.assertEqual(window.tabs.count(), 2)
             self.assertEqual(window.tabs.tabText(window.plus_index), "+")
-            self.assertEqual(
-                window.tabs.tabText(window.code_index), "Код (.py)"
-            )
+            tab_texts = {window.tabs.tabText(i) for i in range(window.tabs.count())}
+            for mode, text in (
+                ("quests", "Квесты"),
+                ("story", "Карта сюжета"),
+                ("free_dialogs", "Свободные диалоги"),
+                ("merge", "Слияние (Merge)"),
+                ("code", "Код (.py)"),
+            ):
+                self.assertIn(mode, window.mode_buttons)
+                self.assertEqual(window.mode_buttons[mode].text(), text)
+                self.assertNotIn(text, tab_texts)
 
             window.select_code_tab()
-            self.assertEqual(window.tabs.currentIndex(), window.code_index)
+            self.assertIs(window.stack.currentWidget(), window.code_page)
+            self.assertTrue(window.mode_buttons["code"].isChecked())
             code = window.code_page.editor.toPlainText()
             self.assertIn("def create_project", code)
             self.assertIn("ModProject(", code)
             self.assertTrue(window.code_page.editor.isReadOnly())
+            window.tabs.tabBarClicked.emit(0)
+            self.assertIs(window.stack.currentWidget(), window.quest_editor(0))
+            self.assertTrue(window.mode_buttons["quests"].isChecked())
         finally:
             window.close()
 
@@ -2050,6 +2064,74 @@ class FreeDialogsTests(unittest.TestCase):
 
         cls.app = QApplication.instance() or QApplication([])
 
+    def test_free_dialog_widget_placeholder_rename_and_right_panel(self) -> None:
+        from qt_studio.widgets.free_dialogs import FreeDialogsWidget
+
+        workspace = make_default_workspace("free_ui_mod")
+        widget = FreeDialogsWidget(workspace)
+        try:
+            self.assertIs(
+                widget.center_stack.currentWidget(), widget.placeholder
+            )
+            self.assertFalse(widget.right_panel.isHidden())
+
+            dialog = widget.add_dialog()
+            self.app.processEvents()
+            self.assertIs(
+                widget.center_stack.currentWidget(), widget.center_scroll
+            )
+            widget.id_edit.setText("renamed_dialog")
+            self.app.processEvents()
+            self.assertEqual(dialog.id, "renamed_dialog")
+            self.assertEqual(workspace.free_dialogs[0].id, "renamed_dialog")
+            self.assertIn(
+                "renamed_dialog", widget.dialog_list.item(0).text()
+            )
+        finally:
+            widget.deleteLater()
+
+    def test_one_time_free_dialog_adds_done_info(self) -> None:
+        workspace = make_default_workspace("one_time_mod")
+        dialog = workspace.add_free_dialog()
+        dialog.mode = "one_time"
+
+        project = build_mod_project(workspace)
+        built = project.dialogs[dialog.id]
+        done_info = f"{dialog.id}_done"
+        self.assertTrue(
+            any(
+                isinstance(item, DontHasInfo)
+                and item.info == done_info
+                for item in built.preconditions
+            )
+        )
+        self.assertTrue(
+            any(
+                isinstance(action, GiveInfo) and action.info == done_info
+                for phrase in built.phrases.values()
+                for action in phrase.actions
+            )
+        )
+
+    def test_side_task_once_free_dialog_compiles_without_map_marker(self) -> None:
+        workspace = make_default_workspace("side_task_mod")
+        dialog = workspace.add_free_dialog()
+        dialog.mode = "side_task_once"
+        dialog.task_title_ru = "Собрать артефакты"
+        dialog.task_descr_ru = "Найдите артефакты по всей Зоне."
+        dialog.task_target_alias = ""
+
+        project = build_mod_project(workspace)
+        task_id = f"{dialog.id}_task"
+        self.assertIn(task_id, project.quests)
+        self.assertEqual(project.dialogs[dialog.id].task_id, task_id)
+        quest = project.quests[task_id]
+        self.assertTrue(quest.is_storyline)
+        self.assertEqual(quest.title_ru, "Собрать артефакты")
+        self.assertEqual(len(quest.stages), 1)
+        stage = quest.stages[0]
+        self.assertFalse(stage.target_alias)
+
     def test_free_dialog_widget_json_compile_and_import(self) -> None:
         from qt_studio.importer import import_python_script
         from qt_studio.widgets.free_dialogs import FreeDialogsWidget
@@ -2165,23 +2247,41 @@ class FullUiRegressionTests(unittest.TestCase):
             window = MainWindow()
             try:
                 self.assertTrue(window._on_import_py(PROJECT_ROOT / "examples" / name))
-                self.assertEqual(
-                    window.tabs.tabText(window.story_index), "Карта сюжета"
-                )
-                self.assertEqual(
-                    window.tabs.tabText(window.free_dialogs_index),
-                    "Свободные диалоги",
-                )
-                self.assertEqual(
-                    window.tabs.tabText(window.merge_index), "Слияние (Merge)"
-                )
-                self.assertEqual(
-                    window.tabs.tabText(window.code_index), "Код (.py)"
-                )
-                window.tabs.setCurrentIndex(window.story_index)
+                self.assertEqual(window.tabs.count(), window.quest_count + 1)
+                tab_texts = {
+                    window.tabs.tabText(i)
+                    for i in range(window.tabs.count())
+                }
+                for mode, text in (
+                    ("story", "Карта сюжета"),
+                    ("free_dialogs", "Свободные диалоги"),
+                    ("merge", "Слияние (Merge)"),
+                    ("code", "Код (.py)"),
+                ):
+                    self.assertNotIn(text, tab_texts)
+                    self.assertIn(mode, window.mode_buttons)
+                    self.assertEqual(window.mode_buttons[mode].text(), text)
+                window._switch_mode("story")
                 self.app.processEvents()
+                self.assertIs(window.stack.currentWidget(), window.story_page)
                 self.assertEqual(
                     window.story_page.card_count, window.quest_count
+                )
+                window._switch_mode("free_dialogs")
+                self.app.processEvents()
+                self.assertIs(
+                    window.stack.currentWidget(), window.free_dialogs_page
+                )
+                self.assertFalse(
+                    window.free_dialogs_page.right_panel.isHidden()
+                )
+                window._switch_mode("merge")
+                self.assertIs(window.stack.currentWidget(), window.merge_page)
+                window._switch_mode("code")
+                self.assertIs(window.stack.currentWidget(), window.code_page)
+                window._switch_mode("quests")
+                self.assertIs(
+                    window.stack.currentWidget(), window.quest_editor(0)
                 )
                 self.assertTrue(
                     window.workspace.quests, f"{name}: нет квестов"

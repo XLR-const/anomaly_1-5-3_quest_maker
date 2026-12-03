@@ -79,7 +79,7 @@ class PhraseTreeWidget(QWidget):
         self.tree.setObjectName("phraseTree")
         self.tree.setHeaderHidden(True)
         self.tree.setIndentation(22)
-        self.tree.setMinimumHeight(190)
+        self.tree.setMinimumHeight(200)
         self.tree.setAlternatingRowColors(False)
         root.addWidget(self.tree, 2)
 
@@ -88,13 +88,14 @@ class PhraseTreeWidget(QWidget):
         editor_layout = QVBoxLayout(editor_card)
         editor_layout.setContentsMargins(10, 9, 10, 10)
         editor_layout.setSpacing(6)
+        editor_card.setMinimumHeight(300)
 
         caption = QLabel("Текст реплики (RUS)", editor_card)
         caption.setObjectName("fieldCaption")
         editor_layout.addWidget(caption)
         self.text_edit = QPlainTextEdit(editor_card)
         self.text_edit.setPlaceholderText("Введите реплику...")
-        self.text_edit.setFixedHeight(78)
+        self.text_edit.setMinimumHeight(110)
         editor_layout.addWidget(self.text_edit)
 
         self.text_en_field = EngTextField(
