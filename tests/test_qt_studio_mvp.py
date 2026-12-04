@@ -1038,6 +1038,50 @@ class RightPanelAndPersistenceTests(unittest.TestCase):
         finally:
             selected_row.deleteLater()
 
+    def test_give_task_defaults_to_current_and_marks_complete_infos(self) -> None:
+        from qt_studio.widgets.rule_rows import (
+            ActionRuleRow,
+            PaletteComboBox,
+        )
+
+        workspace = make_default_workspace("give_task_context_mod")
+        first = workspace.quests[0]
+        first.id = "quest_a"
+        first.title_ru = "Первый квест"
+        first.complete_info = "quest_a_done"
+        second = workspace.add_quest("Второй квест")
+        second.id = "quest_b"
+        second.complete_info = "quest_b_done"
+
+        row = ActionRuleRow(workspace=workspace, task_id="quest_a")
+        try:
+            editor = row._editors["give_task.task_id"]
+            labels = [editor.itemText(i) for i in range(editor.count())]
+            self.assertIn("Текущий квест (Первый квест)", labels)
+            self.assertEqual(labels[0], "Текущий квест (Первый квест)")
+            self.assertEqual(editor.currentData(), "quest_a")
+            self.assertGreaterEqual(editor.currentIndex(), 0)
+            self.assertTrue(editor.currentText().startswith("Текущий квест"))
+            self.assertNotEqual(editor.currentText(), "Квест проекта")
+            self.assertEqual(row.data()["task_id"], "quest_a")
+        finally:
+            row.deleteLater()
+
+        combo = PaletteComboBox("info_portions", workspace)
+        try:
+            values = [combo.itemData(i) for i in range(combo.count())]
+            labels = [combo.itemText(i) for i in range(combo.count())]
+            self.assertIn("quest_a_done", values)
+            self.assertIn("quest_b_done", values)
+            self.assertTrue(
+                any(
+                    "[Квест]" in label and "quest_a_done" in label
+                    for label in labels
+                )
+            )
+        finally:
+            combo.deleteLater()
+
     def test_palette_combo_popup_opens_on_line_edit_click(self) -> None:
         from PySide6.QtCore import Qt
         from PySide6.QtTest import QTest
@@ -2281,6 +2325,394 @@ class StoryChainAndMapTests(unittest.TestCase):
             self.assertEqual(spy.count(), 1)
         finally:
             story_map.deleteLater()
+
+    def test_story_map_depth_decay_and_nonlinear_backbone(self) -> None:
+        from PySide6.QtCore import QPoint, QRect
+
+        from qt_studio.widgets.story_map import (
+            CARD_HEIGHT,
+            CARD_WIDTH,
+            LEVEL_ONE_NODE_HEX,
+            ROOT_NODE_HEX,
+            StoryMapWidget,
+        )
+
+        workspace = make_default_workspace("depth_map_mod")
+        root = workspace.quests[0]
+        root.id = "q_root"
+        root.title_ru = "Корень"
+        root.complete_info = "q_root_done"
+        root.descr_ru = "Корневой квест всей сюжетной линии."
+        left_main = workspace.add_quest("Левая магистраль")
+        left_main.id = "q_left_main"
+        right_main = workspace.add_quest("Правая магистраль")
+        right_main.id = "q_right_main"
+        left_link = workspace.add_quest("Левое звено")
+        left_link.id = "q_left_link"
+        deep_link = workspace.add_quest("Глубокое звено")
+        deep_link.id = "q_deep_link"
+        right_link = workspace.add_quest("Правое звено")
+        right_link.id = "q_right_link"
+
+        for target in ("q_left_main", "q_right_main"):
+            root.on_complete_actions.append(
+                {
+                    "type": "start_next_quest",
+                    "target_quest_id": target,
+                    "link_role": "main_next",
+                }
+            )
+        left_main.stages[0].start_actions.append(
+            {
+                "type": "start_next_quest",
+                "target_quest_id": "q_left_link",
+                "link_role": "subquest",
+            }
+        )
+        left_link.stages[0].start_actions.append(
+            {
+                "type": "start_next_quest",
+                "target_quest_id": "q_deep_link",
+                "link_role": "subquest",
+            }
+        )
+        right_main.stages[0].start_actions.append(
+            {
+                "type": "start_next_quest",
+                "target_quest_id": "q_right_link",
+                "link_role": "subquest",
+            }
+        )
+
+        widget = StoryMapWidget(workspace)
+        try:
+            self.assertEqual(widget.card_count, 6)
+            self.assertEqual(
+                [card.depth for card in widget.card_items], [0, 0, 0, 1, 2, 1]
+            )
+            self.assertEqual(
+                [card.depth for card in widget.backbone_cards], [0, 0, 0]
+            )
+
+            by_id = {
+                card.quest.id: card for card in widget.card_items
+            }
+            self.assertEqual(by_id["q_left_link"].link_direction, "left")
+            self.assertEqual(by_id["q_deep_link"].link_direction, "left")
+            self.assertEqual(by_id["q_right_link"].link_direction, "right")
+            self.assertEqual(
+                by_id["q_left_main"].subtree_direction, "left"
+            )
+            self.assertEqual(
+                by_id["q_right_main"].subtree_direction, "right"
+            )
+            self.assertEqual(
+                by_id["q_root"].accent_color.name(), ROOT_NODE_HEX
+            )
+            self.assertEqual(
+                by_id["q_left_link"].accent_color.name(),
+                LEVEL_ONE_NODE_HEX,
+            )
+            self.assertNotEqual(
+                by_id["q_root"].accent_color.hue(),
+                by_id["q_left_link"].accent_color.hue(),
+            )
+            self.assertGreater(
+                by_id["q_left_link"].accent_color.saturation(),
+                by_id["q_deep_link"].accent_color.saturation(),
+            )
+
+            saturations = [
+                card.accent_color.saturation()
+                for card in widget.card_items
+            ]
+            self.assertEqual(saturations[0], saturations[1])
+            self.assertEqual(saturations[1], saturations[2])
+            self.assertGreater(saturations[1], saturations[3])
+            self.assertGreater(saturations[3], saturations[4])
+            self.assertGreaterEqual(len(widget.edge_items), 5)
+
+            widget.resize(1600, 1000)
+            widget.show()
+            self.app.processEvents()
+            for card in widget.card_items:
+                self.assertEqual(card.size().width(), CARD_WIDTH)
+                self.assertEqual(card.size().height(), CARD_HEIGHT)
+                self.assertEqual(card.width(), 250)
+                self.assertEqual(card.height(), 135)
+
+            rectangles = []
+            for card in widget.card_items:
+                top_left = card.mapTo(widget.canvas, QPoint(0, 0))
+                rectangles.append(
+                    (card.quest.id, QRect(top_left, card.size()))
+                )
+            for first in range(len(rectangles)):
+                for second in range(first + 1, len(rectangles)):
+                    left_id, left_rect = rectangles[first]
+                    right_id, right_rect = rectangles[second]
+                    self.assertFalse(
+                        left_rect.intersects(right_rect),
+                        f"Карточки {left_id} и {right_id} пересекаются",
+                    )
+        finally:
+            widget.deleteLater()
+
+    def test_story_map_breaks_cycles_and_handles_double_click(self) -> None:
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QSignalSpy, QTest
+
+        from qt_studio.widgets.story_map import (
+            CARD_HEIGHT,
+            CARD_WIDTH,
+            StoryMapWidget,
+        )
+
+        workspace = make_default_workspace("cycle_map_mod")
+        first = workspace.quests[0]
+        first.id = "q_a"
+        first.title_ru = "Квест A"
+        second = workspace.add_quest("Квест B")
+        second.id = "q_b"
+        second.title_ru = "Квест B"
+
+        first.on_complete_actions.append(
+            {
+                "type": "start_next_quest",
+                "target_quest_id": "q_b",
+                "link_role": "main_next",
+            }
+        )
+        second.on_complete_actions.append(
+            {
+                "type": "start_next_quest",
+                "target_quest_id": "q_a",
+                "link_role": "main_next",
+            }
+        )
+
+        widget = StoryMapWidget(workspace)
+        try:
+            self.assertEqual(widget.card_count, 2)
+            # Обратное ребро B -> A отброшено трёхцветным DFS.
+            self.assertEqual(len(widget.edge_items), 1)
+            for card in widget.card_items:
+                self.assertEqual(card.size().width(), CARD_WIDTH)
+                self.assertEqual(card.size().height(), CARD_HEIGHT)
+
+            widget.resize(1100, 760)
+            widget.show()
+            self.app.processEvents()
+
+            spy = QSignalSpy(widget.quest_open_requested)
+            card = widget.card_by_quest[0]
+            QTest.mouseDClick(
+                card,
+                Qt.LeftButton,
+                pos=card.rect().center(),
+            )
+            self.app.processEvents()
+            self.assertEqual(spy.count(), 1)
+            self.assertEqual(spy.at(0)[0], 0)
+        finally:
+            widget.deleteLater()
+
+    def test_reference_story_project_loads_with_multilevel_graph(self) -> None:
+        from PySide6.QtCore import QPoint
+
+        from qt_studio.widgets.story_map import (
+            LEVEL_ONE_NODE_HEX,
+            ROOT_NODE_HEX,
+            StoryMapWidget,
+        )
+
+        project_path = (
+            PROJECT_ROOT
+            / "qt_studio"
+            / "projects"
+            / "my_story_mod_test.json"
+        )
+        workspace = load_workspace_json(project_path)
+        widget = StoryMapWidget(workspace)
+        try:
+            self.assertEqual(widget.card_count, 9)
+            depths = [card.depth for card in widget.card_items]
+            self.assertEqual(depths.count(0), 3)
+            self.assertEqual(depths.count(1), 5)
+            self.assertEqual(depths.count(2), 1)
+
+            root_card = widget.card_by_quest[
+                next(
+                    index
+                    for index, quest in enumerate(workspace.quests)
+                    if quest.id == "starter_quest"
+                )
+            ]
+            link_card = widget.card_by_quest[
+                next(
+                    index
+                    for index, quest in enumerate(workspace.quests)
+                    if quest.id == "esc_link_1"
+                )
+            ]
+            deep_card = widget.card_by_quest[
+                next(
+                    index
+                    for index, quest in enumerate(workspace.quests)
+                    if quest.id == "esc_link_3_child"
+                )
+            ]
+            self.assertEqual(root_card.accent_color.name(), ROOT_NODE_HEX)
+            self.assertEqual(
+                link_card.accent_color.name(), LEVEL_ONE_NODE_HEX
+            )
+            self.assertLess(
+                deep_card.accent_color.saturation(),
+                link_card.accent_color.saturation(),
+            )
+
+            widget.resize(1600, 1000)
+            widget.show()
+            self.app.processEvents()
+
+            left_first_level = [
+                card
+                for card in widget.card_items
+                if card.depth == 1 and getattr(card, "side", "") == "left"
+            ]
+            self.assertGreaterEqual(len(left_first_level), 2)
+            left_x = {
+                card.mapTo(widget.canvas, QPoint(0, 0)).x()
+                for card in left_first_level
+            }
+            self.assertEqual(len(left_x), 1)
+
+            link_three = widget.card_by_quest[
+                next(
+                    index
+                    for index, quest in enumerate(workspace.quests)
+                    if quest.id == "esc_link_3"
+                )
+            ]
+            self.assertEqual(getattr(link_three, "side", ""), "left")
+            self.assertEqual(
+                link_three.mapTo(widget.canvas, QPoint(0, 0)).x(),
+                next(iter(left_x)),
+            )
+            self.assertLess(
+                deep_card.mapTo(widget.canvas, QPoint(0, 0)).x(),
+                link_three.mapTo(widget.canvas, QPoint(0, 0)).x(),
+            )
+            for card in widget.card_items:
+                self.assertLessEqual(
+                    card.description_label.maximumHeight(), 32
+                )
+                self.assertLessEqual(
+                    card.description_label.geometry().bottom(),
+                    card.contentsRect().bottom(),
+                )
+        finally:
+            widget.deleteLater()
+
+    def test_story_map_reference_is_symmetric_and_paints(self) -> None:
+        from PySide6.QtCore import QPoint, QRect
+
+        from qt_studio.widgets.story_map import StoryMapWidget
+
+        project_path = (
+            PROJECT_ROOT
+            / "qt_studio"
+            / "projects"
+            / "my_story_mod_test.json"
+        )
+        workspace = load_workspace_json(project_path)
+        widget = StoryMapWidget(workspace)
+        try:
+            widget.resize(1600, 1000)
+            widget.show()
+            self.app.processEvents()
+
+            def card_for(quest_id: str):
+                index = next(
+                    position
+                    for position, quest in enumerate(workspace.quests)
+                    if quest.id == quest_id
+                )
+                return widget.card_by_quest[index]
+
+            first = card_for("starter_quest")
+            second = card_for("vtoroy_kvest")
+            third = card_for("tretiy_kvest")
+
+            # Первый основной квест — строго на оси симметрии холста.
+            self.assertEqual(first.geometry().center().x(), widget.center_x)
+            self.assertEqual(first.geometry().center().x(), widget.canvas.width() // 2)
+            # Второй и третий основные квесты — симметричная развилка.
+            self.assertLessEqual(
+                abs(
+                    (second.geometry().center().x()
+                     + third.geometry().center().x()) / 2
+                    - first.geometry().center().x()
+                ),
+                2,
+            )
+
+            rectangles = []
+            for card in widget.card_items:
+                top_left = card.mapTo(widget.canvas, QPoint(0, 0))
+                rectangles.append(
+                    (card.quest.id, QRect(top_left, card.size()))
+                )
+            for first_index in range(len(rectangles)):
+                for second_index in range(first_index + 1, len(rectangles)):
+                    left_id, left_rect = rectangles[first_index]
+                    right_id, right_rect = rectangles[second_index]
+                    self.assertFalse(
+                        left_rect.intersects(right_rect),
+                        f"Карточки {left_id} и {right_id} пересекаются",
+                    )
+
+            # paintEvent холста и grab() выполняются без ошибок.
+            pixmap = widget.canvas.grab()
+            self.assertFalse(pixmap.isNull())
+            self.assertFalse(widget.grab().isNull())
+        finally:
+            widget.deleteLater()
+
+    def test_give_task_does_not_create_story_map_edges(self) -> None:
+        from qt_studio.widgets.story_map import StoryMapWidget
+
+        workspace = make_default_workspace("give_task_map_mod")
+        root = workspace.quests[0]
+        root.id = "q_root"
+        root.title_ru = "Корень"
+        given = workspace.add_quest("Выдаваемый")
+        given.id = "q_given"
+        linked = workspace.add_quest("Привязанное звено")
+        linked.id = "q_linked"
+
+        # give_task в диалоге взятия не является ребром графа сюжета.
+        root.take_dialog.phrases[0].actions.append(
+            {"type": "give_task", "task_id": "q_given"}
+        )
+        # start_next_quest из on_init_actions должен построить ребро.
+        root.on_init_actions.append(
+            {
+                "type": "start_next_quest",
+                "target_quest_id": "q_linked",
+                "link_role": "subquest",
+            }
+        )
+
+        widget = StoryMapWidget(workspace)
+        try:
+            self.assertEqual(widget.card_count, 3)
+            self.assertEqual(len(widget.edge_items), 1)
+            self.assertEqual(widget.card_by_quest[0].depth, 0)
+            self.assertEqual(widget.card_by_quest[1].depth, 0)
+            self.assertEqual(widget.card_by_quest[2].depth, 1)
+        finally:
+            widget.deleteLater()
 
     def test_default_complete_info_falls_back_to_quest_id(self) -> None:
         workspace = make_default_workspace("auto_info_mod")

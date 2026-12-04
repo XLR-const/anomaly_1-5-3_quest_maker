@@ -140,6 +140,14 @@ class PaletteComboBox(QComboBox):
         seen: set[str] = set()
         for category in self._sources():
             if category == "info_portions":
+                # Поршни завершения квестов доступны без ручного ввода.
+                for quest in self._workspace.quests or []:
+                    info = str(
+                        quest.effective_complete_info() or ""
+                    ).strip()
+                    if info and info not in seen:
+                        entries.append((f"{info} [Квест]", info))
+                        seen.add(info)
                 values = list(self._workspace.info_portions or [])
                 for name in values:
                     text = str(name or "").strip()
@@ -212,9 +220,11 @@ class QuestComboBox(QComboBox):
         parent: QWidget | None = None,
         value: str = "",
         placeholder: str = "",
+        current_value: str = "",
     ) -> None:
         super().__init__(parent)
         self._workspace = workspace
+        self._current_value = str(current_value or "").strip()
         self.setEditable(True)
         self.setInsertPolicy(QComboBox.NoInsert)
         self.setMinimumContentsLength(8)
@@ -230,6 +240,22 @@ class QuestComboBox(QComboBox):
             return []
         entries: list[tuple[str, str]] = []
         seen: set[str] = set()
+        if self._current_value:
+            current_title = self._current_value
+            for quest in self._workspace.quests:
+                if str(getattr(quest, "id", "") or "") == self._current_value:
+                    current_title = (
+                        str(getattr(quest, "title_ru", "") or "").strip()
+                        or self._current_value
+                    )
+                    break
+            entries.append(
+                (
+                    f"Текущий квест ({current_title})",
+                    self._current_value,
+                )
+            )
+            seen.add(self._current_value)
         for quest in self._workspace.quests:
             quest_id = str(getattr(quest, "id", "") or "").strip()
             if not quest_id or quest_id in seen:
@@ -242,9 +268,15 @@ class QuestComboBox(QComboBox):
 
     def refresh_items(self, keep_value: str | None = None) -> None:
         """Перечитывает список квестов, сохраняя текущее значение."""
-        target = _clean_id(self.currentText()) if keep_value is None else str(
-            keep_value or ""
-        ).strip()
+        if keep_value is None:
+            current_data = self.currentData()
+            target = (
+                str(current_data).strip()
+                if current_data is not None and str(current_data).strip()
+                else _clean_id(self.currentText())
+            )
+        else:
+            target = str(keep_value or "").strip()
         blocker = QSignalBlocker(self)
         try:
             self.clear()
@@ -253,6 +285,8 @@ class QuestComboBox(QComboBox):
             index = self.findData(target) if target else -1
             if index >= 0:
                 self.setCurrentIndex(index)
+                if self.lineEdit() is not None:
+                    self.lineEdit().setText(self.itemText(index))
             else:
                 self.setCurrentIndex(-1)
                 self.setEditText(target)
@@ -276,9 +310,13 @@ class QuestComboBox(QComboBox):
     def set_value(self, value: str) -> None:
         """Выбирает квест по ID или вводит значение вручную."""
         target = str(value or "").strip()
+        if not target and self._current_value:
+            target = self._current_value
         index = self.findData(target) if target else -1
         if index >= 0:
             self.setCurrentIndex(index)
+            if self.lineEdit() is not None:
+                self.lineEdit().setText(self.itemText(index))
         else:
             self.setCurrentIndex(-1)
             self.setEditText(target)
@@ -351,6 +389,7 @@ ACTION_FIELDS: dict[str, list[FieldSpec]] = {
     "complete_task": [],
     "start_next_quest": [
         ("target_quest_id", "Целевой квест", "quest", ""),
+        ("link_role", "Роль связи на карте", "link_role", ""),
         (
             "add_bridge_stage",
             "Добавить промежуточный этап-связку в КПК",
@@ -515,6 +554,11 @@ class _RuleRowBase(QFrame):
                         page,
                         value=default_value,
                         placeholder="Квест проекта",
+                        current_value=(
+                            self._task_id
+                            if type_name == "give_task"
+                            else ""
+                        ),
                     )
                 elif completion and kind == "text":
                     if len(completion) > 1:
@@ -556,9 +600,33 @@ class _RuleRowBase(QFrame):
         )
         self._apply_type()
 
-    @staticmethod
-    def _make_editor(kind: str, default: Any, parent: QWidget) -> QWidget:
+    def _default_link_role(self) -> str:
+        """Роль связи по умолчанию зависит от места вызова действия."""
+        list_widget = self.parentWidget()
+        while list_widget is not None and not isinstance(
+            list_widget, _RuleListBase
+        ):
+            list_widget = list_widget.parentWidget()
+        if list_widget is not None:
+            owner = list_widget.parentWidget()
+            while owner is not None:
+                if getattr(owner, "on_complete_actions", None) is list_widget:
+                    return "main_next"
+                owner = owner.parentWidget()
+        return "subquest"
+
+    def _make_editor(
+        self, kind: str, default: Any, parent: QWidget
+    ) -> QWidget:
         """Создаёт редактор поля нужного вида."""
+        if kind == "link_role":
+            combo = QComboBox(parent)
+            combo.addItem("Следующий основной квест", "main_next")
+            combo.addItem("Подквест-звено", "subquest")
+            selected = str(default or self._default_link_role())
+            index = combo.findData(selected)
+            combo.setCurrentIndex(max(0, index))
+            return combo
         if kind == "int":
             spin = QSpinBox(parent)
             spin.setRange(0, 1_000_000_000)
@@ -684,9 +752,16 @@ class _RuleRowBase(QFrame):
                 editor.setValue(0)
         elif isinstance(editor, QCheckBox):
             editor.setChecked(bool(value))
-        elif isinstance(editor, (PaletteComboBox, QuestComboBox)):
+        elif isinstance(editor, QuestComboBox):
+            target = str(value or "").strip()
+            if not target and key == "give_task.task_id":
+                target = self._task_id
+            editor.set_value(target)
+        elif isinstance(editor, PaletteComboBox):
             editor.set_value(str(value or ""))
         elif isinstance(editor, QComboBox):
+            if kind == "link_role" and not str(value or "").strip():
+                value = self._default_link_role()
             target = value
             index = editor.findData(target)
             if index < 0 and kind == "bool":
@@ -758,6 +833,9 @@ class _RuleRowBase(QFrame):
             )
         elif type_name == "complete_task" and self._task_id:
             result["task_id"] = self._task_id
+        elif type_name == "start_next_quest":
+            role = str(result.get("link_role") or "").strip()
+            result["link_role"] = role or self._default_link_role()
         return result
 
 
@@ -810,6 +888,12 @@ class ActionRuleRow(_RuleRowBase):
         ]
         self._target_editor.setMinimumWidth(180)
         self._target_editor.setMaximumWidth(320)
+        self._link_role_editor = self._editors.get(
+            "start_next_quest.link_role"
+        )
+        if self._link_role_editor is not None:
+            self._link_role_editor.setMinimumWidth(170)
+            self._link_role_editor.setMaximumWidth(230)
         self._bridge_check.setText("Этап-связка в КПК")
         self._bridge_check.setToolTip(
             "Добавить промежуточный этап-связку в КПК"
