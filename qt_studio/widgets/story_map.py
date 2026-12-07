@@ -63,6 +63,9 @@ ARROW_HALF_WIDTH = 6
 SUB_LANE_MARGIN = 14
 SUB_LANE_STEP = 18
 SUB_START_STEP = 12
+#: Развод схождения магистрали: разные точки входа и высоты коридора.
+MAIN_LANE_SPREAD = 60
+MAIN_LANE_Y_STEP = 6
 _CENTER_OFFSET = (CARD_W - 1) // 2
 
 
@@ -352,18 +355,85 @@ class MapCanvas(QWidget):
             ]
         painter.drawPolygon(QPolygon(points))
 
-    def _draw_main_edge(
-        self, painter: QPainter, parent: QuestCard, child: QuestCard
-    ) -> None:
+    def _main_edge_lanes(self) -> dict[tuple[int, int], tuple[int, int]]:
+        """Индекс и число магистральных стрелок, сходящихся в один квест."""
+        groups: dict[int, list[tuple[QuestCard, QuestCard]]] = {}
+        for parent, child, kind, _color in self.edges:
+            if kind != "main":
+                continue
+            groups.setdefault(child.quest_index, []).append((parent, child))
+        lanes: dict[tuple[int, int], tuple[int, int]] = {}
+        for items in groups.values():
+            items.sort(
+                key=lambda pair: pair[0].geometry().center().x()
+            )
+            total = len(items)
+            for position, (parent, child) in enumerate(items):
+                lanes[(parent.quest_index, child.quest_index)] = (
+                    position,
+                    total,
+                )
+        return lanes
+
+    def _main_edge_segments(
+        self,
+        parent: QuestCard,
+        child: QuestCard,
+        lane_index: int = 0,
+        lane_count: int = 1,
+    ) -> tuple[list[tuple[QPoint, QPoint]], QPoint]:
+        """Три ортогональных отрезка и точка острия магистральной стрелки."""
         parent_rect = parent.geometry()
         child_rect = child.geometry()
         start = QPoint(parent_rect.center().x(), parent_rect.bottom())
-        end = QPoint(child_rect.center().x(), child_rect.top())
-        mid_y = (start.y() + end.y()) // 2
-        painter.drawLine(start.x(), start.y(), start.x(), mid_y)
-        painter.drawLine(start.x(), mid_y, end.x(), mid_y)
-        painter.drawLine(end.x(), mid_y, end.x(), end.y())
+        end_x = child_rect.center().x()
+        mid_y = (start.y() + child_rect.top()) // 2
+        if lane_count > 1:
+            offset = lane_index - (lane_count - 1) / 2
+            spread = min(MAIN_LANE_SPREAD, CARD_W // (lane_count + 1))
+            end_x += round(offset * spread)
+            mid_y += round(offset * MAIN_LANE_Y_STEP)
+            mid_y = max(start.y() + 2, min(child_rect.top() - 2, mid_y))
+        end = QPoint(end_x, child_rect.top())
+        segments = [
+            (start, QPoint(start.x(), mid_y)),
+            (QPoint(start.x(), mid_y), QPoint(end.x(), mid_y)),
+            (QPoint(end.x(), mid_y), end),
+        ]
+        return segments, end
+
+    def _draw_main_edge(
+        self,
+        painter: QPainter,
+        parent: QuestCard,
+        child: QuestCard,
+        lane_index: int = 0,
+        lane_count: int = 1,
+    ) -> None:
+        segments, end = self._main_edge_segments(
+            parent, child, lane_index, lane_count
+        )
+        for start, finish in segments:
+            painter.drawLine(start, finish)
         self._draw_arrow(painter, end, "down")
+
+    def main_edge_paths(
+        self,
+    ) -> list[tuple[str, str, list[tuple[QPoint, QPoint]]]]:
+        """Возвращает геометрию магистральных стрелок для проверок."""
+        lanes = self._main_edge_lanes()
+        paths: list[tuple[str, str, list[tuple[QPoint, QPoint]]]] = []
+        for parent, child, kind, _color in self.edges:
+            if kind != "main":
+                continue
+            lane_index, lane_count = lanes.get(
+                (parent.quest_index, child.quest_index), (0, 1)
+            )
+            segments, _end = self._main_edge_segments(
+                parent, child, lane_index, lane_count
+            )
+            paths.append((parent.quest.id, child.quest.id, segments))
+        return paths
 
     def _sub_edge_lanes(self) -> dict[tuple[int, int], tuple[int, int]]:
         """Индекс и число стрелок для каждого родителя и стороны крыла."""
@@ -456,6 +526,7 @@ class MapCanvas(QWidget):
         painter.fillRect(self.rect(), QColor(_CANVAS_HEX))
         painter.setRenderHint(QPainter.Antialiasing, True)
         lanes = self._sub_edge_lanes()
+        main_lanes = self._main_edge_lanes()
         for parent, child, kind, color in self.edges:
             pen = QPen(color, 2)
             pen.setCapStyle(Qt.FlatCap)
@@ -463,7 +534,16 @@ class MapCanvas(QWidget):
             painter.setPen(pen)
             painter.setBrush(color)
             if kind == "main":
-                self._draw_main_edge(painter, parent, child)
+                lane_index, lane_count = main_lanes.get(
+                    (parent.quest_index, child.quest_index), (0, 1)
+                )
+                self._draw_main_edge(
+                    painter,
+                    parent,
+                    child,
+                    lane_index,
+                    lane_count,
+                )
             else:
                 lane_index, lane_count = lanes.get(
                     (parent.quest_index, child.quest_index), (0, 1)

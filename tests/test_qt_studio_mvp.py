@@ -2614,6 +2614,114 @@ class StoryChainAndMapTests(unittest.TestCase):
         finally:
             widget.deleteLater()
 
+    def test_long_chain_stress_project_layout_and_scroll(self) -> None:
+        from PySide6.QtCore import QPoint, QRect
+
+        from qt_studio.widgets.story_map import StoryMapWidget
+
+        project_path = (
+            PROJECT_ROOT
+            / "qt_studio"
+            / "projects"
+            / "long_chain_stress_test.json"
+        )
+        workspace = load_workspace_json(project_path)
+        widget = StoryMapWidget(workspace)
+        try:
+            widget.resize(1600, 1000)
+            widget.show()
+            self.app.processEvents()
+            widget.canvas.repaint()
+            pixmap = widget.canvas.grab()
+            self.assertFalse(pixmap.isNull())
+            self.assertEqual(widget.card_count, len(workspace.quests))
+
+            main_ids = {
+                "ch1_arrival",
+                "ch2_recon",
+                "ch3_intercept",
+                "ch4a_assault",
+                "ch4b_stealth",
+                "ch5_hq",
+                "ch6_breakthrough",
+                "ch7_lab",
+                "ch8_final",
+            }
+            card_ids = {card.quest.id for card in widget.card_items}
+            self.assertTrue(main_ids.issubset(card_ids))
+            self.assertEqual(
+                len([quest for quest in workspace.quests if quest.id in main_ids]),
+                9,
+            )
+
+            rectangles = []
+            for card in widget.card_items:
+                top_left = card.mapTo(widget.canvas, QPoint(0, 0))
+                rect = QRect(top_left, card.size())
+                rectangles.append((card.quest.id, rect))
+                self.assertGreaterEqual(rect.left(), 0)
+                self.assertGreaterEqual(rect.top(), 0)
+                self.assertLessEqual(
+                    rect.right(), widget.canvas.width(), card.quest.id
+                )
+                self.assertLessEqual(
+                    rect.bottom(), widget.canvas.height(), card.quest.id
+                )
+            for first in range(len(rectangles)):
+                for second in range(first + 1, len(rectangles)):
+                    left_id, left_rect = rectangles[first]
+                    right_id, right_rect = rectangles[second]
+                    self.assertFalse(
+                        left_rect.intersects(right_rect),
+                        f"Карточки {left_id} и {right_id} пересекаются",
+                    )
+
+            # Высота длинного холста больше стандартного окна и прокручивается.
+            self.assertGreater(widget.canvas.height(), 900)
+            viewport_height = widget.scroll_area.viewport().height()
+            self.assertGreater(widget.canvas.height(), viewport_height)
+            vbar = widget.scroll_area.verticalScrollBar()
+            self.assertTrue(vbar.isVisible())
+            self.assertGreater(vbar.maximum(), 0)
+            vbar.setValue(vbar.maximum())
+            self.app.processEvents()
+            self.assertEqual(vbar.value(), vbar.maximum())
+
+            def segments_overlap(first_segment, second_segment) -> bool:
+                (a1, a2), (b1, b2) = first_segment, second_segment
+                if a1.y() == a2.y() == b1.y() == b2.y():
+                    lo1, hi1 = sorted((a1.x(), a2.x()))
+                    lo2, hi2 = sorted((b1.x(), b2.x()))
+                    return max(lo1, lo2) < min(hi1, hi2)
+                if a1.x() == a2.x() == b1.x() == b2.x():
+                    lo1, hi1 = sorted((a1.y(), a2.y()))
+                    lo2, hi2 = sorted((b1.y(), b2.y()))
+                    return max(lo1, lo2) < min(hi1, hi2)
+                return False
+
+            # Стрелки схождения (4А/4Б -> Глава 5) не должны наезжать друг на друга.
+            paths = widget.canvas.main_edge_paths()
+            converging: dict[str, list[tuple[str, list]]] = {}
+            for parent_id, child_id, segments in paths:
+                converging.setdefault(child_id, []).append(
+                    (parent_id, segments)
+                )
+            self.assertEqual(len(converging.get("ch5_hq", [])), 2)
+            for child_id, items in converging.items():
+                for first in range(len(items)):
+                    for second in range(first + 1, len(items)):
+                        for first_segment in items[first][1]:
+                            for second_segment in items[second][1]:
+                                self.assertFalse(
+                                    segments_overlap(
+                                        first_segment, second_segment
+                                    ),
+                                    "Стрелки схождения в "
+                                    f"{child_id} наезжают друг на друга",
+                                )
+        finally:
+            widget.deleteLater()
+
     def test_story_map_reference_is_symmetric_and_paints(self) -> None:
         from PySide6.QtCore import QPoint, QRect
 
