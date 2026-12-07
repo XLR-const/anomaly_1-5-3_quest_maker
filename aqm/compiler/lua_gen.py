@@ -17,6 +17,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import TYPE_CHECKING, Any, Sequence
 
 from aqm.core.models import (
@@ -62,6 +63,10 @@ DEFAULT_ICON = "ui_inGame2_Put_v_pripyat"
 DEFAULT_PRIOR = 60
 #: Типы Lua-таблиц, в которые регистрируются плоские функции.
 ENGINE_TABLES = ("task_functor", "task_status_functor", "xr_effects", "dialogs")
+#: Порог верхнеуровневых ``local``, после которого включается модульная
+#: область видимости (``local M = {}``). Небольшие проекты (включая
+#: Warfare-эталон) остаются байт-идентичными прежнему выводу.
+MODULE_SCOPE_LOCAL_LIMIT = 100
 #: Зарезервированные слова Lua 5.1, которые нельзя использовать как ключи
 #: таблицы без скобок.
 _LUA_RESERVED = frozenset(
@@ -837,7 +842,63 @@ class LuaGenerator:
         script = "\n\n".join(
             block.rstrip() for block in blocks if block.strip()
         ) + "\n"
-        return script.replace("__SCRIPT_NAME__", module_name)
+        script = script.replace("__SCRIPT_NAME__", module_name)
+        public_names = {function_name for _, _, function_name in registrations}
+        return self._apply_module_scope(script, public_names)
+
+    @staticmethod
+    def _apply_module_scope(
+        script: str, public_names: set[str]
+    ) -> str:
+        """Укладывает ``main chunk`` в лимит LuaJIT (200 ``local``).
+
+        Крупные многоквестовые моды раньше объявляли сотни ``local
+        function`` на верхнем уровне. Если таких объявлений больше
+        :data:`MODULE_SCOPE_LOCAL_LIMIT`, все внутренние хелперы и данные
+        переносятся в ``local M = {}``, а публичные функции (``task_functor``,
+        ``xr_effects``, ``dialogs``, ``tm_*.ltx``) остаются глобальными.
+        Небольшие проекты возвращаются без изменений.
+        """
+        if len(re.findall(r"(?m)^local\s", script)) <= MODULE_SCOPE_LOCAL_LIMIT:
+            return script
+
+        header_end = script.find("]]")
+        if header_end >= 0:
+            header = script[: header_end + 2]
+            body = script[header_end + 2 :]
+        else:
+            header, body = "", script
+
+        declarations = re.findall(
+            r"(?m)^local\s+(function\s+)?([A-Za-z_]\w*)", body
+        )
+        helper_names = {
+            name
+            for is_function, name in declarations
+            if not (is_function and name in public_names)
+        }
+
+        def _replace_declaration(match: re.Match[str]) -> str:
+            is_function = bool(match.group(1))
+            name = match.group(2)
+            if is_function and name in public_names:
+                return f"function {name}"
+            if is_function:
+                return f"function M.{name}"
+            return f"M.{name}"
+
+        body = re.sub(
+            r"(?m)^local\s+(function\s+)?([A-Za-z_]\w*)",
+            _replace_declaration,
+            body,
+        )
+        body = LuaGenerator._rename_identifiers(body, helper_names)
+        return (
+            header
+            + "\n\n-- Module namespace: keeps the main chunk below the LuaJIT "
+            "local-variable limit.\nlocal M = {}"
+            + body
+        )
 
     # ------------------------------------------------------------------
     # Служебные представления данных
@@ -2551,6 +2612,77 @@ end"""
             ]
         )
         return "\n".join(lines)
+
+    @staticmethod
+    def _rename_identifiers(body: str, names: set[str]) -> str:
+        """Переименовывает идентификаторы только в коде, не в строках.
+
+        Строковые литералы (``kind = "give_item"``) и комментарии должны
+        оставаться нетронутыми, иначе диспетчеризация действий ломается.
+        """
+        out: list[str] = []
+        index = 0
+        length = len(body)
+        while index < length:
+            char = body[index]
+            if char == "-" and body.startswith("--", index):
+                if body.startswith("--[[", index):
+                    end = body.find("]]", index + 4)
+                    if end < 0:
+                        out.append(body[index:])
+                        break
+                    out.append(body[index : end + 2])
+                    index = end + 2
+                    continue
+                end = body.find("\n", index)
+                if end < 0:
+                    out.append(body[index:])
+                    break
+                out.append(body[index:end])
+                index = end
+                continue
+            if char in ('"', "'"):
+                quote = char
+                end = index + 1
+                while end < length:
+                    if body[end] == "\\":
+                        end += 2
+                        continue
+                    if body[end] == quote:
+                        end += 1
+                        break
+                    end += 1
+                out.append(body[index:end])
+                index = end
+                continue
+            if char == "[":
+                long_open = re.match(r"\[(=*)\[", body[index:])
+                if long_open:
+                    close = "]" + long_open.group(1) + "]"
+                    end = body.find(close, index + len(long_open.group(0)))
+                    if end < 0:
+                        out.append(body[index:])
+                        break
+                    index = end + len(close)
+                    out.append(body[index - len(close) : index])
+                    continue
+            if char.isalpha() or char == "_":
+                end = index + 1
+                while end < length and (
+                    body[end].isalnum() or body[end] == "_"
+                ):
+                    end += 1
+                name = body[index:end]
+                previous = body[index - 1] if index > 0 else ""
+                if name in names and previous != ".":
+                    out.append("M." + name)
+                else:
+                    out.append(name)
+                index = end
+                continue
+            out.append(char)
+            index += 1
+        return "".join(out)
 
     # ------------------------------------------------------------------
     # Lua-сериализация

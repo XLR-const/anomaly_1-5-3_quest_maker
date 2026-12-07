@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 import sys
 import tempfile
 import unittest
@@ -450,6 +451,62 @@ class WorkspaceModelTests(unittest.TestCase):
         )
         self.assertEqual(action.target_alias, built.target_squad_id)
         self.assertNotEqual(action.target_alias, "bandit_squad")
+
+    def test_long_chain_script_stays_under_luajit_local_limit(self) -> None:
+        """Крупный проект не превышает лимит LuaJIT по ``local``."""
+        path = (
+            PROJECT_ROOT
+            / "qt_studio"
+            / "projects"
+            / "long_chain_stress_test.json"
+        )
+        project = build_mod_project(load_workspace_json(path))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            builder = ModBuilder(output_dir=Path(tmp), vanilla_root=None)
+            try:
+                self.assertTrue(builder.build_project(project, validate=False))
+            finally:
+                builder.close()
+            script_path = (
+                Path(tmp)
+                / "long_chain_stress_test"
+                / "gamedata"
+                / "scripts"
+                / "long_chain_stress_test_quests.script"
+            )
+            script = script_path.read_text(encoding="cp1251")
+
+        top_level_locals = re.findall(r"(?m)^local\s", script)
+        self.assertLess(len(top_level_locals), 30)
+
+        starts = [
+            match.start()
+            for match in re.finditer(
+                r"(?m)^(?:local\s+)?function\s+", script
+            )
+        ]
+        starts.append(len(script))
+        for index in range(len(starts) - 1):
+            block = script[starts[index] : starts[index + 1]]
+            local_count = len(re.findall(r"(?m)^\s*local\s", block))
+            self.assertLessEqual(
+                local_count, 30, block.split("(", 1)[0].strip()
+            )
+
+        public_names = re.findall(
+            r'(?m)^\t(?:task_functor|task_status_functor|xr_effects|dialogs)'
+            r'\["[^"]+"\]\s*=\s*([A-Za-z_]\w*)$',
+            script,
+        )
+        self.assertTrue(public_names)
+        for name in public_names:
+            self.assertRegex(
+                script, rf"(?m)^function {re.escape(name)}\s*\("
+            )
+            self.assertNotRegex(
+                script, rf"(?m)^local function {re.escape(name)}\s*\("
+            )
 
     def test_embedded_vanilla_root_is_used_by_default_and_on_fallback(
         self,
