@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import os
 import re
+import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -476,6 +478,30 @@ class WorkspaceModelTests(unittest.TestCase):
                 / "long_chain_stress_test_quests.script"
             )
             script = script_path.read_text(encoding="cp1251")
+            luac = shutil.which("luac")
+            luajit = shutil.which("luajit")
+            if luac:
+                checked = subprocess.run(
+                    [luac, "-p", str(script_path)],
+                    capture_output=True,
+                    text=True,
+                )
+                self.assertEqual(checked.returncode, 0, checked.stderr)
+            elif luajit:
+                checked = subprocess.run(
+                    [
+                        luajit,
+                        "-b",
+                        str(script_path),
+                        str(Path(tmp) / "checked.luac"),
+                    ],
+                    capture_output=True,
+                    text=True,
+                )
+                self.assertEqual(checked.returncode, 0, checked.stderr)
+
+        for invalid in ("local function M.", "local M.", ":M."):
+            self.assertNotIn(invalid, script)
 
         top_level_locals = re.findall(r"(?m)^local\s", script)
         self.assertLess(len(top_level_locals), 30)

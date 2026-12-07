@@ -2674,7 +2674,9 @@ end"""
                     end += 1
                 name = body[index:end]
                 previous = body[index - 1] if index > 0 else ""
-                if name in names and previous != ".":
+                # Не трогаем поля/методы объектов: ``obj.field`` и
+                # ``obj:method`` — это не обращения к хелперам модуля.
+                if name in names and previous not in ".:":
                     out.append("M." + name)
                 else:
                     out.append(name)
