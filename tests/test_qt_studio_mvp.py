@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import re
 import shutil
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -2351,6 +2352,144 @@ class StoryChainAndMapTests(unittest.TestCase):
         from PySide6.QtWidgets import QApplication
 
         cls.app = QApplication.instance() or QApplication([])
+
+    def test_long_chain_assets_exist_in_database_and_palette(self) -> None:
+        from qt_studio.io_project import workspace_to_dict
+
+        project_path = (
+            PROJECT_ROOT
+            / "qt_studio"
+            / "projects"
+            / "long_chain_stress_test.json"
+        )
+        workspace = load_workspace_json(project_path)
+        payload = workspace_to_dict(workspace)
+
+        db_path = PROJECT_ROOT / "aqm" / "data" / "anomaly_db.sqlite"
+        self.assertTrue(db_path.is_file())
+        connection = sqlite3.connect(db_path)
+        try:
+            smarts = {
+                row[0]
+                for row in connection.execute("select id from smarts")
+            }
+            npcs = {
+                row[0]
+                for row in connection.execute("select id from npcs")
+            }
+            items = {
+                row[0]
+                for row in connection.execute("select id from items")
+            }
+            squads = {
+                row[0]
+                for row in connection.execute("select id from squads")
+            }
+            smart_names = {
+                row[0]: row[1]
+                for row in connection.execute(
+                    "select id, name_ru from smarts"
+                )
+            }
+        finally:
+            connection.close()
+
+        custom_npcs = {
+            str(record.get("id") or "")
+            for record in payload.get("custom_npcs") or []
+        }
+        custom_squads = {
+            str(record.get("id") or "")
+            for record in payload.get("custom_squads") or []
+        }
+        used_smarts: set[str] = set()
+        used_npcs: set[str] = set()
+        used_items: set[str] = set()
+        used_squads: set[str] = set()
+
+        def walk(node):
+            if isinstance(node, dict):
+                yield node
+                for value in node.values():
+                    yield from walk(value)
+            elif isinstance(node, list):
+                for value in node:
+                    yield from walk(value)
+
+        for node in walk(payload):
+            kind = str(node.get("type") or "")
+            if kind in {"spawn_squad", "remove_squad", "set_target"}:
+                if node.get("squad_alias"):
+                    used_squads.add(str(node["squad_alias"]))
+            if kind in {"spawn_squad", "clear_smart"}:
+                if node.get("smart_alias"):
+                    used_smarts.add(str(node["smart_alias"]))
+            if kind == "spawn_npc_item" and node.get("target_alias"):
+                used_npcs.add(str(node["target_alias"]))
+            if node.get("bridge_target_alias"):
+                used_smarts.add(str(node["bridge_target_alias"]))
+            if node.get("target_smart"):
+                used_smarts.add(str(node["target_smart"]))
+            for key in ("item_alias", "reward_item"):
+                if node.get(key):
+                    used_items.add(str(node[key]))
+
+        for quest in payload.get("quests") or []:
+            if quest.get("giver_npc"):
+                used_npcs.add(str(quest["giver_npc"]))
+            take = quest.get("take_dialog") or {}
+            if take.get("npc_id"):
+                used_npcs.add(str(take["npc_id"]))
+            for stage in quest.get("stages") or []:
+                if stage.get("target_alias"):
+                    used_smarts.add(str(stage["target_alias"]))
+                for dialog in stage.get("dialogs") or []:
+                    if dialog.get("npc_id"):
+                        used_npcs.add(str(dialog["npc_id"]))
+        for dialog in payload.get("free_dialogs") or []:
+            if dialog.get("npc_id"):
+                used_npcs.add(str(dialog["npc_id"]))
+
+        self.assertTrue(used_smarts)
+        self.assertTrue(used_items)
+        self.assertTrue(used_npcs)
+        self.assertLessEqual(used_smarts, smarts, "Выдуманные смарты")
+        self.assertLessEqual(used_items, items, "Выдуманные предметы")
+        self.assertLessEqual(
+            used_npcs,
+            npcs | custom_npcs,
+            "Выдуманные NPC",
+        )
+        self.assertLessEqual(
+            used_squads,
+            squads | custom_squads,
+            "Выдуманные отряды",
+        )
+
+        palette = payload.get("palette") or {}
+        for category, used, names in (
+            ("smarts", used_smarts, smart_names),
+            ("npcs", used_npcs, None),
+            ("items", used_items, None),
+            ("squads", used_squads, None),
+        ):
+            entries = {
+                str(record.get("id") or ""): str(
+                    record.get("label") or ""
+                )
+                for record in palette.get(category) or []
+            }
+            self.assertLessEqual(used, set(entries), category)
+            self.assertTrue(all(entries[item_id] for item_id in used), category)
+        for smart_id in used_smarts:
+            self.assertTrue(
+                any(
+                    record["id"] == smart_id
+                    and record["label"] == smart_names[smart_id]
+                    for record in palette["smarts"]
+                ),
+                smart_id,
+            )
 
     def test_chain_form_story_map_and_compile(self) -> None:
         from PySide6.QtTest import QSignalSpy
