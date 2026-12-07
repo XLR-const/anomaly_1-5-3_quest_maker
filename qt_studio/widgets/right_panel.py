@@ -190,10 +190,7 @@ class RightStudioPanel(QWidget):
         self.workspace = workspace
         self.db_search.workspace = workspace
         self.palette_panel.workspace = workspace
-        self.build_panel.workspace = workspace
-        self.build_panel.output_edit.setText(
-            self.build_panel.default_output_path()
-        )
+        self.build_panel.set_workspace(workspace)
         self.palette_panel.refresh()
 
     def close_databases(self) -> None:

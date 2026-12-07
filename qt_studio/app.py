@@ -52,7 +52,6 @@ from qt_studio.widgets.completion import (
 )
 from qt_studio.widgets.forms import SettingsForm, StageForm, TakeForm
 from qt_studio.widgets.free_dialogs import FreeDialogsWidget
-from qt_studio.widgets.merge_panel import MergePanel
 from qt_studio.widgets.right_panel import RightStudioPanel
 from qt_studio.widgets.story_map import StoryMapWidget
 
@@ -411,6 +410,7 @@ class MainWindow(QMainWindow):
         self._handling_plus = False
         self._tabs_ready = False
         self._mode = "quests"
+        self._single_visit: tuple[str, int] | None = None
 
         central = QWidget(self)
         root = QVBoxLayout(central)
@@ -446,7 +446,6 @@ class MainWindow(QMainWindow):
             ("quests", "Квесты"),
             ("story", "Карта сюжета"),
             ("free_dialogs", "Свободные диалоги"),
-            ("merge", "Слияние (Merge)"),
             ("code", "Код (.py)"),
         ):
             button = QPushButton(text, top)
@@ -478,14 +477,16 @@ class MainWindow(QMainWindow):
         self.code_page = CodePage(self)
         self.story_page = StoryMapWidget(self.workspace, self)
         self.free_dialogs_page = FreeDialogsWidget(self.workspace, self)
-        self.merge_page = MergePanel(self.workspace, self)
         self.story_map = self.story_page
         self.free_dialogs = self.free_dialogs_page
-        self.merge_panel = self.merge_page
         self.story_page.quest_open_requested.connect(self._open_quest_by_index)
         self.free_dialogs_page.changed.connect(self._on_free_dialogs_changed)
-        self.merge_page.changed.connect(self._on_merge_changed)
-        self.merge_page.merged.connect(self._on_merge_changed)
+        self._connect_build_panel(self.free_dialogs_page.right_panel)
+        dialog_list = getattr(self.free_dialogs_page, "dialog_list", None)
+        if dialog_list is not None:
+            dialog_list.currentRowChanged.connect(
+                self._on_free_dialog_row_changed
+            )
         self._build_pages()
 
         self.tabs.currentChanged.connect(self._on_tab_changed)
@@ -812,7 +813,6 @@ class MainWindow(QMainWindow):
             for page in (
                 self.story_page,
                 self.free_dialogs_page,
-                self.merge_page,
                 self.code_page,
             ):
                 self.stack.removeWidget(page)
@@ -824,7 +824,10 @@ class MainWindow(QMainWindow):
             self.completion_hub.set_workspace(workspace)
             self.story_page.set_workspace(workspace)
             self.free_dialogs_page.set_workspace(workspace)
-            self.merge_page.set_workspace(workspace)
+            free_panel = getattr(self.free_dialogs_page, "right_panel", None)
+            if free_panel is not None:
+                free_panel.set_workspace(workspace)
+                self._connect_build_panel(free_panel)
 
             self._tabs_ready = False
             for quest in workspace.quests:
@@ -833,7 +836,6 @@ class MainWindow(QMainWindow):
             for page in (
                 self.story_page,
                 self.free_dialogs_page,
-                self.merge_page,
                 self.code_page,
             ):
                 self.stack.addWidget(page)
@@ -855,6 +857,7 @@ class MainWindow(QMainWindow):
         finally:
             self.tabs.blockSignals(False)
             self._building = False
+        self._remember_single_visit("quest", quest_index)
         self.refresh_code()
 
     @property
@@ -878,7 +881,6 @@ class MainWindow(QMainWindow):
         for page in (
             self.story_page,
             self.free_dialogs_page,
-            self.merge_page,
             self.code_page,
         ):
             self.stack.addWidget(page)
@@ -904,6 +906,7 @@ class MainWindow(QMainWindow):
             self.tabs.insertTab(tab_insert_at, title)
         else:
             self.tabs.addTab(title)
+        self._connect_build_panel(editor.right_panel)
         return editor
 
     @property
@@ -926,13 +929,13 @@ class MainWindow(QMainWindow):
 
     @property
     def merge_index(self) -> int:
-        """Индекс страницы ``Слияние (Merge)`` в стеке."""
-        return self.quest_count + 2
+        """Совместимый псевдоним: слияние теперь внутри вкладки «Сборка»."""
+        return self.code_index
 
     @property
     def code_index(self) -> int:
         """Индекс страницы ``Код (.py)`` в стеке."""
-        return self.quest_count + 3
+        return self.quest_count + 2
 
     def _sync_mode_buttons(self) -> None:
         """Подсвечивает системную кнопку активного режима."""
@@ -956,6 +959,7 @@ class MainWindow(QMainWindow):
             self.stack.setCurrentIndex(index)
             self.workspace.active_quest_index = index
             self._last_valid_tab = index
+            self._remember_single_visit("quest", index)
         elif mode == "story":
             self._mode = "story"
             self.story_page.refresh()
@@ -964,14 +968,58 @@ class MainWindow(QMainWindow):
             self._mode = "free_dialogs"
             self.free_dialogs_page.refresh()
             self.stack.setCurrentWidget(self.free_dialogs_page)
-        elif mode == "merge":
-            self._mode = "merge"
-            self.stack.setCurrentWidget(self.merge_page)
+            dialog_list = getattr(self.free_dialogs_page, "dialog_list", None)
+            if dialog_list is not None:
+                self._on_free_dialog_row_changed(dialog_list.currentRow())
         elif mode == "code":
             self._mode = "code"
             self.stack.setCurrentWidget(self.code_page)
             self.refresh_code()
         self._sync_mode_buttons()
+
+    # ------------------------------------------------------------------
+    # Выборочная сборка: последний посещённый элемент
+    # ------------------------------------------------------------------
+
+    def _connect_build_panel(self, panel: RightStudioPanel | None) -> None:
+        """Связывает встроенное слияние панели с окном."""
+        if panel is None:
+            return
+        build_panel = getattr(panel, "build_panel", None)
+        if build_panel is None:
+            return
+        if getattr(build_panel, "_studio_window_wired", False):
+            return
+        try:
+            build_panel.workspace_changed.connect(self._on_merge_changed)
+        except (RuntimeError, TypeError):
+            return
+        build_panel._studio_window_wired = True
+
+    def _all_build_panels(self) -> list:
+        """Все панели «Сборка» активных колонок."""
+        panels = []
+        for editor in self.editors:
+            right = editor.right_panel
+            if right is not None:
+                panels.append(right.build_panel)
+        free_panel = getattr(self.free_dialogs_page, "right_panel", None)
+        if free_panel is not None:
+            panels.append(free_panel.build_panel)
+        return panels
+
+    def _remember_single_visit(self, kind: str, index: int) -> None:
+        """Запоминает последний квест/СД и синхронизирует все панели."""
+        if index < 0:
+            return
+        self._single_visit = (kind, index)
+        for build_panel in self._all_build_panels():
+            build_panel.set_selected_item(kind, index)
+
+    def _on_free_dialog_row_changed(self, row: int) -> None:
+        """Выбор свободного диалога в списке становится последним визитом."""
+        if 0 <= row < len(self.workspace.free_dialogs or []):
+            self._remember_single_visit("free_dialog", row)
 
     def _on_tab_changed(self, index: int) -> None:
         if self._building or index < 0:
@@ -987,6 +1035,7 @@ class MainWindow(QMainWindow):
         self.stack.setCurrentIndex(index)
         self.workspace.active_quest_index = index
         self._last_valid_tab = index
+        self._remember_single_visit("quest", index)
 
     def _on_tab_clicked(self, index: int) -> None:
         if index != self.plus_index:
@@ -997,6 +1046,7 @@ class MainWindow(QMainWindow):
                 self.stack.setCurrentIndex(index)
                 self.workspace.active_quest_index = index
                 self._last_valid_tab = index
+                self._remember_single_visit("quest", index)
             return
         self._mode = "quests"
         self._sync_mode_buttons()
@@ -1029,6 +1079,7 @@ class MainWindow(QMainWindow):
         self._last_valid_tab = new_index
         self._mode = "quests"
         self._sync_mode_buttons()
+        self._remember_single_visit("quest", new_index)
         self.mark_dirty()
         self.statusBar().showMessage(f"Создан квест «{quest.title_ru}».", 3000)
         self.refresh_code()
@@ -1058,16 +1109,24 @@ class MainWindow(QMainWindow):
         self.stack.setCurrentIndex(index)
         self.workspace.active_quest_index = index
         self._last_valid_tab = index
+        self._remember_single_visit("quest", index)
 
     def _on_free_dialogs_changed(self) -> None:
         """Свободные диалоги изменились — пересобираем код."""
+        self._refresh_single_lists()
         self.mark_dirty()
         self.refresh_code()
+
+    def _refresh_single_lists(self) -> None:
+        """Обновляет выпадающие списки выборочной сборки во всех панелях."""
+        for build_panel in self._all_build_panels():
+            build_panel.refresh_single_items()
 
     def _on_merge_changed(self, *_args) -> None:
         """После слияния обновляем карту, диалоги и живой код."""
         self.story_page.refresh()
         self.free_dialogs_page.refresh()
+        self._refresh_single_lists()
         self.mark_dirty()
         self.refresh_code()
 

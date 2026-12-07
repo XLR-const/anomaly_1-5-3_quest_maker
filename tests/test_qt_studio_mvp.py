@@ -516,12 +516,19 @@ class QtStudioWindowTests(unittest.TestCase):
                 ("quests", "Квесты"),
                 ("story", "Карта сюжета"),
                 ("free_dialogs", "Свободные диалоги"),
-                ("merge", "Слияние (Merge)"),
                 ("code", "Код (.py)"),
             ):
                 self.assertIn(mode, window.mode_buttons)
                 self.assertEqual(window.mode_buttons[mode].text(), text)
                 self.assertNotIn(text, tab_texts)
+            self.assertEqual(len(window.mode_buttons), 4)
+            self.assertNotIn("merge", window.mode_buttons)
+            self.assertFalse(
+                any(
+                    "Слияние" in button.text()
+                    for button in window.mode_buttons.values()
+                )
+            )
 
             window.select_code_tab()
             self.assertIs(window.stack.currentWidget(), window.code_page)
@@ -3143,6 +3150,148 @@ class MergePanelTests(unittest.TestCase):
                 panel.deleteLater()
 
 
+class SingleBuildInBuildPanelTests(unittest.TestCase):
+    """Выборочная сборка и Merge внутри правой вкладки «Сборка»."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        from PySide6.QtWidgets import QApplication
+
+        cls.app = QApplication.instance() or QApplication([])
+
+    def test_single_build_autoselects_last_visit_and_builds_item(self) -> None:
+        from qt_studio.app import MainWindow
+
+        window = MainWindow()
+        try:
+            window.workspace.add_quest("Второй квест")
+            window.set_workspace(window.workspace)
+            window.tabs.setCurrentIndex(1)
+            self.app.processEvents()
+
+            panel = window.editors[1].right_panel.build_panel
+            self.assertEqual(panel.current_selection(), ("quest", 1))
+            quest_id = window.workspace.quests[1].id
+
+            with tempfile.TemporaryDirectory() as tmp:
+                panel.output_edit.setText(str(Path(tmp) / "one_quest"))
+                self.assertTrue(panel.run_single_build())
+                self.assertEqual(panel.last_single_kind, "quest")
+                self.assertEqual(
+                    list(panel.last_single_project.quests), [quest_id]
+                )
+                self.assertTrue(
+                    (Path(tmp) / "one_quest" / "gamedata").is_dir()
+                )
+
+            window._switch_mode("free_dialogs")
+            page = window.free_dialogs_page
+            dialog = page.add_dialog()
+            self.app.processEvents()
+            page.dialog_list.setCurrentRow(0)
+            self.app.processEvents()
+            panel.refresh_single_items()
+            self.assertEqual(
+                panel.current_selection(), ("free_dialog", 0)
+            )
+
+            with tempfile.TemporaryDirectory() as tmp:
+                panel.output_edit.setText(str(Path(tmp) / "one_free"))
+                self.assertTrue(panel.run_single_build())
+                self.assertEqual(panel.last_single_kind, "free_dialog")
+                self.assertIn(
+                    dialog.id, panel.last_single_project.dialogs
+                )
+                self.assertNotIn(
+                    "starter_quest", panel.last_single_project.quests
+                )
+                self.assertTrue(
+                    (Path(tmp) / "one_free" / "gamedata").is_dir()
+                )
+        finally:
+            window.is_dirty = False
+            window.close()
+
+    def test_merge_section_inside_build_panel_writes_to_single_log(self) -> None:
+        from qt_studio.widgets.build_panel import BuildPanel
+
+        chapter_py = make_default_workspace("merge_py_panel")
+        chapter_py.quests[0].id = "shared_quest"
+        chapter_py.quests[0].title_ru = "Общий квест"
+        chapter_json = make_default_workspace("merge_json_panel")
+        chapter_json.quests[0].id = "shared_quest"
+        chapter_json.quests[0].title_ru = "Общий квест 2"
+
+        target = make_default_workspace("target_panel_mod")
+        panel = BuildPanel(target)
+        with tempfile.TemporaryDirectory() as tmp:
+            py_path = Path(tmp) / "merge_panel.py"
+            py_path.write_text(
+                generate_python_code(chapter_py), encoding="utf-8"
+            )
+            json_path = Path(tmp) / "merge_panel.json"
+            save_workspace_json(chapter_json, json_path)
+            try:
+                self.assertTrue(panel.merge_panel.add_file(py_path))
+                self.assertTrue(panel.merge_panel.add_file(json_path))
+                report = panel.merge_panel.check_compatibility()
+                self.assertTrue(report.issues)
+                self.assertIn("shared_quest", panel.log.toPlainText())
+
+                added = panel.merge_panel.merge_into_workspace()
+                self.assertGreater(added, 0)
+                self.assertIn("Объединено", panel.log.toPlainText())
+                labels = [
+                    panel.single_combo.itemText(i)
+                    for i in range(panel.single_combo.count())
+                ]
+                self.assertTrue(
+                    any(label.startswith("[Квест]") for label in labels),
+                    labels,
+                )
+            finally:
+                panel.deleteLater()
+
+    def test_build_single_item_keeps_only_referenced_custom_entities(
+        self,
+    ) -> None:
+        from qt_studio.compiler import build_single_item_mod_project
+
+        workspace = make_default_workspace("single_filter_mod")
+        workspace.quests[0].giver_npc = "npc_alpha"
+        workspace.add_custom_npc(
+            {
+                "id": "npc_alpha",
+                "name_ru": "Альфа",
+                "faction": "stalker",
+                "template_npc_id": "esc_2_12_stalker_wolf",
+            }
+        )
+        workspace.add_custom_npc(
+            {
+                "id": "npc_beta",
+                "name_ru": "Бета",
+                "faction": "bandit",
+                "template_npc_id": "esc_2_12_stalker_wolf",
+            }
+        )
+        second = workspace.add_quest("Второй квест")
+        second.giver_npc = "npc_beta"
+
+        project = build_single_item_mod_project(workspace, "quest", 1)
+        self.assertEqual(list(project.quests), [second.id])
+        self.assertEqual(set(project.npcs), {"npc_beta"})
+
+        free = workspace.add_free_dialog()
+        free.mode = "side_task_once"
+        free.task_title_ru = "Побочка"
+        free_project = build_single_item_mod_project(
+            workspace, "free_dialog", 0
+        )
+        self.assertIn(free.id, free_project.dialogs)
+        self.assertIn(f"{free.id}_task", free_project.quests)
+
+
 class FullUiRegressionTests(unittest.TestCase):
     """Сквозной UI-прогон всех трёх эталонных сценариев."""
 
@@ -3171,12 +3320,13 @@ class FullUiRegressionTests(unittest.TestCase):
                 for mode, text in (
                     ("story", "Карта сюжета"),
                     ("free_dialogs", "Свободные диалоги"),
-                    ("merge", "Слияние (Merge)"),
                     ("code", "Код (.py)"),
                 ):
                     self.assertNotIn(text, tab_texts)
                     self.assertIn(mode, window.mode_buttons)
                     self.assertEqual(window.mode_buttons[mode].text(), text)
+                self.assertEqual(len(window.mode_buttons), 4)
+                self.assertNotIn("merge", window.mode_buttons)
                 window._switch_mode("story")
                 self.app.processEvents()
                 self.assertIs(window.stack.currentWidget(), window.story_page)
@@ -3191,8 +3341,14 @@ class FullUiRegressionTests(unittest.TestCase):
                 self.assertFalse(
                     window.free_dialogs_page.right_panel.isHidden()
                 )
-                window._switch_mode("merge")
-                self.assertIs(window.stack.currentWidget(), window.merge_page)
+                window.show_build_panel()
+                self.assertEqual(
+                    window.right_panel.current_mode,
+                    window.right_panel.MODE_BUILD,
+                )
+                self.assertTrue(
+                    hasattr(window.right_panel.build_panel, "merge_panel")
+                )
                 window._switch_mode("code")
                 self.assertIs(window.stack.currentWidget(), window.code_page)
                 window._switch_mode("quests")

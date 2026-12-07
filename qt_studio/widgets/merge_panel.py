@@ -41,87 +41,120 @@ class MergePanel(QWidget):
         self,
         workspace: WorkspaceProject,
         parent: QWidget | None = None,
+        compact: bool = False,
     ) -> None:
         super().__init__(parent)
         self.workspace = workspace
         self.files: list[str] = []
+        self.compact = compact
+        self._log_sink = None
 
         root = QVBoxLayout(self)
-        root.setContentsMargins(0, 6, 0, 0)
-        root.setSpacing(8)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(6)
 
-        title = QLabel("Слияние проектов (Merge)", self)
-        title.setObjectName("cardTitle")
-        hint = QLabel(
-            "Добавьте .json рабочей зоны или готовый .py-скрипт и проверьте "
-            "конфликты ID перед объединением.",
-            self,
-        )
-        hint.setObjectName("mutedLabel")
-        root.addWidget(title)
-        root.addWidget(hint)
+        if not compact:
+            root.setContentsMargins(0, 6, 0, 0)
+            title = QLabel("Слияние проектов (Merge)", self)
+            title.setObjectName("cardTitle")
+            hint = QLabel(
+                "Добавьте .json рабочей зоны или готовый .py-скрипт и "
+                "проверьте конфликты ID перед объединением.",
+                self,
+            )
+            hint.setObjectName("mutedLabel")
+            root.addWidget(title)
+            root.addWidget(hint)
 
-        splitter = QSplitter(Qt.Horizontal, self)
-        splitter.setChildrenCollapsible(False)
-        root.addWidget(splitter, 1)
+            splitter = QSplitter(Qt.Horizontal, self)
+            splitter.setChildrenCollapsible(False)
+            root.addWidget(splitter, 1)
 
-        left = QWidget(self)
-        left_layout = QVBoxLayout(left)
-        left_layout.setContentsMargins(0, 0, 8, 0)
-        left_layout.setSpacing(7)
-        self.files_list = QListWidget(left)
+            left = QWidget(self)
+            left_layout = QVBoxLayout(left)
+            left_layout.setContentsMargins(0, 0, 8, 0)
+            left_layout.setSpacing(7)
+            self.files_list = QListWidget(left)
+            self.files_list.setObjectName("mergeFilesList")
+            left_layout.addWidget(self.files_list, 1)
+            self._build_file_controls(left_layout)
+            splitter.addWidget(left)
+
+            right = QWidget(self)
+            right_layout = QVBoxLayout(right)
+            right_layout.setContentsMargins(0, 0, 0, 0)
+            right_layout.setSpacing(7)
+            self._build_action_controls(right_layout)
+            self.log = QPlainTextEdit(right)
+            self.log.setObjectName("mergeLog")
+            self.log.setReadOnly(True)
+            self.log.setLineWrapMode(QPlainTextEdit.NoWrap)
+            right_layout.addWidget(self.log, 1)
+            splitter.addWidget(right)
+            splitter.setStretchFactor(0, 0)
+            splitter.setStretchFactor(1, 1)
+        else:
+            self.files_list = QListWidget(self)
+            self.files_list.setObjectName("mergeFilesList")
+            self.files_list.setMaximumHeight(96)
+            root.addWidget(self.files_list)
+            self._build_file_controls(root)
+            self._build_action_controls(root)
+            # Скрытый лог сохраняет совместимость API; сообщения уходят
+            # в единый журнал панели «Сборка» через ``set_log_sink``.
+            self.log = QPlainTextEdit(self)
+            self.log.setObjectName("mergeLog")
+            self.log.setReadOnly(True)
+            self.log.setVisible(False)
+            root.addWidget(self.log)
+
+        self.add_file_button.clicked.connect(self.add_files_dialog)
+        self.remove_file_button.clicked.connect(self.remove_selected_file)
+        self.check_button.clicked.connect(self.check_compatibility)
+        self.merge_button.clicked.connect(self.merge_into_workspace)
+        self.set_log_sink(self._log_sink)
+        self._log("INFO", "Готово к слиянию проектов.")
+
+    def _build_file_controls(self, layout) -> None:
+        """Список файлов и кнопки добавления/удаления."""
         self.files_list.setObjectName("mergeFilesList")
-        left_layout.addWidget(self.files_list, 1)
-
         file_buttons = QHBoxLayout()
-        self.add_file_button = QPushButton("+ Добавить файл...", left)
+        file_buttons.setSpacing(5)
+        self.add_file_button = QPushButton("+ Добавить файл...", self)
         self.add_file_button.setObjectName("secondaryButton")
-        self.remove_file_button = QPushButton("Удалить", left)
+        self.remove_file_button = QPushButton("Удалить", self)
         self.remove_file_button.setObjectName("dangerButton")
         for button in (self.add_file_button, self.remove_file_button):
             button.setSizePolicy(
                 QSizePolicy.MinimumExpanding, QSizePolicy.Fixed
             )
             file_buttons.addWidget(button)
-        left_layout.addLayout(file_buttons)
+        layout.addLayout(file_buttons)
 
         self.auto_prefix_check = QCheckBox(
-            "Авто-префикс при конфликте ID", left
+            "Авто-префикс при конфликте ID", self
         )
         self.auto_prefix_check.setChecked(True)
-        left_layout.addWidget(self.auto_prefix_check)
-        splitter.addWidget(left)
+        layout.addWidget(self.auto_prefix_check)
 
-        right = QWidget(self)
-        right_layout = QVBoxLayout(right)
-        right_layout.setContentsMargins(0, 0, 0, 0)
-        right_layout.setSpacing(7)
+    def _build_action_controls(self, layout) -> None:
+        """Кнопки проверки совместимости и слияния."""
         actions = QHBoxLayout()
-        self.check_button = QPushButton("Проверить совместимость", right)
+        actions.setSpacing(5)
+        self.check_button = QPushButton("Проверить совместимость", self)
         self.check_button.setObjectName("secondaryButton")
-        self.merge_button = QPushButton("Объединить в текущий проект", right)
+        self.merge_button = QPushButton("Объединить в текущий проект", self)
         self.merge_button.setObjectName("accentButton")
         for button in (self.check_button, self.merge_button):
             button.setSizePolicy(
                 QSizePolicy.MinimumExpanding, QSizePolicy.Fixed
             )
             actions.addWidget(button)
-        right_layout.addLayout(actions)
+        layout.addLayout(actions)
 
-        self.log = QPlainTextEdit(right)
-        self.log.setObjectName("mergeLog")
-        self.log.setReadOnly(True)
-        self.log.setLineWrapMode(QPlainTextEdit.NoWrap)
-        right_layout.addWidget(self.log, 1)
-        splitter.addWidget(right)
-        splitter.setStretchFactor(0, 0)
-        splitter.setStretchFactor(1, 1)
-
-        self.add_file_button.clicked.connect(self.add_files_dialog)
-        self.remove_file_button.clicked.connect(self.remove_selected_file)
-        self.check_button.clicked.connect(self.check_compatibility)
-        self.merge_button.clicked.connect(self.merge_into_workspace)
-        self._log("INFO", "Готово к слиянию проектов.")
+    def set_log_sink(self, sink) -> None:
+        """Направляет сообщения слияния во внешний журнал."""
+        self._log_sink = sink
 
     # ------------------------------------------------------------------
     # Файлы
@@ -173,7 +206,10 @@ class MergePanel(QWidget):
         self.log.clear()
 
     def _log(self, level: str, message: str) -> None:
-        """Пишет строку в лог в стиле VS Code."""
+        """Пишет строку в лог в стиле VS Code (или во внешний журнал)."""
+        if self._log_sink is not None:
+            self._log_sink(level, message)
+            return
         stamp = time.strftime("%H:%M:%S")
         self.log.appendPlainText(f"[{stamp}] {level} {message}")
 

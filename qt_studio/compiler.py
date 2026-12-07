@@ -852,7 +852,8 @@ def build_mod_project(workspace: WorkspaceProject) -> ModProject:
     used_dialog_ids: set[str] = set()
 
     source_quests = copy.deepcopy(
-        list(workspace.quests) or [make_default_quest()]
+        list(workspace.quests)
+        or ([] if workspace.free_dialogs else [make_default_quest()])
     )
     final_quest_ids: list[str] = []
     for index, draft in enumerate(source_quests, start=1):
@@ -1526,8 +1527,69 @@ def generate_single_quest_python_code(
     return generate_python_code(single)
 
 
+def build_single_item_mod_project(
+    workspace: WorkspaceProject, item_kind: str, index: int
+) -> ModProject:
+    """Собирает ``ModProject`` только из одного квеста или свободного диалога.
+
+    В результат попадают связанные диалоги и только те ``CustomNpc`` /
+    ``CustomSquad``, чьи ID встречаются в выбранном черновике.
+    """
+    kind = _text(item_kind)
+    if kind == "quest":
+        if not 0 <= index < len(workspace.quests):
+            raise IndexError(
+                f"Индекс квеста {index} вне диапазона "
+                f"0..{len(workspace.quests) - 1}."
+            )
+        quests = [copy.deepcopy(workspace.quests[index])]
+        free_dialogs = []
+    elif kind == "free_dialog":
+        source = list(workspace.free_dialogs or [])
+        if not 0 <= index < len(source):
+            raise IndexError(
+                f"Индекс свободного диалога {index} вне диапазона "
+                f"0..{len(source) - 1}."
+            )
+        quests = []
+        free_dialogs = [copy.deepcopy(source[index])]
+    else:
+        raise ValueError(
+            f"Неизвестный тип элемента: {item_kind!r} "
+            "(ожидается 'quest' или 'free_dialog')."
+        )
+
+    referenced: set[str] = set()
+    for item in (*quests, *free_dialogs):
+        referenced.update(
+            value.strip() for value in _iter_strings(item) if value.strip()
+        )
+    custom_npcs = [
+        copy.deepcopy(record)
+        for record in workspace.custom_npcs
+        if str(record.get("id") or "").strip() in referenced
+    ]
+    custom_squads = [
+        copy.deepcopy(record)
+        for record in workspace.custom_squads
+        if str(record.get("id") or "").strip() in referenced
+    ]
+    single = WorkspaceProject(
+        workspace_name=workspace.workspace_name,
+        quests=quests,
+        free_dialogs=free_dialogs,
+        palette=copy.deepcopy(workspace.palette),
+        info_portions=list(workspace.info_portions),
+        custom_npcs=custom_npcs,
+        custom_squads=custom_squads,
+        vanilla_root=workspace.vanilla_root,
+    )
+    return build_mod_project(single)
+
+
 __all__ = [
     "build_mod_project",
+    "build_single_item_mod_project",
     "generate_python_code",
     "generate_single_quest_python_code",
 ]
