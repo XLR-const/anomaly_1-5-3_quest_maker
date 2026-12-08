@@ -515,7 +515,7 @@ local function give_item(section, count, actor)
 	if given > 0 and news_manager and news_manager.relocate_item then
 		news_manager.relocate_item(obj, "in", section, given)
 	end
-end
+end__DIALOG_REWARD_HELPERS__
 
 -- Removes the requested number of items directly from the actor inventory.
 -- The transfer is reported exactly once at the end, so the engine does not
@@ -680,12 +680,10 @@ local function run_actions(actions, actor, npc, quest_id__STORY_RUN_ARGS__)
 		elseif kind == "remove_info" then
 			if db.actor then db.actor:disable_info_portion(spec.info) end
 		elseif kind == "give_money" then
-			give_money(spec.amount, actor or db.actor)
-		elseif kind == "take_money" then
+__GIVE_MONEY_CALL__		elseif kind == "take_money" then
 			take_money(spec.amount, actor or db.actor)
 		elseif kind == "give_item" then
-			give_item(spec.item, spec.count, actor or db.actor)
-		elseif kind == "remove_item" or kind == "take_item" then
+__GIVE_ITEM_CALL__		elseif kind == "remove_item" or kind == "take_item" then
 			take_item(spec.item, spec.count, actor or db.actor)
 		elseif kind == "spawn_squad" then
 			local squad = spawn_task_squad(spec.smart, spec.squad, spec.smart)
@@ -765,6 +763,18 @@ class LuaGenerator:
             entry["section"] for entry in custom_npc_spawns
         ]
         quest_ids = sorted(str(key) for key in quests)
+        turnin_quests = {
+            str(dialog.task_id)
+            for dialog in dialogs.values()
+            if getattr(dialog, "role", None) == "turnin"
+            and str(getattr(dialog, "task_id", "") or "") in quests
+        }
+        # Legacy-проекты (например, golden shield) задают NPC через
+        # npc_alias; для них вывод остаётся байт-идентичным прежнему.
+        legacy_aliases = any(
+            getattr(dialog, "npc_alias", None)
+            for dialog in dialogs.values()
+        )
 
         quest_data: dict[str, dict[str, Any]] = {}
         registrations: list[tuple[str, str, str]] = []
@@ -773,7 +783,14 @@ class LuaGenerator:
         for quest_id in quest_ids:
             quest = quests[quest_id]
             try:
-                data = self._build_quest_data(quest_id, quest, prefix)
+                data = self._build_quest_data(
+                    quest_id,
+                    quest,
+                    prefix,
+                    has_turnin=(
+                        quest_id in turnin_quests and not legacy_aliases
+                    ),
+                )
                 quest_data[quest_id] = data
             except Exception as exc:  # noqa: BLE001 - изоляция одного квеста
                 logger.error(
@@ -784,6 +801,10 @@ class LuaGenerator:
         needs_story = self._project_uses_story(quests, dialogs)
         needs_npc_item = self._project_uses_npc_item(quests, dialogs)
         needs_clear_smart = self._project_uses_clear_smart(quests, dialogs)
+        needs_dialog_rewards = (
+            not legacy_aliases
+            and self._project_uses_dialog_rewards(quests, dialogs)
+        )
         blocks.append(
             self._build_helpers(
                 module_name,
@@ -792,6 +813,7 @@ class LuaGenerator:
                 needs_clear_smart,
                 bool(custom_npc_spawns),
                 custom_npc_spawns,
+                needs_dialog_rewards,
             )
         )
 
@@ -843,6 +865,10 @@ class LuaGenerator:
             block.rstrip() for block in blocks if block.strip()
         ) + "\n"
         script = script.replace("__SCRIPT_NAME__", module_name)
+        reward_npc_arg = ", npc" if needs_dialog_rewards else ""
+        script = script.replace(
+            "__REWARD_MONEY_NPC__", reward_npc_arg
+        ).replace("__REWARD_ITEM_NPC__", reward_npc_arg)
         public_names = {function_name for _, _, function_name in registrations}
         return self._apply_module_scope(script, public_names)
 
@@ -1077,6 +1103,27 @@ class LuaGenerator:
                     cls._action_uses_clear_smart(action) for action in actions
                 ):
                     return True
+        return False
+
+    @staticmethod
+    def _project_uses_dialog_rewards(
+        quests: dict[str, Any], dialogs: dict[str, Any]
+    ) -> bool:
+        """True, если нужны dialog-хелперы выдачи предметов/денег.
+
+        Проверяются действия реплик, а также награды квестов: именно из
+        диалогового callback-а приходят first_speaker/second_speaker.
+        """
+        for dialog in dialogs.values():
+            for phrase in (getattr(dialog, "phrases", None) or {}).values():
+                for action in getattr(phrase, "actions", None) or []:
+                    if isinstance(action, (GiveItem, GiveMoney)):
+                        return True
+        for quest in quests.values():
+            if getattr(quest, "reward_money", None):
+                return True
+            if getattr(quest, "reward_item_alias", None):
+                return True
         return False
 
     @staticmethod
@@ -1396,7 +1443,11 @@ class LuaGenerator:
         raise TypeError(f"Неизвестный тип действия: {type(action).__name__}")
 
     def _build_quest_data(
-        self, quest_id: str, quest: "Quest", mod_prefix: str
+        self,
+        quest_id: str,
+        quest: "Quest",
+        mod_prefix: str,
+        has_turnin: bool = False,
     ) -> dict[str, Any]:
         """Сериализует модель квеста в структуру для ``local QUESTS``.
 
@@ -1539,6 +1590,15 @@ class LuaGenerator:
                 if quest.return_to_giver_stage is not None
                 else -1
             ),
+            # Этап, на котором реально открывается диалог сдачи. Связующий
+            # этап может быть последним в квесте, но диалог сдачи привязан
+            # к более раннему этапу возврата.
+            "complete_stage": (
+                quest.return_to_giver_stage
+                if quest.return_to_giver_stage is not None
+                else -1
+            ),
+            "turnin_dialog": bool(has_turnin),
             "return_distance": quest.return_distance,
             "last_stage": max(quest.stages) if quest.stages else 0,
             "world": any(
@@ -1604,6 +1664,7 @@ class LuaGenerator:
         needs_clear_smart: bool = False,
         needs_custom_npc_spawn: bool = False,
         custom_npc_spawns: Sequence[dict[str, str]] = (),
+        needs_dialog_rewards: bool = False,
     ) -> str:
         """Подставляет имя модуля и константы в шаблон общих хелперов.
 
@@ -1972,6 +2033,57 @@ end"""
                 + "\n\n"
             )
 
+        dialog_reward_helpers = ""
+        give_money_call = (
+            "\t\t\tgive_money(spec.amount, actor or db.actor)\n"
+        )
+        give_item_call = (
+            "\t\t\tgive_item(spec.item, spec.count, actor or db.actor)\n"
+        )
+        reward_money_npc = ""
+        reward_item_npc = ""
+        if needs_dialog_rewards:
+            dialog_reward_helpers = (
+                "\n"
+                + r"""-- Qt Studio dialog rewards: use the vanilla relocation helpers so
+-- first_speaker/second_speaker inversion is handled by the engine and the
+-- item/money lands in the actor inventory with icon and PDA sound.
+local function give_money_dialog(amount, actor, npc)
+	amount = tonumber(amount) or 0
+	if amount <= 0 then return end
+	if npc and dialogs and dialogs.relocate_money_to_actor then
+		local ok = pcall(dialogs.relocate_money_to_actor, actor, npc, amount)
+		if ok then return end
+	end
+	give_money(amount, db.actor or actor)
+end
+
+local function give_item_dialog(section, count, actor, npc)
+	if not (section and section ~= "") then return end
+	count = tonumber(count) or 1
+	if count <= 0 then return end
+	if npc and dialogs and dialogs.relocate_item_section_to_actor then
+		local ok = pcall(
+			dialogs.relocate_item_section_to_actor,
+			actor, npc, section, count
+		)
+		if ok then return end
+	end
+	give_item(section, count, db.actor or actor)
+end"""
+                + "\n"
+            )
+            give_money_call = (
+                "\t\t\tgive_money_dialog(spec.amount, "
+                "actor or db.actor, npc)\n"
+            )
+            give_item_call = (
+                "\t\t\tgive_item_dialog(spec.item, spec.count, "
+                "actor or db.actor, npc)\n"
+            )
+            reward_money_npc = ", npc"
+            reward_item_npc = ", npc"
+
         return (
             _HELPERS_TEMPLATE.replace("__SCRIPT_NAME__", script_name)
             .replace("__PDA_SOUND__", DEFAULT_PDA_SOUND)
@@ -1988,6 +2100,11 @@ end"""
                 "__CLEAR_SMART_ACTION_BRANCH__", clear_smart_branch
             )
             .replace("__CUSTOM_NPC_HELPERS__", custom_npc_helpers)
+            .replace("__DIALOG_REWARD_HELPERS__", dialog_reward_helpers)
+            .replace("__GIVE_MONEY_CALL__", give_money_call)
+            .replace("__GIVE_ITEM_CALL__", give_item_call)
+            .replace("__REWARD_MONEY_NPC__", reward_money_npc)
+            .replace("__REWARD_ITEM_NPC__", reward_item_npc)
             .strip()
         )
 
@@ -2203,7 +2320,8 @@ local function {quest_id}_status(tsk, task_id)
 {advance}		end
 	end
 
-	if quest.return_stage >= 0 and stage == quest.return_stage then
+	if quest.return_stage >= 0 and not quest.turnin_dialog
+		and stage == quest.return_stage then
 		if reached_giver(quest, tsk) then
 			return "complete"
 		end
@@ -2249,10 +2367,10 @@ local function {quest_id}_reward(actor, npc, p)
 	if not (db.actor and quest) then return end
 
 	if quest.money and quest.money > 0 then
-		give_money(quest.money, actor or db.actor)
+		give_money(quest.money, actor or db.actor__REWARD_MONEY_NPC__)
 	end
 	if quest.item ~= "" then
-		give_item(quest.item, quest.item_count, actor or db.actor)
+		give_item(quest.item, quest.item_count, actor or db.actor__REWARD_ITEM_NPC__)
 	end
 	if quest.complete_info ~= "" then
 		db.actor:give_info_portion(quest.complete_info)
@@ -2399,12 +2517,14 @@ end"""
         # даже если у него есть собственный HasInfo (``taken`` — признак
         # выдачи, а не готовности).
         stage_guards = (
-            "\tif quest.return_stage >= 0 and "
-            "(tsk.stage or 0) < quest.return_stage then\n"
-            "\t\treturn false\n"
-            "\tend\n"
-            "\tif quest.return_stage < 0 and "
-            "(tsk.stage or 0) < (quest.last_stage or 0) then\n"
+            "\tlocal complete_stage = quest.complete_stage or -1\n"
+            "\tif complete_stage < 0 then "
+            "complete_stage = quest.return_stage or -1 end\n"
+            "\tif complete_stage >= 0 then\n"
+            "\t\tif (tsk.stage or 0) < complete_stage then\n"
+            "\t\t\treturn false\n"
+            "\t\tend\n"
+            "\telseif (tsk.stage or 0) < (quest.last_stage or 0) then\n"
             "\t\treturn false\n"
             "\tend\n"
         )

@@ -368,6 +368,220 @@ class WorkspaceModelTests(unittest.TestCase):
         validator = ModValidator(None)  # type: ignore[arg-type]
         self.assertTrue(validator.validate_project(project))
 
+    def test_dialog_rewards_use_vanilla_relocation_helpers(self) -> None:
+        from aqm.compiler.lua_gen import LuaGenerator
+
+        workspace = make_default_workspace("relocate_lua_mod")
+        turnin = workspace.quests[0].stages[0].dialogs[0]
+        leaf = next(
+            node
+            for root in turnin.phrases
+            for node in root.walk()
+            if any(item.get("type") == "complete_task" for item in node.actions)
+        )
+        leaf.actions.extend(
+            [
+                {
+                    "type": "give_item",
+                    "item_alias": "itm_pda_common",
+                    "count": 2,
+                },
+                {"type": "give_money", "amount": 1500},
+            ]
+        )
+
+        project = build_mod_project(workspace)
+        script = LuaGenerator().generate_quests_script(
+            project,
+            script_name="relocate_lua_mod",
+            mod_prefix="relocate_lua_mod",
+        )
+        self.assertIn("dialogs.relocate_item_section_to_actor", script)
+        self.assertIn("dialogs.relocate_money_to_actor", script)
+        self.assertIn(
+            "give_item_dialog(spec.item, spec.count, actor or db.actor, npc)",
+            script,
+        )
+        self.assertIn(
+            "give_money_dialog(spec.amount, actor or db.actor, npc)", script
+        )
+
+    def test_dialog_max_completions_chain_and_active_side_task_guard(
+        self,
+    ) -> None:
+        from aqm import GiveInfo, RemoveInfo
+
+        workspace = make_default_workspace("limit_mod")
+        root = PhraseNode(
+            id="p0",
+            speaker="npc",
+            text_ru="Есть работа?",
+            children=[
+                PhraseNode(
+                    id="p1",
+                    speaker="actor",
+                    text_ru="Беру",
+                    actions=[{"type": "give_task"}],
+                ),
+                PhraseNode(
+                    id="p2",
+                    speaker="actor",
+                    text_ru="Сдаю",
+                    actions=[{"type": "complete_task"}],
+                ),
+            ],
+        )
+        workspace.free_dialogs.append(
+            DialogDraft(
+                id="limit_dialog",
+                npc_id="esc_3_16_military_trader",
+                phrases=[root],
+                mode="side_task_repeatable",
+                max_completions=3,
+                task_title_ru="Лимит",
+                task_descr_ru="Сдать три раза",
+                task_target_alias="",
+            )
+        )
+
+        project = build_mod_project(workspace)
+        task_id = next(
+            quest_id
+            for quest_id in project.quests
+            if quest_id.startswith("limit_dialog")
+        )
+        dialog = project.dialogs["limit_dialog"]
+        guard_infos = {
+            condition.info
+            for condition in dialog.preconditions
+            if isinstance(condition, DontHasInfo)
+        }
+        self.assertIn("limit_dialog_done_3", guard_infos)
+
+        actions = [
+            action
+            for phrase in dialog.phrases.values()
+            for action in phrase.actions
+        ]
+        given_infos = {
+            action.info for action in actions if isinstance(action, GiveInfo)
+        }
+        for index in (1, 2, 3):
+            self.assertIn(f"limit_dialog_done_{index}", given_infos)
+
+        self.assertTrue(
+            any(
+                isinstance(condition, DontHasInfo)
+                and condition.info == f"{task_id}_active"
+                for condition in dialog.phrases[0].preconditions
+            )
+        )
+        self.assertIn(f"{task_id}_active", given_infos)
+        self.assertTrue(
+            any(
+                isinstance(action, RemoveInfo)
+                and action.info == f"{task_id}_active"
+                for action in actions
+            )
+        )
+        self.assertFalse(project.quests[task_id].stages[0].target_alias)
+
+    def test_bridge_stage_is_last_and_second_turnin_registered(self) -> None:
+        from aqm import GiveInfo
+
+        workspace = make_default_workspace("bridge_order_mod")
+        first = workspace.quests[0]
+        first.id = "quest_1"
+        first.complete_info = "quest_1_done"
+        second = workspace.add_quest("Второй квест")
+        second.id = "quest_2"
+        second.complete_info = "quest_2_done"
+
+        turnin = first.stages[0].dialogs[0]
+        leaf = next(
+            node
+            for root in turnin.phrases
+            for node in root.walk()
+            if any(item.get("type") == "complete_task" for item in node.actions)
+        )
+        leaf.actions.append(
+            {
+                "type": "start_next_quest",
+                "target_quest_id": "quest_2",
+                "add_bridge_stage": True,
+                "bridge_title": "Подготовка к переходу",
+                "bridge_descr": "Собрать снаряжение.",
+                "bridge_target_alias": "esc_smart_terrain_2_12",
+            }
+        )
+
+        project = build_mod_project(workspace)
+        first_quest = project.quests["quest_1"]
+        second_quest = project.quests["quest_2"]
+
+        bridge = first_quest.stages[max(first_quest.stages)]
+        self.assertEqual(bridge.title_ru, "Подготовка к переходу")
+        self.assertEqual(bridge.target_alias, "esc_smart_terrain_2_12")
+        self.assertEqual(max(first_quest.stages), len(first_quest.stages) - 1)
+
+        take_dialog = project.dialogs[first_quest.dialog_id]
+        self.assertFalse(
+            any(
+                isinstance(action, GiveInfo)
+                and action.info == "quest_1_bridge_ready"
+                for phrase in take_dialog.phrases.values()
+                for action in phrase.actions
+            )
+        )
+        turnin_dialog = project.dialogs[turnin.id]
+        self.assertTrue(
+            any(
+                isinstance(action, GiveInfo)
+                and action.info == "quest_1_bridge_ready"
+                for phrase in turnin_dialog.phrases.values()
+                for action in phrase.actions
+            )
+        )
+
+        second_turnins = [
+            project.dialogs[dialog_id]
+            for dialog_id in second_quest.dialog_ids
+            if project.dialogs[dialog_id].role == "turnin"
+        ]
+        self.assertTrue(second_turnins)
+        self.assertEqual(second_turnins[0].npc_id, second_quest.npc_id)
+
+    def test_long_chain_has_return_stages_before_turnin(self) -> None:
+        path = (
+            PROJECT_ROOT
+            / "qt_studio"
+            / "projects"
+            / "long_chain_stress_test.json"
+        )
+        project = build_mod_project(load_workspace_json(path))
+        for quest_id in ("ch2_recon", "ch3_intercept", "ch7_lab", "ch8_final"):
+            quest = project.quests[quest_id]
+            self.assertTrue(
+                any(
+                    project.dialogs[dialog_id].role == "turnin"
+                    for dialog_id in quest.dialog_ids
+                ),
+                quest_id,
+            )
+            self.assertTrue(
+                any(
+                    "Вернуться" in stage.title_ru
+                    for stage in quest.stages.values()
+                ),
+                quest_id,
+            )
+        side_task_id = next(
+            quest_id
+            for quest_id in project.quests
+            if quest_id.startswith("major_pda_side")
+        )
+        self.assertFalse(project.quests[side_task_id].stages[0].target_alias)
+
     def test_english_fields_roundtrip_and_compile_fallback(self) -> None:
         workspace = make_default_workspace("en_mod")
         quest = workspace.quests[0]

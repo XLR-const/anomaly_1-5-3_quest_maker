@@ -64,6 +64,7 @@ def _dialog_to_dict(dialog: DialogDraft) -> dict[str, Any]:
         "preconditions": [dict(item) for item in dialog.preconditions],
         "phrases": [_phrase_to_dict(node) for node in dialog.phrases],
         "mode": dialog.mode,
+        "max_completions": dialog.max_completions,
         "task_title_ru": dialog.task_title_ru,
         "task_descr_ru": dialog.task_descr_ru,
         "task_target_alias": dialog.task_target_alias,
@@ -190,6 +191,11 @@ def _dialog_from_dict(data: dict[str, Any]) -> DialogDraft:
         for item in data.get("phrases") or []
         if isinstance(item, dict)
     ]
+    raw_max = data.get("max_completions")
+    try:
+        max_completions = int(raw_max) if raw_max is not None else 0
+    except (TypeError, ValueError):
+        max_completions = 0
     return DialogDraft(
         id=str(data.get("id") or "dialog"),
         npc_id=str(data.get("npc_id") or ""),
@@ -203,6 +209,7 @@ def _dialog_from_dict(data: dict[str, Any]) -> DialogDraft:
         task_title_ru=str(data.get("task_title_ru") or ""),
         task_descr_ru=str(data.get("task_descr_ru") or ""),
         task_target_alias=str(data.get("task_target_alias") or ""),
+        max_completions=max_completions,
     )
 
 

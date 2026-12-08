@@ -326,6 +326,131 @@ def _walk_bfs(roots: Iterable[PhraseNode]) -> list[PhraseNode]:
     return ordered
 
 
+def _completion_limit(draft: DialogDraft) -> int:
+    """Возвращает лимит сдач: 0 — бесконечно, N — максимум N."""
+    mode = _text(getattr(draft, "mode", "repeatable"))
+    if mode in {"one_time", "side_task_once"}:
+        return 1
+    try:
+        return max(0, int(getattr(draft, "max_completions", 0) or 0))
+    except (TypeError, ValueError):
+        return 0
+
+
+def _has_action(node: PhraseNode, action_type: str) -> bool:
+    """True, если среди действий реплики есть указанный тип."""
+    return any(
+        isinstance(item, dict) and _text(item.get("type")) == action_type
+        for item in node.actions
+    )
+
+
+def _append_action_once(
+    node: PhraseNode, action_type: str, info: str
+) -> None:
+    """Добавляет действие, если такого ещё нет."""
+    if not info:
+        return
+    if any(
+        isinstance(item, dict)
+        and _text(item.get("type")) == action_type
+        and _text(item.get("info")) == info
+        for item in node.actions
+    ):
+        return
+    node.actions.append({"type": action_type, "info": info})
+
+
+def _add_condition_once(node: PhraseNode, condition_type: str, info: str) -> None:
+    """Добавляет условие реплики, если такого ещё нет."""
+    if not info:
+        return
+    if any(
+        isinstance(item, dict)
+        and _text(item.get("type")) == condition_type
+        and _text(item.get("info")) == info
+        for item in node.conditions
+    ):
+        return
+    node.conditions.append({"type": condition_type, "info": info})
+
+
+def _apply_completion_chain(
+    roots: list[PhraseNode], base_id: str, limit: int
+) -> None:
+    """Разворачивает реплики завершения в цепочку поршней ``_done_k``.
+
+    При ``limit == 1`` на листе ставится ``GiveInfo(base_done)``; при
+    ``limit > 1`` каждый лист завершения клонируется N раз: k-я копия
+    требует ``HasInfo(_done_{k-1})`` + ``DontHasInfo(_done_k)`` и выдаёт
+    ``_done_k``. Диалог закрывается только после N сдач.
+    """
+    if limit <= 0 or not base_id:
+        return
+
+    def completes(node: PhraseNode) -> bool:
+        return not node.children and _has_action(node, "complete_task")
+
+    has_complete = any(
+        completes(node) for root in roots for node in root.walk()
+    )
+
+    def is_leaf(node: PhraseNode) -> bool:
+        if completes(node):
+            return True
+        return not node.children and (bool(node.actions) or not has_complete)
+
+    if limit == 1:
+        for root in roots:
+            for node in root.walk():
+                if is_leaf(node):
+                    _append_action_once(node, "give_info", f"{base_id}_done")
+        return
+
+    def variant(node: PhraseNode, index: int) -> PhraseNode:
+        clone = copy.deepcopy(node)
+        clone.id = f"{node.id}_{index}"
+        if index > 1:
+            _add_condition_once(
+                clone, "has_info", f"{base_id}_done_{index - 1}"
+            )
+        _add_condition_once(
+            clone, "dont_has_info", f"{base_id}_done_{index}"
+        )
+        _append_action_once(
+            clone, "give_info", f"{base_id}_done_{index}"
+        )
+        return clone
+
+    def expand(node: PhraseNode) -> list[PhraseNode]:
+        if not node.children and is_leaf(node):
+            return [variant(node, index) for index in range(1, limit + 1)]
+        node.children = [
+            child
+            for original in node.children
+            for child in expand(original)
+        ]
+        return [node]
+
+    roots[:] = [node for root in roots for node in expand(root)]
+
+
+def _apply_side_task_guards(draft: DialogDraft, task_id: str) -> None:
+    """Блокирует повторное взятие уже активного побочного задания."""
+    active_info = f"{task_id}_active"
+    if not draft.phrases:
+        return
+    _add_condition_once(
+        draft.phrases[0], "dont_has_info", active_info
+    )
+    for root in draft.phrases:
+        for node in root.walk():
+            if _has_action(node, "give_task"):
+                _append_action_once(node, "give_info", active_info)
+            if _has_action(node, "complete_task"):
+                _append_action_once(node, "remove_info", active_info)
+
+
 def _build_dialog(
     draft: DialogDraft,
     dialog_id: str,
@@ -339,28 +464,30 @@ def _build_dialog(
     roots = list(draft.phrases) or [
         PhraseNode(id="p0", speaker="actor", text_ru="...")
     ]
-    ordered = _walk_bfs(roots)
-    numbers: dict[int, int] = {id(node): index for index, node in enumerate(ordered)}
-
     mode = _text(getattr(draft, "mode", "repeatable"))
     # Действия реплик свободного диалога должны ссылаться на его задачу,
     # а не на первый квест рабочей зоны.
     action_task_id = task_id or quest_id or ""
-    done_info = (
-        f"{_text(draft.id) or dialog_id}_done"
-        if mode == "one_time"
-        else ""
-    )
+    base_id = _text(draft.id) or dialog_id
+    limit = _completion_limit(draft)
     precondition_items = [dict(item) for item in draft.preconditions]
-    if done_info and not any(
-        _text(item.get("type")) == "dont_has_info"
-        and _text(item.get("info")) == done_info
-        for item in precondition_items
-        if isinstance(item, dict)
-    ):
-        precondition_items.append(
-            {"type": "dont_has_info", "info": done_info}
+    if limit > 0:
+        guard = (
+            f"{base_id}_done" if limit == 1 else f"{base_id}_done_{limit}"
         )
+        if not any(
+            _text(item.get("type")) == "dont_has_info"
+            and _text(item.get("info")) == guard
+            for item in precondition_items
+            if isinstance(item, dict)
+        ):
+            precondition_items.append(
+                {"type": "dont_has_info", "info": guard}
+            )
+    _apply_completion_chain(roots, base_id, limit)
+
+    ordered = _walk_bfs(roots)
+    numbers: dict[int, int] = {id(node): index for index, node in enumerate(ordered)}
 
     phrases: dict[int, Phrase] = {}
     for node in ordered:
@@ -371,17 +498,6 @@ def _build_dialog(
             if id(child) in numbers
         ]
         node_actions = [dict(item) for item in node.actions]
-        if (
-            done_info
-            and not node.children
-            and not any(
-                _text(item.get("type")) == "give_info"
-                and _text(item.get("info")) == done_info
-                for item in node_actions
-                if isinstance(item, dict)
-            )
-        ):
-            node_actions.append({"type": "give_info", "info": done_info})
         phrases[number] = Phrase(
             id=number,
             text_ru=node.text_ru,
@@ -451,6 +567,19 @@ def _iter_action_lists(draft: QuestDraft):
                 yield node.actions
 
 
+def _iter_early_action_lists(draft: QuestDraft):
+    """Списки действий, выполняемых до сдачи (взятие/старт этапа).
+
+    Завершение в диалоге сдачи (``role="turnin"``) сюда не попадает:
+    именно там CompleteTask текущего квеста должен остаться.
+    """
+    yield draft.on_init_actions
+    for node in _walk_draft_phrases(draft.take_dialog):
+        yield node.actions
+    for stage in draft.stages:
+        yield stage.start_actions
+
+
 def _append_bridge_stage(draft: QuestDraft, raw: dict[str, Any]) -> None:
     """Дописывает в конец квеста этап-связку для перехода к следующему."""
     used = {stage.id for stage in draft.stages}
@@ -472,9 +601,20 @@ def _append_bridge_stage(draft: QuestDraft, raw: dict[str, Any]) -> None:
     )
 
 
-def _suppress_early_complete(draft: QuestDraft, refs: set[str]) -> None:
-    """Убирает ранний CompleteTask текущего квеста из всех его действий."""
-    for actions in _iter_action_lists(draft):
+def _suppress_early_complete(
+    draft: QuestDraft, refs: set[str], keep_turnin: bool = False
+) -> None:
+    """Убирает ранний CompleteTask текущего квеста.
+
+    Для 2-го и последующих квестов завершение в диалоге сдачи сохраняется:
+    именно оно регистрирует ``complete_dialog`` на финальном этапе.
+    """
+    sources = (
+        _iter_early_action_lists(draft)
+        if keep_turnin
+        else _iter_action_lists(draft)
+    )
+    for actions in sources:
         kept: list[dict[str, Any]] = []
         for raw in actions:
             if isinstance(raw, dict) and _text(raw.get("type")) == "complete_task":
@@ -646,6 +786,7 @@ def _build_quest(
 
     stages: dict[int, Stage] = {}
     transfer_conditions: dict[int, dict[str, list[Any]]] = {}
+    completion_stage: int | None = None
 
     for stage_index, stage_draft in enumerate(stage_drafts):
         target_squad_id: str | None = _text(stage_draft.target_squad_id) or None
@@ -690,6 +831,8 @@ def _build_quest(
                 fallback,
             )
             role = "turnin" if _dialog_has_complete(dialog_draft) else "branch"
+            if role == "turnin":
+                completion_stage = stage_index
             dialogs.append(
                 _build_dialog(
                     dialog_draft,
@@ -733,6 +876,7 @@ def _build_quest(
         reward_item_alias=reward_item or None,
         reward_item_count=max(1, draft.reward_item_count),
         stages=stages,
+        return_to_giver_stage=completion_stage,
         transfer_conditions=transfer_conditions,
         on_init_actions=_actions(draft.on_init_actions, quest_id),
         on_complete_actions=_actions(draft.on_complete_actions, quest_id),
@@ -791,6 +935,7 @@ def _build_side_task_quest(
         title_en=title,
         descr_ru=descr,
         descr_en=descr,
+        # Пустая цель не должна превращаться в метку квестодателя.
         target_alias=_text(draft.task_target_alias),
         target_squad_id=None,
         on_start_actions=[],
@@ -908,7 +1053,9 @@ def build_mod_project(workspace: WorkspaceProject) -> ModProject:
     for index in suppressed:
         draft = source_quests[index]
         _suppress_early_complete(
-            draft, {_text(draft.id), final_quest_ids[index]}
+            draft,
+            {_text(draft.id), final_quest_ids[index]},
+            keep_turnin=index > 0,
         )
     for index, entry in chain_targets.items():
         _inject_chain_into_take(
@@ -929,7 +1076,8 @@ def build_mod_project(workspace: WorkspaceProject) -> ModProject:
         for dialog in quest_dialogs:
             dialogs[dialog.id] = dialog
 
-    for index, draft in enumerate(workspace.free_dialogs or [], start=1):
+    for index, source in enumerate(workspace.free_dialogs or [], start=1):
+        draft = copy.deepcopy(source)
         fallback = make_identifier(draft.id, fallback="free_dialog")
         mode = _text(getattr(draft, "mode", "repeatable"))
         task_id: str | None = None
@@ -942,6 +1090,8 @@ def build_mod_project(workspace: WorkspaceProject) -> ModProject:
                 used_quest_ids,
                 f"side_task_{index}",
             )
+            # Игрок не может повторно взять уже активный побочный квест.
+            _apply_side_task_guards(draft, task_id)
         dialog = _build_free_dialog(
             draft, fallback, used_dialog_ids, task_id=task_id
         )

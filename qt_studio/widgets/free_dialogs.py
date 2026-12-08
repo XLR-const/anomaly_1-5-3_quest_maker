@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
     QPushButton,
     QScrollArea,
     QSizePolicy,
+    QSpinBox,
     QSplitter,
     QStackedWidget,
     QVBoxLayout,
@@ -33,6 +34,9 @@ DIALOG_MODES = (
 )
 
 TASK_MODES = {"side_task_once", "side_task_repeatable"}
+
+#: Режимы, в которых доступен лимит выполнений (N сдач).
+REPEATABLE_MODES = {"repeatable", "side_task_repeatable"}
 
 HINT_TEXT = (
     "Здесь создаются разговоры о лоре, торговля/обмен и лёгкие побочные "
@@ -228,6 +232,15 @@ class FreeDialogsWidget(QWidget):
         self.mode_combo.currentIndexChanged.connect(self._on_mode_changed)
         form.addRow("Режим диалога", self.mode_combo)
 
+        self.limit_spin = QSpinBox(settings_card)
+        self.limit_spin.setRange(0, 99)
+        self.limit_spin.setSpecialValueText("Бесконечно")
+        self.limit_spin.setToolTip(
+            "0 — без ограничений; N — максимум N выполнений/сдач."
+        )
+        self.limit_spin.valueChanged.connect(self._on_limit_changed)
+        form.addRow("Лимит выполнений (0 = бесконечно):", self.limit_spin)
+
         self.npc_edit = PaletteComboBox(
             "npcs",
             self.workspace,
@@ -360,6 +373,8 @@ class FreeDialogsWidget(QWidget):
                 self.conditions.set_items([])
                 self.tree.set_phrases([])
                 self.mode_combo.setCurrentIndex(0)
+                self.limit_spin.setValue(0)
+                self.limit_spin.setVisible(False)
                 self.task_title_edit.clear()
                 self.task_descr_edit.clear()
                 self.task_target_edit.set_value("")
@@ -384,6 +399,8 @@ class FreeDialogsWidget(QWidget):
             self.conditions.set_items(
                 [dict(item) for item in dialog.preconditions]
             )
+            self.limit_spin.setValue(max(0, int(dialog.max_completions or 0)))
+            self._update_limit_visibility(dialog.mode)
             self.task_title_edit.setText(dialog.task_title_ru)
             self.task_descr_edit.setPlainText(dialog.task_descr_ru)
             self.task_target_edit.set_value(dialog.task_target_alias)
@@ -414,13 +431,30 @@ class FreeDialogsWidget(QWidget):
         self._refresh_row_label()
         self.changed.emit()
 
+    def _update_limit_visibility(self, mode: str | None = None) -> None:
+        """Показывает лимит только для повторяемых режимов."""
+        current = mode or (
+            str(self.mode_combo.currentData() or "repeatable")
+        )
+        self.limit_spin.setVisible(current in REPEATABLE_MODES)
+
     def _on_mode_changed(self, *_args) -> None:
         if self._loading or self._current is None:
             return
         mode = str(self.mode_combo.currentData() or "repeatable")
         self._current.mode = mode
+        if mode in {"one_time", "side_task_once"}:
+            self._current.max_completions = 1
+            self.limit_spin.setValue(1)
+        self._update_limit_visibility(mode)
         self.task_box.setVisible(mode in TASK_MODES)
         self.tree.set_task_id(self._task_context())
+        self.changed.emit()
+
+    def _on_limit_changed(self, value: int) -> None:
+        if self._loading or self._current is None:
+            return
+        self._current.max_completions = max(0, int(value))
         self.changed.emit()
 
     def _on_task_changed(self) -> None:

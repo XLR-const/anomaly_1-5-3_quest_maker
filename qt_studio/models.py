@@ -79,10 +79,21 @@ class DialogDraft:
     task_title_ru: str = ""
     task_descr_ru: str = ""
     task_target_alias: str = ""
+    #: 0 — бесконечно; N >= 1 — максимум N завершений (сдач) диалога.
+    max_completions: int = 0
 
     def __post_init__(self) -> None:
         if not self.phrases:
             self.phrases.append(PhraseNode(id="p0", speaker="actor", text_ru="..."))
+        try:
+            self.max_completions = int(self.max_completions)
+        except (TypeError, ValueError):
+            self.max_completions = 0
+        if self.max_completions < 0:
+            self.max_completions = 0
+        if self.mode in {"one_time", "side_task_once"}:
+            # Обратная совместимость: одноразовый режим всегда = 1.
+            self.max_completions = 1
 
     def next_phrase_id(self) -> str:
         """Возвращает свободный ID реплики внутри диалога."""
