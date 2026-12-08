@@ -94,6 +94,8 @@ class RightStudioPanel(QWidget):
         self.palette_panel = PalettePanel(
             workspace, self.palette_page, hub=self.hub
         )
+        self._compact_custom_labels()
+        self.palette_panel.refresh()
         palette_layout.addWidget(self.palette_panel, 1)
 
         self.build_page = QWidget(self.stack)
@@ -179,7 +181,19 @@ class RightStudioPanel(QWidget):
     # Рабочая зона
     # ------------------------------------------------------------------
 
+    def _compact_custom_labels(self) -> None:
+        """Заменяет ``[Custom] `` на компактную звезду в Палитре."""
+        for category in ("npcs", "squads"):
+            for record in self.workspace.palette.get(category, []) or []:
+                label = str(record.get("label") or "")
+                if label.startswith("[Custom] "):
+                    record["label"] = (
+                        "★ " + label[len("[Custom] "):].strip()
+                    )
+
     def _on_palette_changed(self) -> None:
+        self.workspace.sync_custom_palette()
+        self._compact_custom_labels()
         self.palette_panel.refresh()
         self.db_search.sync_palette_buttons()
         self.hub.refresh()
@@ -191,6 +205,8 @@ class RightStudioPanel(QWidget):
         self.db_search.workspace = workspace
         self.palette_panel.workspace = workspace
         self.build_panel.set_workspace(workspace)
+        self.workspace.sync_custom_palette()
+        self._compact_custom_labels()
         self.palette_panel.refresh()
 
     def close_databases(self) -> None:

@@ -478,7 +478,7 @@ class MainWindow(QMainWindow):
         empty_layout = QVBoxLayout(self.empty_page)
         empty_layout.setContentsMargins(24, 24, 24, 24)
         self.empty_hint = QLabel(
-            "Откройте нужный квест двойным кликом на Карте сюжета "
+            "Откройте нужный квест одинарным кликом на Карте сюжета "
             "или создайте новый (+)",
             self.empty_page,
         )
@@ -1035,7 +1035,7 @@ class MainWindow(QMainWindow):
     def _show_empty_quest_hint(self) -> None:
         """Показывает подсказку, если все вкладки квестов закрыты."""
         message = (
-            "Откройте нужный квест двойным кликом на Карте сюжета "
+            "Откройте нужный квест одинарным кликом на Карте сюжета "
             "или создайте новый (+)"
         )
         self.empty_hint.setText(message)
@@ -1239,7 +1239,7 @@ class MainWindow(QMainWindow):
         self._switch_mode("code")
 
     def _open_quest_by_index(self, index: int) -> None:
-        """Открывает вкладку квеста (двойной клик по карте)."""
+        """Открывает вкладку квеста (одинарный клик по карте)."""
         if not 0 <= index < self.quest_count:
             return
         row = self._open_quest_tab(index)

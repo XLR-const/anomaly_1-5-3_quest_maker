@@ -1367,7 +1367,7 @@ class RightPanelAndPersistenceTests(unittest.TestCase):
                 for index in range(form.giver_edit.count())
             ]
             self.assertIn(
-                "Волк (esc_2_12_stalker_wolf)", giver_texts
+                "Волк — esc_2_12_stalker_wolf", giver_texts
             )
             index = form.giver_edit.findData("esc_2_12_stalker_wolf")
             form.giver_edit.setCurrentIndex(index)
@@ -1384,7 +1384,7 @@ class RightPanelAndPersistenceTests(unittest.TestCase):
                 form.giver_edit.get_value(), "esc_2_12_stalker_wolf"
             )
             self.assertIn(
-                "Торговец (esc_3_16_military_trader)",
+                "Торговец — esc_3_16_military_trader",
                 [
                     form.giver_edit.itemText(i)
                     for i in range(form.giver_edit.count())
@@ -1395,7 +1395,7 @@ class RightPanelAndPersistenceTests(unittest.TestCase):
                 form.item_edit.itemText(index)
                 for index in range(form.item_edit.count())
             ]
-            self.assertIn("ПДА (itm_pda_common)", item_texts)
+            self.assertIn("ПДА — itm_pda_common", item_texts)
         finally:
             form.deleteLater()
 
@@ -1407,8 +1407,8 @@ class RightPanelAndPersistenceTests(unittest.TestCase):
                 stage_form.target_edit.itemText(index)
                 for index in range(stage_form.target_edit.count())
             ]
-            self.assertIn("Бандиты (bandit_squad)", target_texts)
-            self.assertIn("Волк (esc_2_12_stalker_wolf)", target_texts)
+            self.assertIn("Бандиты — bandit_squad", target_texts)
+            self.assertIn("Волк — esc_2_12_stalker_wolf", target_texts)
         finally:
             stage_form.deleteLater()
 
@@ -1431,7 +1431,7 @@ class RightPanelAndPersistenceTests(unittest.TestCase):
         )
         item_editor = action._editors["give_item.item_alias"]
         self.assertIn(
-            "ПДА (itm_pda_common)",
+            "ПДА — itm_pda_common",
             [item_editor.itemText(i) for i in range(item_editor.count())],
         )
         self.assertEqual(
@@ -1453,7 +1453,7 @@ class RightPanelAndPersistenceTests(unittest.TestCase):
             self.assertIsInstance(editor, QuestComboBox)
             self.assertEqual(editor.findData("quest_b") >= 0, True)
             self.assertIn(
-                "Второй квест (quest_b)",
+                "Второй квест — quest_b",
                 [editor.itemText(i) for i in range(editor.count())],
             )
         finally:
@@ -1487,8 +1487,12 @@ class RightPanelAndPersistenceTests(unittest.TestCase):
         try:
             editor = row._editors["give_task.task_id"]
             labels = [editor.itemText(i) for i in range(editor.count())]
-            self.assertIn("Текущий квест (Первый квест)", labels)
-            self.assertEqual(labels[0], "Текущий квест (Первый квест)")
+            self.assertIn(
+                "Текущий квест: Первый квест — quest_a", labels
+            )
+            self.assertEqual(
+                labels[0], "Текущий квест: Первый квест — quest_a"
+            )
             self.assertEqual(editor.currentData(), "quest_a")
             self.assertGreaterEqual(editor.currentIndex(), 0)
             self.assertTrue(editor.currentText().startswith("Текущий квест"))
@@ -1535,6 +1539,81 @@ class RightPanelAndPersistenceTests(unittest.TestCase):
         finally:
             combo.hide()
             combo.deleteLater()
+
+    def test_palette_combo_compact_items_popup_filter_and_manual_id(self) -> None:
+        from PySide6.QtCore import Qt
+
+        from qt_studio.widgets.rule_rows import (
+            PaletteComboBox,
+            QuestComboBox,
+        )
+
+        workspace = make_default_workspace("combo_clean_mod")
+        workspace.add_to_palette(
+            "npcs", "custom_envoy", "[Custom] Связной"
+        )
+        workspace.add_to_palette("npcs", "plain_id", "plain_id")
+        workspace.palette["npcs"].append(
+            {"id": "empty_label", "label": ""}
+        )
+
+        combo = PaletteComboBox("npcs", workspace)
+        try:
+            labels = [
+                combo.itemText(index) for index in range(combo.count())
+            ]
+            self.assertIn("★ Связной — custom_envoy", labels)
+            self.assertFalse(any("[Custom]" in label for label in labels))
+            self.assertIn("plain_id", labels)
+            self.assertNotIn("plain_id (plain_id)", labels)
+            self.assertIn("empty_label", labels)
+
+            index = combo.findData("custom_envoy")
+            self.assertGreaterEqual(index, 0)
+            tooltip = combo.itemData(index, Qt.ToolTipRole)
+            self.assertIn("Связной", tooltip)
+            self.assertIn("custom_envoy", tooltip)
+
+            combo.setCurrentIndex(index)
+            self.assertEqual(combo.get_value(), "custom_envoy")
+            self.assertIn("custom_envoy", combo.toolTip())
+
+            combo.resize(200, 30)
+            combo.show()
+            self.app.processEvents()
+            combo.showPopup()
+            self.app.processEvents()
+            self.assertGreaterEqual(combo.view().minimumWidth(), 540)
+            combo.hide()
+
+            completer = combo.completer()
+            self.assertIsNotNone(completer)
+            assert completer is not None
+            self.assertEqual(completer.filterMode(), Qt.MatchContains)
+            self.assertEqual(
+                completer.caseSensitivity(), Qt.CaseInsensitive
+            )
+            completer.setCompletionPrefix("вяз")
+            self.assertGreaterEqual(completer.completionCount(), 1)
+
+            combo.setEditText("brand_new_info")
+            self.assertEqual(combo.get_value(), "brand_new_info")
+        finally:
+            combo.deleteLater()
+
+        quest_combo = QuestComboBox(workspace)
+        try:
+            quest_combo.resize(200, 30)
+            quest_combo.show()
+            self.app.processEvents()
+            quest_combo.showPopup()
+            self.app.processEvents()
+            self.assertGreaterEqual(
+                quest_combo.view().minimumWidth(), 540
+            )
+            quest_combo.hide()
+        finally:
+            quest_combo.deleteLater()
 
     def test_add_info_button_click_uses_field_text(self) -> None:
         from PySide6.QtTest import QSignalSpy
@@ -2490,14 +2569,16 @@ class LosslessImportAuditTests(unittest.TestCase):
                             for record in window.workspace.palette["npcs"]
                             if record["id"] == entity_id
                         )
-                        self.assertIn("[Custom]", palette["label"])
+                        self.assertIn("★", palette["label"])
+                        self.assertNotIn("[Custom]", palette["label"])
                     for entity_id in custom_squads:
                         palette = next(
                             record
                             for record in window.workspace.palette["squads"]
                             if record["id"] == entity_id
                         )
-                        self.assertIn("[Custom]", palette["label"])
+                        self.assertIn("★", palette["label"])
+                        self.assertNotIn("[Custom]", palette["label"])
 
                 code = generate_python_code(window.workspace)
                 namespace: dict[str, object] = {}
@@ -3095,7 +3176,7 @@ class StoryChainAndMapTests(unittest.TestCase):
         finally:
             widget.deleteLater()
 
-    def test_story_map_breaks_cycles_and_handles_double_click(self) -> None:
+    def test_story_map_breaks_cycles_and_handles_single_click(self) -> None:
         from PySide6.QtCore import Qt
         from PySide6.QtTest import QSignalSpy, QTest
 
@@ -3143,7 +3224,7 @@ class StoryChainAndMapTests(unittest.TestCase):
 
             spy = QSignalSpy(widget.quest_open_requested)
             card = widget.card_by_quest[0]
-            QTest.mouseDClick(
+            QTest.mouseClick(
                 card,
                 Qt.LeftButton,
                 pos=card.rect().center(),
@@ -3151,6 +3232,88 @@ class StoryChainAndMapTests(unittest.TestCase):
             self.app.processEvents()
             self.assertEqual(spy.count(), 1)
             self.assertEqual(spy.at(0)[0], 0)
+        finally:
+            widget.deleteLater()
+
+    def test_story_map_pans_with_middle_mouse_button(self) -> None:
+        from PySide6.QtCore import QEvent, QPoint, Qt
+        from PySide6.QtGui import QMouseEvent
+        from PySide6.QtWidgets import QApplication
+
+        from qt_studio.widgets.story_map import StoryMapWidget
+
+        workspace = make_default_workspace("pan_map_mod")
+        previous = workspace.quests[0]
+        previous.id = "pan_q0"
+        for number in range(1, 10):
+            quest = workspace.add_quest(f"Квест {number}")
+            quest.id = f"pan_q{number}"
+            previous.on_complete_actions.append(
+                {
+                    "type": "start_next_quest",
+                    "target_quest_id": quest.id,
+                    "link_role": "main_next",
+                }
+            )
+            previous = quest
+
+        widget = StoryMapWidget(workspace)
+        try:
+            widget.resize(500, 360)
+            widget.show()
+            self.app.processEvents()
+
+            viewport = widget.scroll_area.viewport()
+            hbar = widget.scroll_area.horizontalScrollBar()
+            vbar = widget.scroll_area.verticalScrollBar()
+            self.assertGreater(hbar.maximum(), 0)
+            self.assertGreater(vbar.maximum(), 0)
+            hbar.setValue(0)
+            vbar.setValue(0)
+
+            start = QPoint(250, 180)
+            end = QPoint(190, 120)
+            start_global = viewport.mapToGlobal(start)
+            end_global = viewport.mapToGlobal(end)
+            press = QMouseEvent(
+                QEvent.MouseButtonPress,
+                start,
+                start_global,
+                Qt.MiddleButton,
+                Qt.MiddleButton,
+                Qt.NoModifier,
+            )
+            QApplication.sendEvent(viewport, press)
+            self.assertTrue(widget._panning)
+            self.assertEqual(
+                viewport.cursor().shape(), Qt.ClosedHandCursor
+            )
+
+            move = QMouseEvent(
+                QEvent.MouseMove,
+                end,
+                end_global,
+                Qt.NoButton,
+                Qt.MiddleButton,
+                Qt.NoModifier,
+            )
+            QApplication.sendEvent(viewport, move)
+            self.assertEqual(hbar.value(), min(60, hbar.maximum()))
+            self.assertEqual(vbar.value(), min(60, vbar.maximum()))
+
+            release = QMouseEvent(
+                QEvent.MouseButtonRelease,
+                end,
+                end_global,
+                Qt.MiddleButton,
+                Qt.NoButton,
+                Qt.NoModifier,
+            )
+            QApplication.sendEvent(viewport, release)
+            self.assertFalse(widget._panning)
+            self.assertNotEqual(
+                viewport.cursor().shape(), Qt.ClosedHandCursor
+            )
         finally:
             widget.deleteLater()
 
@@ -3874,7 +4037,7 @@ class BuildPanelBlock4ATests(unittest.TestCase):
             panel.isVisible() and panel.hide()
             panel.deleteLater()
 
-    def test_tabs_open_first_quest_and_story_map_double_click(self) -> None:
+    def test_tabs_open_first_quest_and_story_map_single_click(self) -> None:
         from PySide6.QtWidgets import QTabBar, QToolButton
 
         from qt_studio.app import MainWindow
@@ -3941,7 +4104,7 @@ class BuildPanelBlock4ATests(unittest.TestCase):
             self.assertEqual(window.tabs.count(), 1)
             self.assertIs(window.stack.currentWidget(), window.empty_page)
             self.assertIn(
-                "Откройте нужный квест двойным кликом",
+                "Откройте нужный квест одинарным кликом",
                 window.empty_hint.text(),
             )
             self.assertIn(

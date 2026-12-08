@@ -46,6 +46,21 @@ QMenu::separator {
     background: #2b303c;
     margin: 5px 8px;
 }
+QComboBox QAbstractItemView {
+    background-color: #18181b;
+    color: #e7eaf1;
+    border: 1px solid #343b49;
+    padding: 4px;
+    outline: none;
+}
+QComboBox QAbstractItemView::item {
+    min-height: 24px;
+    padding: 4px 8px;
+}
+QComboBox QAbstractItemView::item:selected {
+    background-color: #0f766e;
+    color: #f8fafc;
+}
 """
 
 TAB_STYLESHEET = """

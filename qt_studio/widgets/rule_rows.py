@@ -44,6 +44,33 @@ def _clean_id(text: str) -> str:
     return value
 
 
+def _entry_text(label: str, item_id: str) -> str:
+    """Компактный пункт списка: ``label — id`` или просто ``id``."""
+    label = str(label or "").strip()
+    if label.startswith("[Custom] "):
+        label = "★ " + label[len("[Custom] "):].strip()
+    item_id = str(item_id or "").strip()
+    if not label or label == item_id:
+        return item_id
+    return f"{label} — {item_id}"
+
+
+def _apply_right_elide(combo: QComboBox) -> None:
+    """Обрезает длинные строки только в конце, сохраняя начало."""
+    for target in (combo, combo.view()):
+        setter = getattr(target, "setTextElideMode", None)
+        if setter is not None:
+            setter(Qt.ElideRight)
+
+
+def _show_text_start(combo: QComboBox) -> None:
+    """Показывает начало строки в закрытом редактируемом поле."""
+    editor = combo.lineEdit()
+    if editor is not None:
+        editor.deselect()
+        editor.setCursorPosition(0)
+
+
 class PaletteComboBox(QComboBox):
     """Редактируемое меню значений из палитры и инфопоршней."""
 
@@ -63,6 +90,7 @@ class PaletteComboBox(QComboBox):
         self.setMinimumContentsLength(8)
         self.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        _apply_right_elide(self)
         if placeholder and self.lineEdit() is not None:
             self.lineEdit().setPlaceholderText(placeholder)
 
@@ -83,7 +111,28 @@ class PaletteComboBox(QComboBox):
         self._hub = get_completion_hub()
         self._hub.updated.connect(self.refresh_items)
         self._popup_pending = False
+        self.currentTextChanged.connect(self._sync_tooltip)
+        self.activated.connect(lambda *_: _show_text_start(self))
         self.refresh_items(keep_value=value)
+
+    def showPopup(self) -> None:  # noqa: N802 (Qt API)
+        """Открывает широкое меню, не обрезая читаемые названия."""
+        self.view().setMinimumWidth(
+            min(max(self.width(), 540), 680)
+        )
+        super().showPopup()
+
+    def focusOutEvent(self, event) -> None:  # noqa: N802 (Qt API)
+        """При потере фокуса оставляет в поле видимым начало строки."""
+        super().focusOutEvent(event)
+        _show_text_start(self)
+
+    def _sync_tooltip(self, *_args: Any) -> None:
+        """Показывает полное значение и ID в подсказке закрытого поля."""
+        value = self.get_value()
+        text = str(self.currentText() or "").strip()
+        self.setToolTip(f"{text}\nID: {value}" if value else text)
+        _show_text_start(self)
 
     def _schedule_popup(self) -> None:
         """Открывает popup после обработки клика, не давая ему закрыться."""
@@ -160,37 +209,52 @@ class PaletteComboBox(QComboBox):
                 if not item_id or item_id in seen:
                     continue
                 label = str(record.get("label") or item_id).strip() or item_id
-                entries.append((f"{label} ({item_id})", item_id))
+                entries.append((_entry_text(label, item_id), item_id))
                 seen.add(item_id)
         return entries
 
     def refresh_items(self, keep_value: str | None = None) -> None:
         """Перечитывает палитру, сохраняя текущее значение."""
-        target = _clean_id(self.currentText()) if keep_value is None else str(
-            keep_value or ""
-        ).strip()
+        if keep_value is None:
+            current_data = self.currentData()
+            target = (
+                str(current_data).strip()
+                if current_data is not None and str(current_data).strip()
+                else _clean_id(self.currentText())
+            )
+        else:
+            target = str(keep_value or "").strip()
         blocker = QSignalBlocker(self)
         try:
             self.clear()
             for text, item_id in self._entries():
                 self.addItem(text, item_id)
+                self.setItemData(
+                    self.count() - 1,
+                    f"{text}\nID: {item_id}",
+                    Qt.ToolTipRole,
+                )
             index = self.findData(target) if target else -1
             if index >= 0:
                 self.setCurrentIndex(index)
             else:
                 self.setCurrentIndex(-1)
                 self.setEditText(target)
+            self._sync_tooltip()
         finally:
             del blocker
 
     def get_value(self) -> str:
-        """Возвращает чистый ID/имя без скобок и подписи."""
+        """Возвращает выбранный itemData или вручную введённый новый ID."""
+        text = str(self.currentText() or "").strip()
         index = self.currentIndex()
-        if index >= 0 and self.itemText(index) == self.currentText():
-            data = self.currentData()
+        if index < 0 or self.itemText(index) != text:
+            index = self.findText(text) if text else -1
+        if index >= 0:
+            data = self.itemData(index)
             if data is not None and str(data).strip():
                 return str(data).strip()
-        return _clean_id(self.currentText())
+        return _clean_id(text)
 
     def set_workspace(self, workspace: WorkspaceProject | None) -> None:
         """Подключает новую рабочую зону и перечитывает палитру."""
@@ -230,9 +294,41 @@ class QuestComboBox(QComboBox):
         self.setMinimumContentsLength(8)
         self.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        _apply_right_elide(self)
         if placeholder and self.lineEdit() is not None:
             self.lineEdit().setPlaceholderText(placeholder)
+
+        self._completer = QCompleter(self)
+        self._completer.setCaseSensitivity(Qt.CaseInsensitive)
+        self._completer.setCompletionMode(QCompleter.PopupCompletion)
+        try:
+            self._completer.setFilterMode(Qt.MatchContains)
+        except (AttributeError, TypeError):
+            pass
+        self._completer.setModel(self.model())
+        self.setCompleter(self._completer)
+        self.currentTextChanged.connect(self._sync_tooltip)
+        self.activated.connect(lambda *_: _show_text_start(self))
         self.refresh_items(keep_value=value)
+
+    def showPopup(self) -> None:  # noqa: N802 (Qt API)
+        """Открывает широкое меню, не обрезая названия квестов."""
+        self.view().setMinimumWidth(
+            min(max(self.width(), 540), 680)
+        )
+        super().showPopup()
+
+    def focusOutEvent(self, event) -> None:  # noqa: N802 (Qt API)
+        """При потере фокуса оставляет в поле видимым начало строки."""
+        super().focusOutEvent(event)
+        _show_text_start(self)
+
+    def _sync_tooltip(self, *_args: Any) -> None:
+        """Показывает полное значение и ID в подсказке закрытого поля."""
+        value = self.get_value()
+        text = str(self.currentText() or "").strip()
+        self.setToolTip(f"{text}\nID: {value}" if value else text)
+        _show_text_start(self)
 
     def _entries(self) -> list[tuple[str, str]]:
         """Возвращает пары ``(подпись, quest_id)`` без дублей."""
@@ -251,7 +347,10 @@ class QuestComboBox(QComboBox):
                     break
             entries.append(
                 (
-                    f"Текущий квест ({current_title})",
+                    _entry_text(
+                        f"Текущий квест: {current_title}",
+                        self._current_value,
+                    ),
                     self._current_value,
                 )
             )
@@ -262,7 +361,7 @@ class QuestComboBox(QComboBox):
                 continue
             title = str(getattr(quest, "title_ru", "") or "").strip()
             label = title or quest_id
-            entries.append((f"{label} ({quest_id})", quest_id))
+            entries.append((_entry_text(label, quest_id), quest_id))
             seen.add(quest_id)
         return entries
 
@@ -282,6 +381,11 @@ class QuestComboBox(QComboBox):
             self.clear()
             for text, quest_id in self._entries():
                 self.addItem(text, quest_id)
+                self.setItemData(
+                    self.count() - 1,
+                    f"{text}\nID: {quest_id}",
+                    Qt.ToolTipRole,
+                )
             index = self.findData(target) if target else -1
             if index >= 0:
                 self.setCurrentIndex(index)
@@ -290,17 +394,21 @@ class QuestComboBox(QComboBox):
             else:
                 self.setCurrentIndex(-1)
                 self.setEditText(target)
+            self._sync_tooltip()
         finally:
             del blocker
 
     def get_value(self) -> str:
-        """Возвращает чистый ID выбранного квеста."""
+        """Возвращает выбранный itemData или вручную введённый ID квеста."""
+        text = str(self.currentText() or "").strip()
         index = self.currentIndex()
-        if index >= 0 and self.itemText(index) == self.currentText():
-            data = self.currentData()
+        if index < 0 or self.itemText(index) != text:
+            index = self.findText(text) if text else -1
+        if index >= 0:
+            data = self.itemData(index)
             if data is not None and str(data).strip():
                 return str(data).strip()
-        return _clean_id(self.currentText())
+        return _clean_id(text)
 
     def set_workspace(self, workspace: WorkspaceProject | None) -> None:
         """Подключает новую рабочую зону и перечитывает квесты."""

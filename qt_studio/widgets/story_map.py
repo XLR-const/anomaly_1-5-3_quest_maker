@@ -18,7 +18,7 @@ from __future__ import annotations
 import heapq
 from html import escape
 
-from PySide6.QtCore import QPoint, Qt, Signal
+from PySide6.QtCore import QEvent, QPoint, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPen, QPolygon
 from PySide6.QtWidgets import (
     QFrame,
@@ -170,6 +170,8 @@ class QuestCard(QFrame):
         self.subtree_direction = "both"
         self.accent_color = _accent_for_depth(self.depth)
         self.fill_color = _card_fill_for_depth(self.depth)
+        self._press_pos: QPoint | None = None
+        self._press_moved = False
 
         self.setObjectName("storyMapCard")
         self.setFrameShape(QFrame.NoFrame)
@@ -182,7 +184,8 @@ class QuestCard(QFrame):
             f"Квестодатель: {quest.giver_npc or '—'}\n"
             f"Этапов: {len(quest.stages)}\n"
             f"Колено: {self.depth}\n"
-            "Двойной клик — открыть квест"
+            "Одинарный клик — открыть квест\n"
+            "СКМ — перетаскивание карты"
         )
         self.setStyleSheet(
             "QFrame#storyMapCard {"
@@ -304,10 +307,37 @@ class QuestCard(QFrame):
         self.badges.append(label)
         return label
 
-    def mouseDoubleClickEvent(self, event) -> None:  # noqa: N802 (Qt API)
-        """Двойной клик по карточке открывает квест."""
-        self.activated.emit(self.quest_index)
-        event.accept()
+    def mousePressEvent(self, event) -> None:  # noqa: N802 (Qt API)
+        """Запоминает точку нажатия, чтобы отличить клик от перетаскивания."""
+        if event.button() == Qt.LeftButton:
+            self._press_pos = event.position().toPoint()
+            self._press_moved = False
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event) -> None:  # noqa: N802 (Qt API)
+        """Помечает сдвиг мыши больше 4 px как перетаскивание."""
+        if self._press_pos is not None and event.buttons() & Qt.LeftButton:
+            delta = event.position().toPoint() - self._press_pos
+            if delta.manhattanLength() > 4:
+                self._press_moved = True
+        super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event) -> None:  # noqa: N802 (Qt API)
+        """Одинарный клик левой кнопкой открывает квест."""
+        if event.button() == Qt.LeftButton:
+            start = self._press_pos
+            moved = self._press_moved
+            if start is not None:
+                delta = event.position().toPoint() - start
+                if delta.manhattanLength() > 4:
+                    moved = True
+            self._press_pos = None
+            self._press_moved = False
+            if not moved:
+                self.activated.emit(self.quest_index)
+                event.accept()
+                return
+        super().mouseReleaseEvent(event)
 
 
 class MapCanvas(QWidget):
@@ -579,13 +609,21 @@ class StoryMapWidget(QWidget):
         self._card_indexes: list[int] = []
         self._links_cache: list[tuple[int, int, str]] = []
         self.center_x = CENTER_X
+        self._panning = False
+        self._pan_start_global = QPoint()
+        self._pan_start_h = 0
+        self._pan_start_v = 0
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 6, 0, 0)
         layout.setSpacing(8)
 
         header = QHBoxLayout()
-        hint = QLabel("Двойной клик по карточке открывает квест", self)
+        hint = QLabel(
+            "Одинарный клик по карточке открывает квест · "
+            "СКМ — перетаскивание карты",
+            self,
+        )
         hint.setObjectName("mutedLabel")
         self.refresh_button = QPushButton("Обновить схему", self)
         self.refresh_button.setObjectName("secondaryButton")
@@ -608,6 +646,7 @@ class StoryMapWidget(QWidget):
         )
         self.canvas = MapCanvas()
         self.scroll_area.setWidget(self.canvas)
+        self._install_pan_filters()
         layout.addWidget(self.scroll_area, 1)
 
         self.refresh_button.clicked.connect(self.refresh)
@@ -652,6 +691,67 @@ class StoryMapWidget(QWidget):
         """Возвращает прокрутку карты в начало."""
         self.scroll_area.horizontalScrollBar().setValue(0)
         self.scroll_area.verticalScrollBar().setValue(0)
+
+    def _install_pan_filters(self) -> None:
+        """Перехватывает СКМ на холсте, вьюпорте и карточках."""
+        for widget in (self.scroll_area.viewport(), self.canvas):
+            widget.installEventFilter(self)
+
+    @staticmethod
+    def _mouse_global(event) -> QPoint:
+        """Глобальная позиция мыши для плавного панорамирования."""
+        position = getattr(event, "globalPosition", None)
+        if position is not None:
+            return position().toPoint()
+        return event.globalPos()
+
+    def _begin_pan(self, watched: QWidget, event) -> None:
+        self._panning = True
+        self._pan_start_global = self._mouse_global(event)
+        self._pan_start_h = self.scroll_area.horizontalScrollBar().value()
+        self._pan_start_v = self.scroll_area.verticalScrollBar().value()
+        self.scroll_area.viewport().setCursor(Qt.ClosedHandCursor)
+        self.canvas.setCursor(Qt.ClosedHandCursor)
+        watched.setCursor(Qt.ClosedHandCursor)
+
+    def _end_pan(self, watched: QWidget) -> None:
+        self._panning = False
+        self.scroll_area.viewport().setCursor(Qt.ArrowCursor)
+        self.canvas.setCursor(Qt.ArrowCursor)
+        if isinstance(watched, QuestCard):
+            watched.setCursor(Qt.PointingHandCursor)
+        else:
+            watched.setCursor(Qt.ArrowCursor)
+
+    def eventFilter(self, watched, event) -> bool:  # noqa: N802 (Qt API)
+        """Панорамирует карту при зажатой средней кнопке мыши."""
+        event_type = event.type()
+        if (
+            event_type == QEvent.MouseButtonPress
+            and event.button() == Qt.MiddleButton
+        ):
+            self._begin_pan(watched, event)
+            event.accept()
+            return True
+        if event_type == QEvent.MouseMove and self._panning:
+            delta = self._mouse_global(event) - self._pan_start_global
+            self.scroll_area.horizontalScrollBar().setValue(
+                self._pan_start_h - delta.x()
+            )
+            self.scroll_area.verticalScrollBar().setValue(
+                self._pan_start_v - delta.y()
+            )
+            event.accept()
+            return True
+        if (
+            event_type == QEvent.MouseButtonRelease
+            and event.button() == Qt.MiddleButton
+            and self._panning
+        ):
+            self._end_pan(watched)
+            event.accept()
+            return True
+        return super().eventFilter(watched, event)
 
     # ------------------------------------------------------------------
     # Граф связей и алгоритмы
@@ -851,6 +951,7 @@ class StoryMapWidget(QWidget):
         quest = self.workspace.quests[index]
         card = QuestCard(index, quest, depth, relation, self.canvas)
         card.activated.connect(self.open_quest)
+        card.installEventFilter(self)
         self.card_items.append(card)
         self.card_by_quest[index] = card
         self._card_indexes.append(index)
@@ -896,6 +997,7 @@ class StoryMapWidget(QWidget):
         self.canvas = MapCanvas()
         self.center_x = CENTER_X
         self.scroll_area.setWidget(self.canvas)
+        self._install_pan_filters()
 
         if self.workspace is None or not self.workspace.quests:
             self.canvas.setMinimumSize(800, 400)
