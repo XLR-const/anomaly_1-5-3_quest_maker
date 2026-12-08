@@ -459,6 +459,7 @@ def _build_dialog(
     role: str | None,
     npc_location: str | None,
     task_id: str | None = None,
+    drop_complete_refs: set[str] | None = None,
 ) -> Dialog:
     """Собирает ``Dialog`` с BFS-нумерацией реплик и ``next_phrases``."""
     roots = list(draft.phrases) or [
@@ -471,6 +472,24 @@ def _build_dialog(
     base_id = _text(draft.id) or dialog_id
     limit = _completion_limit(draft)
     precondition_items = [dict(item) for item in draft.preconditions]
+    # Проверка предметов на уровне всего диалога заставляет SDK считать
+    # диалог сдачи диалогом взятия (can_take) и скрывать его, пока задание
+    # активно. Переносим такие условия в реплики, оставляя в диалоге
+    # информационные предусловия и корректный can_turn_in.
+    if role == "turnin":
+        moved = [
+            item
+            for item in precondition_items
+            if _text(item.get("type")) not in {"has_info", "dont_has_info"}
+        ]
+        if moved:
+            precondition_items = [
+                item for item in precondition_items if item not in moved
+            ]
+            for root in roots:
+                for item in moved:
+                    if item not in root.conditions:
+                        root.conditions.append(dict(item))
     if limit > 0:
         guard = (
             f"{base_id}_done" if limit == 1 else f"{base_id}_done_{limit}"
@@ -498,6 +517,18 @@ def _build_dialog(
             if id(child) in numbers
         ]
         node_actions = [dict(item) for item in node.actions]
+        if drop_complete_refs:
+            node_actions = [
+                item
+                for item in node_actions
+                if not (
+                    _text(item.get("type")) == "complete_task"
+                    and (
+                        not _text(item.get("task_id"))
+                        or _text(item.get("task_id")) in drop_complete_refs
+                    )
+                )
+            ]
         phrases[number] = Phrase(
             id=number,
             text_ru=node.text_ru,
@@ -544,6 +575,20 @@ def _dialog_has_complete(draft: DialogDraft) -> bool:
         for node in root.walk():
             if any(_text(item.get("type")) == "complete_task" for item in node.actions):
                 return True
+    return False
+
+
+def _dialog_has_bridge_next(draft: DialogDraft) -> bool:
+    """True, если диалог запускает следующий квест через этап-связку."""
+    for root in draft.phrases:
+        for node in root.walk():
+            for item in node.actions:
+                if (
+                    isinstance(item, dict)
+                    and _text(item.get("type")) == "start_next_quest"
+                    and bool(item.get("add_bridge_stage"))
+                ):
+                    return True
     return False
 
 
@@ -601,13 +646,44 @@ def _append_bridge_stage(draft: QuestDraft, raw: dict[str, Any]) -> None:
     )
 
 
+def _attach_bridge_transition(
+    draft: QuestDraft, raw: dict[str, Any], info: str
+) -> None:
+    """Включает переход этапа сдачи на последний этап-связку."""
+    if not info:
+        return
+    for stage in draft.stages:
+        contains_action = any(
+            item is raw for item in stage.start_actions
+        ) or any(
+            item is raw
+            for dialog in stage.dialogs
+            for node in _walk_draft_phrases(dialog)
+            for item in node.actions
+        )
+        if not contains_action:
+            continue
+        if not any(
+            isinstance(item, dict)
+            and _text(item.get("type")) == "has_info"
+            and _text(item.get("info")) == info
+            for item in stage.transition_conditions
+        ):
+            stage.transition_conditions.append(
+                {"type": "has_info", "info": info}
+            )
+        return
+
+
 def _suppress_early_complete(
     draft: QuestDraft, refs: set[str], keep_turnin: bool = False
 ) -> None:
     """Убирает ранний CompleteTask текущего квеста.
 
-    Для 2-го и последующих квестов завершение в диалоге сдачи сохраняется:
-    именно оно регистрирует ``complete_dialog`` на финальном этапе.
+    Завершение в диалогах сдачи сохраняется здесь, чтобы компилятор мог
+    определить роль ``turnin`` и этап возврата; при сборке bridge-квеста
+    такое действие затем отбрасывается (закрытие делает диалог взятия
+    следующего квеста).
     """
     sources = (
         _iter_early_action_lists(draft)
@@ -757,6 +833,7 @@ def _build_quest(
     draft: QuestDraft,
     quest_id: str,
     used_dialog_ids: set[str],
+    strip_turnin_complete: bool = False,
 ) -> tuple[Quest, list[Dialog], dict[str, CustomSquad]]:
     """Собирает квест и все связанные с ним диалоги."""
     giver = _text(draft.giver_npc)
@@ -830,9 +907,19 @@ def _build_quest(
                 used_dialog_ids,
                 fallback,
             )
-            role = "turnin" if _dialog_has_complete(dialog_draft) else "branch"
+            role = (
+                "turnin"
+                if _dialog_has_complete(dialog_draft)
+                or _dialog_has_bridge_next(dialog_draft)
+                else "branch"
+            )
             if role == "turnin":
                 completion_stage = stage_index
+            drop_refs = (
+                {_text(draft.id), quest_id}
+                if strip_turnin_complete and role == "turnin"
+                else set()
+            )
             dialogs.append(
                 _build_dialog(
                     dialog_draft,
@@ -841,6 +928,7 @@ def _build_quest(
                     giver,
                     role,
                     npc_location,
+                    drop_complete_refs=drop_refs,
                 )
             )
             dialog_ids.append(dialog_id)
@@ -1019,6 +1107,7 @@ def build_mod_project(workspace: WorkspaceProject) -> ModProject:
                 index_by_ref.setdefault(ref, index)
 
     suppressed: set[int] = set()
+    bridged: set[int] = set()
     chain_targets: dict[int, dict[str, list[str]]] = {}
     for index, draft in enumerate(source_quests):
         for actions in _iter_action_lists(draft):
@@ -1038,9 +1127,20 @@ def build_mod_project(workspace: WorkspaceProject) -> ModProject:
                 if bridge:
                     suppressed.add(index)
                     info = f"{final_quest_ids[index]}_bridge_ready"
-                    _append_bridge_stage(draft, raw)
+                    # Связующий этап у квеста один, даже если из диалога
+                    # сдачи стартует несколько следующих квестов.
+                    if index not in bridged:
+                        _append_bridge_stage(draft, raw)
+                        bridged.add(index)
+                    _attach_bridge_transition(draft, raw, info)
                     current_id = final_quest_ids[index]
-                    if current_id not in entry["completes"]:
+                    is_sub_link = (
+                        _text(raw.get("link_role")).lower() == "subquest"
+                    )
+                    if (
+                        not is_sub_link
+                        and current_id not in entry["completes"]
+                    ):
                         entry["completes"].append(current_id)
                 else:
                     info = (
@@ -1055,7 +1155,7 @@ def build_mod_project(workspace: WorkspaceProject) -> ModProject:
         _suppress_early_complete(
             draft,
             {_text(draft.id), final_quest_ids[index]},
-            keep_turnin=index > 0,
+            keep_turnin=True,
         )
     for index, entry in chain_targets.items():
         _inject_chain_into_take(
@@ -1068,7 +1168,10 @@ def build_mod_project(workspace: WorkspaceProject) -> ModProject:
     for index, draft in enumerate(source_quests):
         quest_id = final_quest_ids[index]
         quest, quest_dialogs, quest_squads = _build_quest(
-            draft, quest_id, used_dialog_ids
+            draft,
+            quest_id,
+            used_dialog_ids,
+            strip_turnin_complete=index in suppressed,
         )
         quests[quest_id] = quest
         for squad_id, squad in quest_squads.items():

@@ -551,6 +551,131 @@ class WorkspaceModelTests(unittest.TestCase):
         self.assertTrue(second_turnins)
         self.assertEqual(second_turnins[0].npc_id, second_quest.npc_id)
 
+    def test_bridge_stage_defers_complete_to_next_take(self) -> None:
+        from aqm import CompleteTask, GiveInfo, GiveTask, HasInfo, HasItem
+
+        workspace = make_default_workspace("bridge_defer_mod")
+        first = workspace.quests[0]
+        first.id = "quest_1"
+        first.complete_info = "quest_1_done"
+        second = workspace.add_quest("Второй квест")
+        second.id = "quest_2"
+        second.complete_info = "quest_2_done"
+
+        turnin = first.stages[0].dialogs[0]
+        leaf = next(
+            node
+            for root in turnin.phrases
+            for node in root.walk()
+            if any(item.get("type") == "complete_task" for item in node.actions)
+        )
+        leaf.actions.append(
+            {
+                "type": "start_next_quest",
+                "target_quest_id": "quest_2",
+                "add_bridge_stage": True,
+                "bridge_title": "Дойти до второго квестодателя",
+                "bridge_descr": "Перейти к следующему заданию.",
+                "bridge_target_alias": "esc_2_12_stalker_wolf",
+            }
+        )
+        turnin.preconditions.append(
+            {"type": "has_item", "item_alias": "itm_pda_common", "count": 1}
+        )
+
+        project = build_mod_project(workspace)
+        first_quest = project.quests["quest_1"]
+        second_quest = project.quests["quest_2"]
+
+        first_turnin = next(
+            project.dialogs[dialog_id]
+            for dialog_id in first_quest.dialog_ids
+            if project.dialogs[dialog_id].role == "turnin"
+        )
+        turnin_actions = [
+            action
+            for phrase in first_turnin.phrases.values()
+            for action in phrase.actions
+        ]
+        self.assertFalse(
+            any(
+                isinstance(action, CompleteTask)
+                and action.task_id == "quest_1"
+                for action in turnin_actions
+            )
+        )
+        self.assertTrue(
+            any(
+                isinstance(action, GiveInfo)
+                and action.info == "quest_1_bridge_ready"
+                for action in turnin_actions
+            )
+        )
+        # Предметное условие ушло из диалога в реплики: иначе SDK
+        # помечает диалог сдачи как can_take и прячет его.
+        self.assertFalse(
+            any(
+                isinstance(condition, HasItem)
+                for condition in first_turnin.preconditions
+            )
+        )
+        self.assertTrue(
+            any(
+                isinstance(condition, HasItem)
+                for phrase in first_turnin.phrases.values()
+                for condition in phrase.preconditions
+            )
+        )
+
+        return_stage = first_quest.return_to_giver_stage
+        self.assertIsNotNone(return_stage)
+        self.assertTrue(
+            any(
+                isinstance(condition, HasInfo)
+                and condition.info == "quest_1_bridge_ready"
+                for condition in first_quest.transfer_conditions[
+                    return_stage
+                ]["complete"]
+            )
+        )
+        bridge = first_quest.stages[max(first_quest.stages)]
+        self.assertEqual(bridge.target_alias, "esc_2_12_stalker_wolf")
+        self.assertEqual(
+            max(first_quest.stages), len(first_quest.stages) - 1
+        )
+
+        second_take = project.dialogs[second_quest.dialog_id]
+        give_phrase = next(
+            phrase
+            for phrase in second_take.phrases.values()
+            if any(
+                isinstance(action, GiveTask)
+                and action.task_id == "quest_2"
+                for action in phrase.actions
+            )
+        )
+        self.assertTrue(
+            any(
+                isinstance(action, CompleteTask)
+                and action.task_id == "quest_1"
+                for action in give_phrase.actions
+            )
+        )
+
+        second_turnin = next(
+            project.dialogs[dialog_id]
+            for dialog_id in second_quest.dialog_ids
+            if project.dialogs[dialog_id].role == "turnin"
+        )
+        self.assertTrue(
+            any(
+                isinstance(action, CompleteTask)
+                and action.task_id == "quest_2"
+                for phrase in second_turnin.phrases.values()
+                for action in phrase.actions
+            )
+        )
+
     def test_long_chain_has_return_stages_before_turnin(self) -> None:
         path = (
             PROJECT_ROOT
@@ -2630,6 +2755,13 @@ class StoryChainAndMapTests(unittest.TestCase):
                 for value in node:
                     yield from walk(value)
 
+        def add_target(value: str) -> None:
+            target = str(value)
+            if target in npcs | custom_npcs:
+                used_npcs.add(target)
+            else:
+                used_smarts.add(target)
+
         for node in walk(payload):
             kind = str(node.get("type") or "")
             if kind in {"spawn_squad", "remove_squad", "set_target"}:
@@ -2641,7 +2773,7 @@ class StoryChainAndMapTests(unittest.TestCase):
             if kind == "spawn_npc_item" and node.get("target_alias"):
                 used_npcs.add(str(node["target_alias"]))
             if node.get("bridge_target_alias"):
-                used_smarts.add(str(node["bridge_target_alias"]))
+                add_target(node["bridge_target_alias"])
             if node.get("target_smart"):
                 used_smarts.add(str(node["target_smart"]))
             for key in ("item_alias", "reward_item"):
@@ -2656,7 +2788,7 @@ class StoryChainAndMapTests(unittest.TestCase):
                 used_npcs.add(str(take["npc_id"]))
             for stage in quest.get("stages") or []:
                 if stage.get("target_alias"):
-                    used_smarts.add(str(stage["target_alias"]))
+                    add_target(stage["target_alias"])
                 for dialog in stage.get("dialogs") or []:
                     if dialog.get("npc_id"):
                         used_npcs.add(str(dialog["npc_id"]))
