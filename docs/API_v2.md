@@ -359,10 +359,10 @@ RequiredId: TypeAlias = Annotated[
 | `SpawnSquad` | `"spawn_squad"` | `[Общее]`; `mode="warfare"` — `[Warfare]`, `mode="story"` — `[Story]` | `squad_alias: str`, `smart_alias: str`, `mode: "warfare" \| "story" = "warfare"` | `warfare`: `SIMBOARD:create_squad` + `sim_squad_warfare.set_target` + заморозка. `story`: `SIMBOARD:create_squad` без `set_target`, `stay_time` и `force_online`; цель берётся из `target_smart` секции отряда. |
 | `SetTarget` | `"set_target"` | `[Warfare]` | `squad_alias: str`, `smart_alias: str` | Lua `sim_squad_warfare.set_target`. |
 | `SpawnNpcItem` | `"spawn_npc_item"` | `[Общее] / [Story]` | `item_alias: str`, `target_alias: str`, `count: int = 1` (`ge=1`) | Lua `spawn_npc_item(...)`: резолвит NPC через `resolve_alife_object`/`get_story_squad`, для отряда берёт `commander_id()` и кладёт предмет в инвентарь командира через `alife_create_item(section, npc)` в цикле `1..count`. Уведомления `news_manager` не выводятся: предмет предназначен для лута. |
-| `GiveItem` | `"give_item"` | `[Общее]` | `item_alias: str`, `count: int = 1` (`ge=1`) | Lua `give_item(...)`: `alife_create_item(section, actor)` по одному и одно уведомление `news_manager.relocate_item(actor, "in", section, count)`. Алиас разрешается в реальную секцию. |
+| `GiveItem` | `"give_item"` | `[Общее]` | `item_alias: str`, `count: int = 1` (`ge=1`) | Lua `give_item(...)`: `alife_create_item(section, actor)` по одному и одно уведомление `news_manager.relocate_item(actor, "in", section, count)`. Алиас разрешается в реальную секцию. Из реплики диалога генератор передаёт в хелпер `npc` и использует `dialogs.relocate_item_section_to_actor(actor, npc, section, count)`; вне диалога — fallback на `alife_create_item`. |
 | `RemoveItem` | `"remove_item"` | `[Общее]` | `item_alias: str`, `count: int = 1` (`ge=1`) | Lua `take_item(...)`: прямое изъятие из инвентаря игрока через `actor:iterate_inventory` + `alife_release`. |
 | `TakeItem` | `"take_item"` | `[Общее]` | `item_alias: str`, `count: int = 1` (`ge=1`) | Семантический алиас `RemoveItem`: та же реализация `take_item`; ровно одно уведомление `news_manager.relocate_item(..., "out", ...)` при `removed > 0`. |
-| `GiveMoney` | `"give_money"` | `[Общее]` | `amount: int` (`ge=0`) | Lua `give_money(...)`: `actor:give_money(amount)` и одно уведомление `news_manager.relocate_money(actor, "in", amount)`. |
+| `GiveMoney` | `"give_money"` | `[Общее]` | `amount: int` (`ge=0`) | Lua `give_money(...)`: `actor:give_money(amount)` и одно уведомление `news_manager.relocate_money(actor, "in", amount)`. Из реплики диалога генератор передаёт в хелпер `npc` и использует `dialogs.relocate_money_to_actor(actor, npc, amount)`; вне диалога — fallback на `db.actor:give_money`. |
 | `TakeMoney` | `"take_money"` | `[Общее]` | `amount: int` (`ge=0`) | Lua `take_money(...)`: списание с ограничением по текущему балансу, без ухода в минус. |
 | `GiveTask` | `"give_task"` | `[Общее]` | `task_id: RequiredId` | Единственное действие реплики — `<action>dialogs.<текущий_dialog_id>_accept</action>`; в Lua — `give_task`. В комбинации с другими действиями сливается в единую `dialogs.<dialog_id>_phrase_<n>_action`. |
 | `CompleteTask` | `"complete_task"` | `[Общее]` | `task_id: RequiredId` | Единственное действие реплики — `<action>dialogs.<текущий_dialog_id>_turn_in</action>`; в Lua — `complete_task`. В комбинации с другими действиями сливается в единую `dialogs.<dialog_id>_phrase_<n>_action`. |
@@ -507,6 +507,26 @@ task_actions = [GiveTask(task_id="my_quest")]  # или CompleteTask(task_id=...
 > стопку. Это показывает стандартные иконки денег/оружия в окне диалога.
 > `GiveItem` всегда получает уже разрешённую секцию (`wpn_val_modern_kobra`), а
 > не алиас из БД, поэтому в КПК отображается переведённое название предмета.
+
+> **Выдача наград из реплик диалога.** Когда `GiveItem`/`GiveMoney` вызываются
+> из `Phrase.actions`, генератор автоматически передаёт в хелперы
+> `give_item`/`give_money` текущий `npc` и опирается на штатные функции Anomaly
+> `dialogs.relocate_item_section_to_actor(actor, npc, section, count)` и
+> `dialogs.relocate_money_to_actor(actor, npc, amount)`. Поэтому награда
+> попадает в инвентарь игрока с уведомлением и звуком независимо от того,
+> кто оказался `first_speaker`, а кто `second_speaker`. Вне диалога (например,
+> в `Quest.on_start_actions`/`on_complete_actions`) используется fallback:
+> `alife_create_item` для предметов и `db.actor:give_money` для денег.
+
+> **Модульная область видимости `local M = {}`.** Если в
+> `<mod_id>_quests.script` объявлено больше 100 верхнеуровневых `local`,
+> генератор автоматически сворачивает внутренние хелперы и таблицы данных в
+> единую локальную таблицу модуля `local M = {}`. Это защита от жёсткого
+> лимита Lua 5.1/LuaJIT в 200 локальных переменных на chunk/функцию, при этом
+> все регистрируемые и вызываемые движком функции (`task_functor`,
+> `task_status_functor`, `xr_effects`, `dialogs`, функции из `tm_*.ltx`)
+> остаются глобальными. Небольшие проекты генерируются без обёртки `M`.
+
 
 > **Семантика `GiveTask`/`CompleteTask` в XML:** если действие в реплике
 > единственное, оно ссылается на **текущий диалог**:
