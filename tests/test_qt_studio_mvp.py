@@ -1680,7 +1680,9 @@ class RightPanelAndPersistenceTests(unittest.TestCase):
                 panel.vanilla_root_edit.setText(str(vanilla))
                 with patch("aqm.compiler.builder.ModBuilder") as builder_cls:
                     builder_cls.return_value.build_project.return_value = False
-                    self.assertFalse(panel.run_build())
+                    self.assertFalse(
+                        panel.run_build(str(Path(tmp) / "out"))
+                    )
                     builder_cls.assert_called_once()
                     passed = builder_cls.call_args.kwargs["vanilla_root"]
                     self.assertEqual(passed, vanilla.resolve())
@@ -1693,12 +1695,11 @@ class RightPanelAndPersistenceTests(unittest.TestCase):
         workspace = make_default_workspace("build_mod")
         panel = BuildPanel(workspace)
         with tempfile.TemporaryDirectory() as tmp:
-            panel.output_edit.setText(str(Path(tmp) / "out"))
             self.assertTrue(panel.run_validation())
             log = panel.log.toPlainText()
             self.assertIn("[OK] Ошибок не обнаружено", log)
 
-            self.assertTrue(panel.run_build())
+            self.assertTrue(panel.run_build(str(Path(tmp) / "out")))
             log = panel.log.toPlainText()
             self.assertIn("[OK] Сборка завершена", log)
             self.assertIsNotNone(panel.last_gamedata_dir)
@@ -1717,6 +1718,61 @@ class RightPanelAndPersistenceTests(unittest.TestCase):
                     (panel.last_gamedata_dir / relative).is_file(),
                     f"Не создан файл gamedata/{relative}",
                 )
+
+    def test_build_uses_export_dialog_and_remembers_last_dir(self) -> None:
+        from unittest.mock import patch
+
+        from qt_studio.widgets.build_panel import BuildPanel
+
+        panel = BuildPanel(make_default_workspace("dialog_mod"))
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                first = Path(tmp) / "first"
+                second = Path(tmp) / "second"
+                panel._last_export_dir = Path(tmp)
+                with patch(
+                    "qt_studio.widgets.build_panel.QFileDialog"
+                    ".getExistingDirectory",
+                    return_value=str(first),
+                ) as dialog, patch.object(
+                    panel, "_compile_project", return_value=True
+                ):
+                    self.assertTrue(panel.run_build())
+                    dialog.assert_called_once()
+                    self.assertEqual(
+                        dialog.call_args.args[2], str(Path(tmp))
+                    )
+                    self.assertEqual(panel._last_export_dir, first)
+
+                with patch(
+                    "qt_studio.widgets.build_panel.QFileDialog"
+                    ".getExistingDirectory",
+                    return_value=str(second),
+                ) as dialog, patch.object(
+                    panel, "_compile_project", return_value=True
+                ):
+                    self.assertTrue(panel.run_build())
+                    self.assertEqual(
+                        dialog.call_args.args[2], str(first)
+                    )
+                    self.assertEqual(panel._last_export_dir, second)
+
+                with patch(
+                    "qt_studio.widgets.build_panel.QFileDialog"
+                    ".getExistingDirectory",
+                    return_value="",
+                ), patch.object(
+                    panel, "_compile_project"
+                ) as compile_mock:
+                    self.assertFalse(panel.run_build())
+                    compile_mock.assert_not_called()
+                    self.assertIn(
+                        "Сборка отменена пользователем.",
+                        panel.log.toPlainText(),
+                    )
+                    self.assertEqual(panel._last_export_dir, second)
+        finally:
+            panel.deleteLater()
 
 
 class ProjectFilesAndImportTests(unittest.TestCase):
@@ -3819,7 +3875,7 @@ class BuildPanelBlock4ATests(unittest.TestCase):
             panel.deleteLater()
 
     def test_tabs_open_first_quest_and_story_map_double_click(self) -> None:
-        from PySide6.QtWidgets import QTabBar
+        from PySide6.QtWidgets import QTabBar, QToolButton
 
         from qt_studio.app import MainWindow
 
@@ -3852,10 +3908,16 @@ class BuildPanelBlock4ATests(unittest.TestCase):
             self.assertEqual(window.tabs.count(), 3)
 
             row = window._tab_row_for_editor(1)
-            close_button = window.tabs.tabButton(row, QTabBar.RightSide)
+            close_container = window.tabs.tabButton(row, QTabBar.RightSide)
+            self.assertIsNotNone(close_container)
+            assert close_container is not None
+            close_button = close_container.findChild(
+                QToolButton, "tabCloseButton"
+            )
             self.assertIsNotNone(close_button)
             assert close_button is not None
-            self.assertEqual(close_button.text(), "×")
+            self.assertEqual(close_button.text(), "✕")
+            self.assertEqual(close_button.size().width(), 18)
             close_button.click()
             self.app.processEvents()
             self.assertEqual(len(window.workspace.quests), 3)
@@ -3863,8 +3925,13 @@ class BuildPanelBlock4ATests(unittest.TestCase):
             self.assertEqual(window.tabs.count(), 2)
 
             first_row = window._tab_row_for_editor(0)
-            first_close = window.tabs.tabButton(
+            first_container = window.tabs.tabButton(
                 first_row, QTabBar.RightSide
+            )
+            self.assertIsNotNone(first_container)
+            assert first_container is not None
+            first_close = first_container.findChild(
+                QToolButton, "tabCloseButton"
             )
             self.assertIsNotNone(first_close)
             assert first_close is not None

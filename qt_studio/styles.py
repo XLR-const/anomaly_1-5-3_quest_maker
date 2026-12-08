@@ -49,24 +49,82 @@ QMenu::separator {
 """
 
 TAB_STYLESHEET = """
-QPushButton#tabCloseButton {
+QTabBar::tab {
+    padding: 7px 14px 7px 14px;
+    margin-right: 2px;
+}
+QTabBar::close-button {
+    margin-right: 6px;
+    padding: 2px;
+    border-radius: 8px;
+}
+QTabBar::close-button:hover {
+    background-color: #3f3f46;
+}
+QToolButton#tabCloseButton {
     background: transparent;
-    color: #aeb6c5;
     border: none;
     border-radius: 9px;
+    color: #94a3b8;
+    font-size: 11px;
     padding: 0px;
     margin: 0px;
-    font-weight: 700;
-    min-width: 18px;
-    max-width: 18px;
-    min-height: 18px;
-    max-height: 18px;
 }
-QPushButton#tabCloseButton:hover {
-    background-color: #3f3f46;
-    color: #ffffff;
+QToolButton#tabCloseButton:hover {
+    background-color: rgba(239, 68, 68, 0.22);
+    color: #f87171;
 }
-QPushButton#tabCloseButton:pressed { background-color: #27272a; }
+QToolButton#tabCloseButton:pressed {
+    background-color: rgba(239, 68, 68, 0.32);
+}
+"""
+
+SCROLLBAR_STYLESHEET = """
+QScrollBar:vertical {
+    background: #121215;
+    width: 10px;
+    margin: 0px;
+    border: none;
+}
+QScrollBar:horizontal {
+    background: #121215;
+    height: 10px;
+    margin: 0px;
+    border: none;
+}
+QScrollBar::handle:vertical {
+    background: #52525b;
+    min-height: 28px;
+    border-radius: 5px;
+}
+QScrollBar::handle:horizontal {
+    background: #52525b;
+    min-width: 28px;
+    border-radius: 5px;
+}
+QScrollBar::handle:vertical:hover,
+QScrollBar::handle:horizontal:hover {
+    background: #71717a;
+}
+QScrollBar::handle:vertical:pressed,
+QScrollBar::handle:horizontal:pressed {
+    background: #d97706;
+}
+QScrollBar::sub-line:vertical,
+QScrollBar::add-line:vertical,
+QScrollBar::sub-line:horizontal,
+QScrollBar::add-line:horizontal {
+    height: 0px;
+    width: 0px;
+    border: none;
+    background: none;
+}
+QScrollBar::add-page:vertical,
+QScrollBar::sub-page:vertical,
+QScrollBar::add-page:horizontal,
+QScrollBar::sub-page:horizontal {
+    background: transparent;
+}
 """
 
 BUILD_LOG_STYLESHEET = """
@@ -83,11 +141,17 @@ QPlainTextEdit#buildLog, QTextEdit#buildLog {
 }
 """
 
-EXTRA_STYLESHEET = MENU_STYLESHEET + TAB_STYLESHEET + BUILD_LOG_STYLESHEET
+EXTRA_STYLESHEET = (
+    MENU_STYLESHEET
+    + TAB_STYLESHEET
+    + SCROLLBAR_STYLESHEET
+    + BUILD_LOG_STYLESHEET
+)
 
 __all__ = [
     "BUILD_LOG_STYLESHEET",
     "EXTRA_STYLESHEET",
     "MENU_STYLESHEET",
+    "SCROLLBAR_STYLESHEET",
     "TAB_STYLESHEET",
 ]

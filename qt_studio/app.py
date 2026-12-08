@@ -25,6 +25,7 @@ from PySide6.QtWidgets import (
     QSplitter,
     QStackedWidget,
     QTabBar,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
@@ -976,17 +977,36 @@ class MainWindow(QMainWindow):
         return row
 
     def _install_tab_close_button(self, row: int, editor_index: int) -> None:
-        """Ставит на вкладку крестик, закрывающий только вкладку."""
-        button = QPushButton("×", self.tabs)
+        """Ставит на вкладку компактный крестик с отступом от края."""
+        tab_widget = self.stack.widget(editor_index)
+        button = QToolButton(self.tabs)
         button.setObjectName("tabCloseButton")
+        button.setText("✕")
+        button.setFixedSize(18, 18)
         button.setToolTip("Закрыть вкладку")
         button.setCursor(Qt.PointingHandCursor)
+        button.setAutoRaise(True)
         button.clicked.connect(
-            lambda _checked=False, index=editor_index: (
-                self.close_quest_tab(index)
+            lambda _checked=False, widget=tab_widget: (
+                self._close_tab_by_widget(widget)
             )
         )
-        self.tabs.setTabButton(row, QTabBar.RightSide, button)
+        container = QWidget(self.tabs)
+        container.setObjectName("tabCloseContainer")
+        layout = QHBoxLayout(container)
+        layout.setContentsMargins(0, 0, 6, 0)
+        layout.setSpacing(0)
+        layout.addWidget(button)
+        self.tabs.setTabButton(row, QTabBar.RightSide, container)
+
+    def _close_tab_by_widget(self, tab_widget: QWidget | None) -> bool:
+        """Закрывает вкладку по её виджету, не завися от текущего индекса."""
+        if tab_widget is None:
+            return False
+        editor_index = self.stack.indexOf(tab_widget)
+        if editor_index < 0:
+            return False
+        return self.close_quest_tab(editor_index)
 
     def close_quest_tab(self, editor_index: int) -> bool:
         """Закрывает вкладку квеста, не удаляя его из рабочей зоны."""

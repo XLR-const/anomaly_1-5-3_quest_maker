@@ -99,6 +99,7 @@ class BuildPanel(QWidget):
         self.last_build_dir: Path | None = None
         self.last_gamedata_dir: Path | None = None
         self.last_files: list[Path] = []
+        self._last_export_dir: Path = Path.home()
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
@@ -134,20 +135,6 @@ class BuildPanel(QWidget):
         whole_caption = QLabel("Сборка всего проекта", content)
         whole_caption.setObjectName("fieldCaption")
         layout.addWidget(whole_caption)
-
-        layout.addWidget(QLabel("Папка вывода:", content))
-        output_row = QHBoxLayout()
-        output_row.setSpacing(6)
-        self.output_edit = QLineEdit(content)
-        self.output_edit.setText(self.default_output_path())
-        self.browse_button = QPushButton("Папка...", content)
-        self.browse_button.setToolTip("Выбрать папку вывода")
-        self.browse_button.setSizePolicy(
-            QSizePolicy.Preferred, QSizePolicy.Fixed
-        )
-        output_row.addWidget(self.output_edit, 1)
-        output_row.addWidget(self.browse_button)
-        layout.addLayout(output_row)
 
         layout.addWidget(QLabel("Свои конфиги (необязательно):", content))
         vanilla_row = QHBoxLayout()
@@ -223,12 +210,12 @@ class BuildPanel(QWidget):
         self._log_font = log_font
         self.log_edit = self.log
         self.log_view = self.log
-        self.output_path_edit = self.output_edit
         layout.addWidget(self.log, 1)
 
         self.validate_button.clicked.connect(self.run_validation)
-        self.build_button.clicked.connect(self.run_build)
-        self.browse_button.clicked.connect(self.choose_output_dir)
+        self.build_button.clicked.connect(
+            lambda _checked=False: self.run_build()
+        )
         self.vanilla_browse_button.clicked.connect(self.choose_vanilla_dir)
         self.clear_log_button.clicked.connect(self.clear_log)
         self.merge_panel.changed.connect(self._on_merge_changed)
@@ -239,9 +226,8 @@ class BuildPanel(QWidget):
     # ------------------------------------------------------------------
 
     def default_output_path(self) -> str:
-        """Папка вывода по умолчанию: ``output/<workspace_name>``."""
-        name = (self.workspace.workspace_name or "mod").strip() or "mod"
-        return str(Path("output") / name)
+        """Нейтральная стартовая папка для диалога «Сохранить как...»."""
+        return str(self._last_export_dir)
 
     def default_vanilla_root(self) -> str:
         """Возвращает пустую строку: SDK сам использует встроенные конфиги."""
@@ -263,15 +249,18 @@ class BuildPanel(QWidget):
         """Переключает панель на новую рабочую зону."""
         self.workspace = workspace
         self.merge_panel.set_workspace(workspace)
-        self.output_edit.setText(self.default_output_path())
 
-    def choose_output_dir(self) -> None:
-        """Диалог выбора папки вывода."""
+    def choose_export_dir(self) -> Path | None:
+        """Диалог «Сохранить как...»; ``None`` при отмене пользователем."""
         selected = QFileDialog.getExistingDirectory(
-            self, "Папка вывода сборки", self.output_edit.text()
+            self,
+            "Выберите папку для сборки мода",
+            str(self._last_export_dir),
         )
-        if selected:
-            self.output_edit.setText(selected)
+        if not selected:
+            return None
+        self._last_export_dir = Path(selected)
+        return self._last_export_dir
 
     def choose_vanilla_dir(self) -> None:
         """Диалог выбора папки распакованных конфигов."""
@@ -428,19 +417,30 @@ class BuildPanel(QWidget):
     # Сборка
     # ------------------------------------------------------------------
 
-    def _target_dir(self) -> Path:
-        raw = self.output_edit.text().strip() or self.default_output_path()
-        target = Path(raw)
+    def _target_dir(self, target: Path | None = None) -> Path:
+        target = Path(target or self._last_export_dir).expanduser()
         target.mkdir(parents=True, exist_ok=True)
         return target
 
-    def run_build(self) -> bool:
-        """Компилирует весь проект в выбранную папку через ``ModBuilder``."""
+    def run_build(
+        self, export_dir: str | Path | None = None
+    ) -> bool:
+        """Компилирует проект в папку, выбранную через «Сохранить как...»."""
         self.build_started.emit()
         self.clear_log()
         self.last_build_dir = None
         self.last_gamedata_dir = None
         self.last_files = []
+        if isinstance(export_dir, bool):
+            export_dir = None
+        if export_dir is not None:
+            selected: Path | None = Path(export_dir)
+        else:
+            selected = self.choose_export_dir()
+        if selected is None:
+            self._append("[INFO] Сборка отменена пользователем.")
+            return False
+        self._last_export_dir = Path(selected).expanduser()
         with self.capture_logs():
             try:
                 project = build_mod_project(self.workspace)
