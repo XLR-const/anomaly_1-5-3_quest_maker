@@ -410,7 +410,6 @@ class MainWindow(QMainWindow):
         self._handling_plus = False
         self._tabs_ready = False
         self._mode = "quests"
-        self._single_visit: tuple[str, int] | None = None
 
         central = QWidget(self)
         root = QVBoxLayout(central)
@@ -473,6 +472,21 @@ class MainWindow(QMainWindow):
         self.stack = QStackedWidget(central)
         self.stack.setObjectName("contentStack")
         root.addWidget(self.stack, 1)
+
+        self.empty_page = QWidget(self.stack)
+        empty_layout = QVBoxLayout(self.empty_page)
+        empty_layout.setContentsMargins(24, 24, 24, 24)
+        self.empty_hint = QLabel(
+            "Откройте нужный квест двойным кликом на Карте сюжета "
+            "или создайте новый (+)",
+            self.empty_page,
+        )
+        self.empty_hint.setObjectName("mutedLabel")
+        self.empty_hint.setAlignment(Qt.AlignCenter)
+        self.empty_hint.setWordWrap(True)
+        empty_layout.addStretch(1)
+        empty_layout.addWidget(self.empty_hint)
+        empty_layout.addStretch(1)
 
         self.code_page = CodePage(self)
         self.story_page = StoryMapWidget(self.workspace, self)
@@ -546,6 +560,14 @@ class MainWindow(QMainWindow):
         self.show_db_action = view_menu.addAction("Показать БД")
         self.show_palette_action = view_menu.addAction("Показать Палитру")
         self.show_build_action = view_menu.addAction("Показать Сборку")
+        # Переключатели панелей скрыты: режимы переключаются кнопками
+        # «БД / Палитра / Сборка» в правой колонке.
+        for hidden_action in (
+            self.show_db_action,
+            self.show_palette_action,
+            self.show_build_action,
+        ):
+            hidden_action.setVisible(False)
         self.resources_mode_action = view_menu.addAction(
             "Ресурсы (БД + Палитра)"
         )
@@ -737,10 +759,13 @@ class MainWindow(QMainWindow):
 
     def export_current_quest_dialog(self) -> None:
         """Экспортирует только активный квест в отдельный ``.py``."""
-        index = self.tabs.currentIndex()
-        if index < 0 or index >= self.quest_count:
-            index = min(self.workspace.active_quest_index, self.quest_count - 1)
-        if index < 0:
+        index = self._editor_index_for_tab(self.tabs.currentIndex())
+        if not 0 <= index < self.quest_count:
+            index = min(
+                max(self.workspace.active_quest_index, 0),
+                max(self.quest_count - 1, 0),
+            )
+        if index < 0 or self.quest_count == 0:
             return
         quest = self.workspace.quests[index]
         directory = get_default_projects_dir()
@@ -797,7 +822,6 @@ class MainWindow(QMainWindow):
 
     def set_workspace(self, workspace: WorkspaceProject) -> None:
         """Полностью заменяет рабочую зону и пересоздаёт вкладки квестов."""
-        target_quest_index = max(workspace.active_quest_index, 0)
         target_step_index = max(workspace.active_step_index, 0)
         self._building = True
         self.tabs.blockSignals(True)
@@ -814,6 +838,7 @@ class MainWindow(QMainWindow):
                 self.story_page,
                 self.free_dialogs_page,
                 self.code_page,
+                self.empty_page,
             ):
                 self.stack.removeWidget(page)
 
@@ -831,33 +856,35 @@ class MainWindow(QMainWindow):
 
             self._tabs_ready = False
             for quest in workspace.quests:
-                self._append_quest_page(quest)
-            self.tabs.addTab("+")
+                self._append_quest_page(quest, open_tab=False)
+            self._add_plus_tab()
             for page in (
                 self.story_page,
                 self.free_dialogs_page,
                 self.code_page,
+                self.empty_page,
             ):
                 self.stack.addWidget(page)
             self._tabs_ready = True
-            quest_index = min(
-                target_quest_index,
-                max(len(self.editors) - 1, 0),
-            )
-            row = target_step_index
+            self._last_valid_tab = -1
             if self.editors:
-                editor = self.editors[quest_index]
-                row = min(row, max(editor.block_list.count() - 1, 0))
+                editor = self.editors[0]
+                row = min(
+                    target_step_index,
+                    max(editor.block_list.count() - 1, 0),
+                )
                 editor.refresh_list(select_row=row)
-            self._last_valid_tab = quest_index
+                self.tabs.setCurrentIndex(self._open_quest_tab(0))
+                self.stack.setCurrentWidget(editor)
+                self.workspace.active_quest_index = 0
+                self._last_valid_tab = 0
+            else:
+                self._show_empty_quest_hint()
             self._mode = "quests"
             self._sync_mode_buttons()
-            self.tabs.setCurrentIndex(quest_index)
-            self.stack.setCurrentIndex(quest_index)
         finally:
             self.tabs.blockSignals(False)
             self._building = False
-        self._remember_single_visit("quest", quest_index)
         self.refresh_code()
 
     @property
@@ -865,31 +892,44 @@ class MainWindow(QMainWindow):
         """Правая панель активного режима (квест или свободный диалог)."""
         if self.stack.currentWidget() is self.free_dialogs_page:
             return self.free_dialogs_page.right_panel
-        if not self.editors:
+        editor_index = self._editor_index_for_tab(self.tabs.currentIndex())
+        if not 0 <= editor_index < len(self.editors):
             return None
-        index = min(max(self.tabs.currentIndex(), 0), len(self.editors) - 1)
-        return self.editors[index].right_panel
+        return self.editors[editor_index].right_panel
 
     # ------------------------------------------------------------------
     # Вкладки
     # ------------------------------------------------------------------
 
     def _build_pages(self) -> None:
+        self._tabs_ready = False
         for quest in self.workspace.quests:
-            self._append_quest_page(quest)
-        self.tabs.addTab("+")
+            self._append_quest_page(quest, open_tab=False)
+        self._add_plus_tab()
         for page in (
             self.story_page,
             self.free_dialogs_page,
             self.code_page,
+            self.empty_page,
         ):
             self.stack.addWidget(page)
         self._tabs_ready = True
         self._sync_mode_buttons()
-        self.tabs.setCurrentIndex(0)
-        self.stack.setCurrentIndex(0)
+        if self.editors:
+            self.tabs.setCurrentIndex(self._open_quest_tab(0))
+            self.stack.setCurrentWidget(self.editors[0])
+            self._last_valid_tab = 0
+        else:
+            self._show_empty_quest_hint()
 
-    def _append_quest_page(self, quest: QuestDraft) -> QuestEditor:
+    def _add_plus_tab(self) -> None:
+        """Добавляет завершающую вкладку ``+`` с маркером ``-1``."""
+        self.tabs.addTab("+")
+        self.tabs.setTabData(self.tabs.count() - 1, -1)
+
+    def _append_quest_page(
+        self, quest: QuestDraft, open_tab: bool = True
+    ) -> QuestEditor:
         editor = QuestEditor(
             quest,
             self.stack,
@@ -897,17 +937,90 @@ class MainWindow(QMainWindow):
             hub=self.completion_hub,
         )
         editor.changed.connect(self._on_quest_changed)
-        title = quest.title_ru or "Без названия"
-        insert_at = len(self.editors)
-        tab_insert_at = insert_at
+        editor_index = len(self.editors)
         self.editors.append(editor)
-        self.stack.insertWidget(insert_at, editor)
-        if self._tabs_ready:
-            self.tabs.insertTab(tab_insert_at, title)
-        else:
-            self.tabs.addTab(title)
+        self.stack.insertWidget(editor_index, editor)
         self._connect_build_panel(editor.right_panel)
+        if open_tab:
+            self._open_quest_tab(editor_index)
         return editor
+
+    def _tab_row_for_editor(self, editor_index: int) -> int:
+        """Строка вкладки открытого квеста или ``-1``."""
+        for row in range(self.tabs.count()):
+            if self._editor_index_for_tab(row) == editor_index:
+                return row
+        return -1
+
+    def _editor_index_for_tab(self, row: int) -> int:
+        """Индекс редактора для строки вкладки; ``-1`` для ``+``."""
+        if not 0 <= row < self.tabs.count():
+            return -1
+        data = self.tabs.tabData(row)
+        try:
+            return int(data)
+        except (TypeError, ValueError):
+            return -1
+
+    def _open_quest_tab(self, editor_index: int) -> int:
+        """Открывает вкладку квеста (без дублей) и возвращает её строку."""
+        if not 0 <= editor_index < len(self.editors):
+            return -1
+        row = self._tab_row_for_editor(editor_index)
+        if row < 0:
+            row = max(0, self.tabs.count() - 1)
+            title = self.editors[editor_index].quest.title_ru or "Без названия"
+            self.tabs.insertTab(row, title)
+            self.tabs.setTabData(row, editor_index)
+            self._install_tab_close_button(row, editor_index)
+        return row
+
+    def _install_tab_close_button(self, row: int, editor_index: int) -> None:
+        """Ставит на вкладку крестик, закрывающий только вкладку."""
+        button = QPushButton("×", self.tabs)
+        button.setObjectName("tabCloseButton")
+        button.setToolTip("Закрыть вкладку")
+        button.setCursor(Qt.PointingHandCursor)
+        button.clicked.connect(
+            lambda _checked=False, index=editor_index: (
+                self.close_quest_tab(index)
+            )
+        )
+        self.tabs.setTabButton(row, QTabBar.RightSide, button)
+
+    def close_quest_tab(self, editor_index: int) -> bool:
+        """Закрывает вкладку квеста, не удаляя его из рабочей зоны."""
+        row = self._tab_row_for_editor(editor_index)
+        if row < 0:
+            return False
+        was_current = row == self.tabs.currentIndex()
+        self.tabs.blockSignals(True)
+        try:
+            self.tabs.removeTab(row)
+        finally:
+            self.tabs.blockSignals(False)
+        quest_rows = max(0, self.tabs.count() - 1)
+        if quest_rows == 0:
+            self._last_valid_tab = -1
+            self._mode = "quests"
+            self._sync_mode_buttons()
+            self._show_empty_quest_hint()
+            return True
+        if was_current:
+            target = min(row, quest_rows - 1)
+            self.tabs.setCurrentIndex(target)
+            self._on_tab_changed(target)
+        return True
+
+    def _show_empty_quest_hint(self) -> None:
+        """Показывает подсказку, если все вкладки квестов закрыты."""
+        message = (
+            "Откройте нужный квест двойным кликом на Карте сюжета "
+            "или создайте новый (+)"
+        )
+        self.empty_hint.setText(message)
+        self.stack.setCurrentWidget(self.empty_page)
+        self.statusBar().showMessage(message, 7000)
 
     @property
     def quest_count(self) -> int:
@@ -915,7 +1028,16 @@ class MainWindow(QMainWindow):
 
     @property
     def plus_index(self) -> int:
-        return self.quest_count
+        return max(0, self.tabs.count() - 1)
+
+    @property
+    def open_quest_tabs(self) -> list[int]:
+        """Индексы редакторов, открытых в верхней полосе вкладок."""
+        return [
+            self._editor_index_for_tab(row)
+            for row in range(self.tabs.count())
+            if self._editor_index_for_tab(row) >= 0
+        ]
 
     @property
     def story_index(self) -> int:
@@ -949,17 +1071,21 @@ class MainWindow(QMainWindow):
             return
         if mode == "quests":
             self._mode = "quests"
-            index = self.tabs.currentIndex()
-            if not 0 <= index < self.quest_count:
-                index = min(
-                    max(self.workspace.active_quest_index, 0),
-                    max(self.quest_count - 1, 0),
-                )
-                self.tabs.setCurrentIndex(index)
-            self.stack.setCurrentIndex(index)
-            self.workspace.active_quest_index = index
-            self._last_valid_tab = index
-            self._remember_single_visit("quest", index)
+            row = self.tabs.currentIndex()
+            editor_index = self._editor_index_for_tab(row)
+            if editor_index < 0:
+                editor_index = max(self.workspace.active_quest_index, 0)
+                row = self._tab_row_for_editor(editor_index)
+            if row < 0 and self.open_quest_tabs:
+                row = 0
+                editor_index = self._editor_index_for_tab(row)
+            if 0 <= editor_index < self.quest_count and row >= 0:
+                self.tabs.setCurrentIndex(row)
+                self.stack.setCurrentWidget(self.editors[editor_index])
+                self.workspace.active_quest_index = editor_index
+                self._last_valid_tab = row
+            else:
+                self._show_empty_quest_hint()
         elif mode == "story":
             self._mode = "story"
             self.story_page.refresh()
@@ -978,7 +1104,7 @@ class MainWindow(QMainWindow):
         self._sync_mode_buttons()
 
     # ------------------------------------------------------------------
-    # Выборочная сборка: последний посещённый элемент
+    # Сборка и вкладки квестов
     # ------------------------------------------------------------------
 
     def _connect_build_panel(self, panel: RightStudioPanel | None) -> None:
@@ -996,65 +1122,52 @@ class MainWindow(QMainWindow):
             return
         build_panel._studio_window_wired = True
 
-    def _all_build_panels(self) -> list:
-        """Все панели «Сборка» активных колонок."""
-        panels = []
-        for editor in self.editors:
-            right = editor.right_panel
-            if right is not None:
-                panels.append(right.build_panel)
-        free_panel = getattr(self.free_dialogs_page, "right_panel", None)
-        if free_panel is not None:
-            panels.append(free_panel.build_panel)
-        return panels
-
-    def _remember_single_visit(self, kind: str, index: int) -> None:
-        """Запоминает последний квест/СД и синхронизирует все панели."""
-        if index < 0:
-            return
-        self._single_visit = (kind, index)
-        for build_panel in self._all_build_panels():
-            build_panel.set_selected_item(kind, index)
-
     def _on_free_dialog_row_changed(self, row: int) -> None:
-        """Выбор свободного диалога в списке становится последним визитом."""
-        if 0 <= row < len(self.workspace.free_dialogs or []):
-            self._remember_single_visit("free_dialog", row)
+        """Выбор свободного диалога больше не связан с выборочной сборкой."""
+        return
 
     def _on_tab_changed(self, index: int) -> None:
         if self._building or index < 0:
             return
         if index == self.plus_index:
-            if not self._handling_plus:
+            if (
+                not self._handling_plus
+                and 0 <= self._last_valid_tab < self.plus_index
+            ):
                 self.tabs.setCurrentIndex(self._last_valid_tab)
             return
-        if not 0 <= index < self.quest_count:
+        editor_index = self._editor_index_for_tab(index)
+        if not 0 <= editor_index < self.quest_count:
             return
         self._mode = "quests"
         self._sync_mode_buttons()
-        self.stack.setCurrentIndex(index)
-        self.workspace.active_quest_index = index
+        self.stack.setCurrentWidget(self.editors[editor_index])
+        self.workspace.active_quest_index = editor_index
         self._last_valid_tab = index
-        self._remember_single_visit("quest", index)
 
     def _on_tab_clicked(self, index: int) -> None:
         if index != self.plus_index:
-            if 0 <= index < self.quest_count:
+            editor_index = self._editor_index_for_tab(index)
+            if 0 <= editor_index < self.quest_count:
                 self._mode = "quests"
                 self._sync_mode_buttons()
                 self.tabs.setCurrentIndex(index)
-                self.stack.setCurrentIndex(index)
-                self.workspace.active_quest_index = index
+                self.stack.setCurrentWidget(self.editors[editor_index])
+                self.workspace.active_quest_index = editor_index
                 self._last_valid_tab = index
-                self._remember_single_visit("quest", index)
             return
         self._mode = "quests"
         self._sync_mode_buttons()
-        quest_index = min(
-            max(self._last_valid_tab, 0), max(self.quest_count - 1, 0)
-        )
-        self.tabs.setCurrentIndex(quest_index)
-        self.stack.setCurrentIndex(quest_index)
+        previous_row = self._last_valid_tab
+        if not 0 <= previous_row < self.plus_index:
+            previous_row = 0 if self.plus_index > 0 else -1
+        if previous_row >= 0:
+            self.tabs.setCurrentIndex(previous_row)
+            previous_editor = self._editor_index_for_tab(previous_row)
+            if previous_editor >= 0:
+                self.stack.setCurrentWidget(self.editors[previous_editor])
+        else:
+            self._show_empty_quest_hint()
         self._handling_plus = True
         try:
             title, accepted = QInputDialog.getText(
@@ -1066,20 +1179,21 @@ class MainWindow(QMainWindow):
         finally:
             self._handling_plus = False
         if not accepted:
-            self.tabs.setCurrentIndex(self._last_valid_tab)
+            if previous_row >= 0:
+                self.tabs.setCurrentIndex(previous_row)
             return
         title = title.strip() or "Новый квест"
         quest = self.workspace.add_quest(title)
         self._append_quest_page(quest)
         new_index = self.quest_count - 1
-        self.tabs.setCurrentIndex(new_index)
-        self.stack.setCurrentIndex(new_index)
+        new_row = self._tab_row_for_editor(new_index)
+        self.tabs.setCurrentIndex(new_row)
+        self.stack.setCurrentWidget(self.editors[new_index])
         self.workspace.active_quest_index = new_index
         self.workspace.active_step_index = 0
-        self._last_valid_tab = new_index
+        self._last_valid_tab = new_row
         self._mode = "quests"
         self._sync_mode_buttons()
-        self._remember_single_visit("quest", new_index)
         self.mark_dirty()
         self.statusBar().showMessage(f"Создан квест «{quest.title_ru}».", 3000)
         self.refresh_code()
@@ -1090,43 +1204,43 @@ class MainWindow(QMainWindow):
         self.refresh_code()
 
     def _sync_tab_titles(self) -> None:
-        for index, editor in enumerate(self.editors):
-            title = editor.quest.title_ru.strip() or "Без названия"
-            if index < self.tabs.count():
-                self.tabs.setTabText(index, title)
+        for row in range(self.tabs.count()):
+            editor_index = self._editor_index_for_tab(row)
+            if not 0 <= editor_index < len(self.editors):
+                continue
+            title = (
+                self.editors[editor_index].quest.title_ru.strip()
+                or "Без названия"
+            )
+            self.tabs.setTabText(row, title)
 
     def select_code_tab(self) -> None:
         """Открывает страницу ``Код (.py)`` (удобно для тестов)."""
         self._switch_mode("code")
 
     def _open_quest_by_index(self, index: int) -> None:
-        """Открывает квест на редактирование (двойной клик по карте)."""
+        """Открывает вкладку квеста (двойной клик по карте)."""
         if not 0 <= index < self.quest_count:
+            return
+        row = self._open_quest_tab(index)
+        if row < 0:
             return
         self._mode = "quests"
         self._sync_mode_buttons()
-        self.tabs.setCurrentIndex(index)
-        self.stack.setCurrentIndex(index)
+        self.tabs.setCurrentIndex(row)
+        self.stack.setCurrentWidget(self.editors[index])
         self.workspace.active_quest_index = index
-        self._last_valid_tab = index
-        self._remember_single_visit("quest", index)
+        self._last_valid_tab = row
 
     def _on_free_dialogs_changed(self) -> None:
         """Свободные диалоги изменились — пересобираем код."""
-        self._refresh_single_lists()
         self.mark_dirty()
         self.refresh_code()
-
-    def _refresh_single_lists(self) -> None:
-        """Обновляет выпадающие списки выборочной сборки во всех панелях."""
-        for build_panel in self._all_build_panels():
-            build_panel.refresh_single_items()
 
     def _on_merge_changed(self, *_args) -> None:
         """После слияния обновляем карту, диалоги и живой код."""
         self.story_page.refresh()
         self.free_dialogs_page.refresh()
-        self._refresh_single_lists()
         self.mark_dirty()
         self.refresh_code()
 

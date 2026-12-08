@@ -1883,9 +1883,10 @@ class FileAndViewMenuTests(unittest.TestCase):
             other = MainWindow()
             try:
                 self.assertTrue(other.open_project_from(str(path)))
-                self.assertEqual(other.tabs.currentIndex(), 1)
+                self.assertEqual(other.tabs.currentIndex(), 0)
                 self.assertEqual(other.quest_count, 2)
-                self.assertEqual(other.workspace.active_quest_index, 1)
+                self.assertEqual(other.open_quest_tabs, [0])
+                self.assertEqual(other.workspace.active_quest_index, 0)
                 self.assertEqual(other.workspace.active_step_index, 1)
                 self.assertFalse(other.is_dirty)
             finally:
@@ -2039,7 +2040,10 @@ class LosslessImportAuditTests(unittest.TestCase):
                 self.assertTrue(window._on_import_py(path))
                 self.assertEqual(window.quest_count, len(source.quests))
                 for tab_index, editor in enumerate(window.editors):
-                    window.tabs.setCurrentIndex(tab_index)
+                    window._open_quest_tab(tab_index)
+                    window.tabs.setCurrentIndex(
+                        window._tab_row_for_editor(tab_index)
+                    )
                     self.app.processEvents()
                     source_quest = source.quests[editor.quest.id]
                     source_stages = sorted(
@@ -2259,7 +2263,9 @@ class LosslessImportAuditTests(unittest.TestCase):
 
                 for quest_id, source_quest in source.quests.items():
                     editor = editors[quest_id]
-                    window.tabs.setCurrentIndex(window.editors.index(editor))
+                    editor_index = window.editors.index(editor)
+                    row = window._open_quest_tab(editor_index)
+                    window.tabs.setCurrentIndex(row)
                     self.app.processEvents()
 
                     # Действия уровня квеста доступны в форме настроек.
@@ -3718,8 +3724,8 @@ class MergePanelTests(unittest.TestCase):
                 panel.deleteLater()
 
 
-class SingleBuildInBuildPanelTests(unittest.TestCase):
-    """Выборочная сборка и Merge внутри правой вкладки «Сборка»."""
+class BuildPanelBlock4ATests(unittest.TestCase):
+    """Блок 4А: чистая вкладка «Сборка» и вкладки квестов в стиле браузера."""
 
     @classmethod
     def setUpClass(cls) -> None:
@@ -3727,55 +3733,154 @@ class SingleBuildInBuildPanelTests(unittest.TestCase):
 
         cls.app = QApplication.instance() or QApplication([])
 
-    def test_single_build_autoselects_last_visit_and_builds_item(self) -> None:
+    def test_view_menu_hides_panel_toggle_actions(self) -> None:
         from qt_studio.app import MainWindow
 
         window = MainWindow()
         try:
-            window.workspace.add_quest("Второй квест")
-            window.set_workspace(window.workspace)
-            window.tabs.setCurrentIndex(1)
-            self.app.processEvents()
+            view_menu = next(
+                action.menu()
+                for action in window.menuBar().actions()
+                if action.text() == "Вид"
+            )
+            self.assertIsNotNone(view_menu)
+            toggle_actions = [
+                action
+                for action in view_menu.actions()
+                if action.text().startswith("Показать")
+            ]
+            self.assertTrue(toggle_actions)
+            for action in toggle_actions:
+                self.assertFalse(action.isVisible(), action.text())
+            self.assertFalse(window.show_db_action.isVisible())
+            self.assertFalse(window.show_palette_action.isVisible())
+            self.assertFalse(window.show_build_action.isVisible())
+        finally:
+            window.close()
 
-            panel = window.editors[1].right_panel.build_panel
-            self.assertEqual(panel.current_selection(), ("quest", 1))
-            quest_id = window.workspace.quests[1].id
+    def test_build_panel_has_no_single_build_and_no_overlap(self) -> None:
+        from PySide6.QtCore import QPoint
+        from PySide6.QtWidgets import QLabel, QPushButton, QScrollArea
 
-            with tempfile.TemporaryDirectory() as tmp:
-                panel.output_edit.setText(str(Path(tmp) / "one_quest"))
-                self.assertTrue(panel.run_single_build())
-                self.assertEqual(panel.last_single_kind, "quest")
-                self.assertEqual(
-                    list(panel.last_single_project.quests), [quest_id]
-                )
-                self.assertTrue(
-                    (Path(tmp) / "one_quest" / "gamedata").is_dir()
-                )
+        from qt_studio.widgets.build_panel import BuildPanel
 
-            window._switch_mode("free_dialogs")
-            page = window.free_dialogs_page
-            dialog = page.add_dialog()
-            self.app.processEvents()
-            page.dialog_list.setCurrentRow(0)
-            self.app.processEvents()
-            panel.refresh_single_items()
-            self.assertEqual(
-                panel.current_selection(), ("free_dialog", 0)
+        panel = BuildPanel(make_default_workspace("layout_mod"))
+        try:
+            self.assertFalse(hasattr(panel, "single_combo"))
+            self.assertFalse(hasattr(panel, "single_build_button"))
+            self.assertFalse(hasattr(panel, "run_single_build"))
+            texts = [
+                label.text()
+                for label in panel.findChildren(QLabel)
+            ]
+            self.assertFalse(
+                any("Выборочная сборка" in text for text in texts), texts
+            )
+            button_texts = [
+                button.text() for button in panel.findChildren(QPushButton)
+            ]
+            self.assertNotIn("Собрать выбранное", button_texts)
+
+            scroll = panel.findChild(QScrollArea, "buildScroll")
+            self.assertIsNotNone(scroll)
+            assert scroll is not None
+            self.assertTrue(scroll.widgetResizable())
+            self.assertGreaterEqual(panel.log.minimumHeight(), 180)
+            self.assertGreaterEqual(
+                panel.merge_panel.files_list.minimumHeight(), 88
             )
 
-            with tempfile.TemporaryDirectory() as tmp:
-                panel.output_edit.setText(str(Path(tmp) / "one_free"))
-                self.assertTrue(panel.run_single_build())
-                self.assertEqual(panel.last_single_kind, "free_dialog")
-                self.assertIn(
-                    dialog.id, panel.last_single_project.dialogs
+            panel.resize(480, 620)
+            panel.show()
+            self.app.processEvents()
+
+            def top(widget) -> int:
+                return widget.mapTo(panel.content, QPoint(0, 0)).y()
+
+            def bottom(widget) -> int:
+                return top(widget) + widget.height()
+
+            ordered = [
+                panel.merge_panel.files_list,
+                panel.merge_panel.auto_prefix_check,
+                panel.merge_panel.add_file_button,
+                panel.merge_panel.check_button,
+                panel.log,
+            ]
+            for previous, following in zip(ordered, ordered[1:]):
+                self.assertGreaterEqual(
+                    top(following),
+                    bottom(previous),
+                    f"{following.__class__.__name__} наезжает на "
+                    f"{previous.__class__.__name__}",
                 )
-                self.assertNotIn(
-                    "starter_quest", panel.last_single_project.quests
-                )
-                self.assertTrue(
-                    (Path(tmp) / "one_free" / "gamedata").is_dir()
-                )
+        finally:
+            panel.isVisible() and panel.hide()
+            panel.deleteLater()
+
+    def test_tabs_open_first_quest_and_story_map_double_click(self) -> None:
+        from PySide6.QtWidgets import QTabBar
+
+        from qt_studio.app import MainWindow
+
+        workspace = make_default_workspace("browser_tabs_mod")
+        workspace.add_quest("Второй квест")
+        workspace.add_quest("Третий квест")
+        window = MainWindow()
+        try:
+            window.set_workspace(workspace)
+            self.assertEqual(window.quest_count, 3)
+            self.assertEqual(window.tabs.count(), 2)
+            self.assertEqual(window.open_quest_tabs, [0])
+            self.assertEqual(
+                window.tabs.tabText(0), workspace.quests[0].title_ru
+            )
+            self.assertEqual(window.tabs.currentIndex(), 0)
+
+            cards = window.story_page.cards
+            self.assertEqual(len(cards), 3)
+            cards[1].activated.emit(1)
+            self.app.processEvents()
+            self.assertEqual(window.open_quest_tabs, [0, 1])
+            self.assertEqual(window.tabs.count(), 3)
+            self.assertIs(window.stack.currentWidget(), window.editors[1])
+            self.assertEqual(window.workspace.active_quest_index, 1)
+
+            cards[1].activated.emit(1)
+            self.app.processEvents()
+            self.assertEqual(window.open_quest_tabs, [0, 1])
+            self.assertEqual(window.tabs.count(), 3)
+
+            row = window._tab_row_for_editor(1)
+            close_button = window.tabs.tabButton(row, QTabBar.RightSide)
+            self.assertIsNotNone(close_button)
+            assert close_button is not None
+            self.assertEqual(close_button.text(), "×")
+            close_button.click()
+            self.app.processEvents()
+            self.assertEqual(len(window.workspace.quests), 3)
+            self.assertEqual(window.open_quest_tabs, [0])
+            self.assertEqual(window.tabs.count(), 2)
+
+            first_row = window._tab_row_for_editor(0)
+            first_close = window.tabs.tabButton(
+                first_row, QTabBar.RightSide
+            )
+            self.assertIsNotNone(first_close)
+            assert first_close is not None
+            first_close.click()
+            self.app.processEvents()
+            self.assertEqual(len(window.workspace.quests), 3)
+            self.assertEqual(window.tabs.count(), 1)
+            self.assertIs(window.stack.currentWidget(), window.empty_page)
+            self.assertIn(
+                "Откройте нужный квест двойным кликом",
+                window.empty_hint.text(),
+            )
+            self.assertIn(
+                "Откройте нужный квест",
+                window.statusBar().currentMessage(),
+            )
         finally:
             window.is_dirty = False
             window.close()
@@ -3809,55 +3914,8 @@ class SingleBuildInBuildPanelTests(unittest.TestCase):
                 added = panel.merge_panel.merge_into_workspace()
                 self.assertGreater(added, 0)
                 self.assertIn("Объединено", panel.log.toPlainText())
-                labels = [
-                    panel.single_combo.itemText(i)
-                    for i in range(panel.single_combo.count())
-                ]
-                self.assertTrue(
-                    any(label.startswith("[Квест]") for label in labels),
-                    labels,
-                )
             finally:
                 panel.deleteLater()
-
-    def test_build_single_item_keeps_only_referenced_custom_entities(
-        self,
-    ) -> None:
-        from qt_studio.compiler import build_single_item_mod_project
-
-        workspace = make_default_workspace("single_filter_mod")
-        workspace.quests[0].giver_npc = "npc_alpha"
-        workspace.add_custom_npc(
-            {
-                "id": "npc_alpha",
-                "name_ru": "Альфа",
-                "faction": "stalker",
-                "template_npc_id": "esc_2_12_stalker_wolf",
-            }
-        )
-        workspace.add_custom_npc(
-            {
-                "id": "npc_beta",
-                "name_ru": "Бета",
-                "faction": "bandit",
-                "template_npc_id": "esc_2_12_stalker_wolf",
-            }
-        )
-        second = workspace.add_quest("Второй квест")
-        second.giver_npc = "npc_beta"
-
-        project = build_single_item_mod_project(workspace, "quest", 1)
-        self.assertEqual(list(project.quests), [second.id])
-        self.assertEqual(set(project.npcs), {"npc_beta"})
-
-        free = workspace.add_free_dialog()
-        free.mode = "side_task_once"
-        free.task_title_ru = "Побочка"
-        free_project = build_single_item_mod_project(
-            workspace, "free_dialog", 0
-        )
-        self.assertIn(free.id, free_project.dialogs)
-        self.assertIn(f"{free.id}_task", free_project.quests)
 
 
 class FullUiRegressionTests(unittest.TestCase):
@@ -3880,7 +3938,12 @@ class FullUiRegressionTests(unittest.TestCase):
             window = MainWindow()
             try:
                 self.assertTrue(window._on_import_py(PROJECT_ROOT / "examples" / name))
-                self.assertEqual(window.tabs.count(), window.quest_count + 1)
+                expected_tabs = 2 if window.quest_count else 1
+                self.assertEqual(window.tabs.count(), expected_tabs)
+                self.assertEqual(
+                    window.open_quest_tabs,
+                    [0] if window.quest_count else [],
+                )
                 tab_texts = {
                     window.tabs.tabText(i)
                     for i in range(window.tabs.count())

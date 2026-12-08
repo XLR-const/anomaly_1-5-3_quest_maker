@@ -96,7 +96,8 @@ class MergePanel(QWidget):
         else:
             self.files_list = QListWidget(self)
             self.files_list.setObjectName("mergeFilesList")
-            self.files_list.setMaximumHeight(96)
+            self.files_list.setMinimumHeight(88)
+            self.files_list.setMaximumHeight(132)
             root.addWidget(self.files_list)
             self._build_file_controls(root)
             self._build_action_controls(root)
@@ -116,8 +117,16 @@ class MergePanel(QWidget):
         self._log("INFO", "Готово к слиянию проектов.")
 
     def _build_file_controls(self, layout) -> None:
-        """Список файлов и кнопки добавления/удаления."""
+        """Список файлов, авто-префикс и кнопки добавления/удаления."""
         self.files_list.setObjectName("mergeFilesList")
+        self.files_list.setMinimumHeight(88)
+
+        self.auto_prefix_check = QCheckBox(
+            "Авто-префикс при конфликте ID", self
+        )
+        self.auto_prefix_check.setChecked(True)
+        layout.addWidget(self.auto_prefix_check)
+
         file_buttons = QHBoxLayout()
         file_buttons.setSpacing(5)
         self.add_file_button = QPushButton("+ Добавить файл...", self)
@@ -130,12 +139,6 @@ class MergePanel(QWidget):
             )
             file_buttons.addWidget(button)
         layout.addLayout(file_buttons)
-
-        self.auto_prefix_check = QCheckBox(
-            "Авто-префикс при конфликте ID", self
-        )
-        self.auto_prefix_check.setChecked(True)
-        layout.addWidget(self.auto_prefix_check)
 
     def _build_action_controls(self, layout) -> None:
         """Кнопки проверки совместимости и слияния."""

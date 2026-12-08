@@ -11,19 +11,20 @@ from typing import Any, Iterator
 from PySide6.QtCore import Signal
 from PySide6.QtGui import QColor, QFont, QTextCharFormat, QTextCursor
 from PySide6.QtWidgets import (
-    QComboBox,
     QFileDialog,
+    QFrame,
     QHBoxLayout,
     QLabel,
     QLineEdit,
+    QPlainTextEdit,
     QPushButton,
+    QScrollArea,
     QSizePolicy,
-    QTextEdit,
     QVBoxLayout,
     QWidget,
 )
 
-from qt_studio.compiler import build_mod_project, build_single_item_mod_project
+from qt_studio.compiler import build_mod_project
 from qt_studio.models import WorkspaceProject
 from qt_studio.widgets.merge_panel import MergePanel
 
@@ -54,10 +55,11 @@ class _BuildLogHandler(logging.Handler):
     COLORS = {
         "INFO": "#9cdcfe",
         "WARNING": "#e5c07b",
+        "WARN": "#e5c07b",
         "ERROR": "#f14c4c",
         "CRITICAL": "#f14c4c",
         "DEBUG": "#9aa4b2",
-        "OK": "#4ec9b0",
+        "OK": "#6fe3a2",
     }
 
     def __init__(self, panel: "BuildPanel") -> None:
@@ -97,37 +99,48 @@ class BuildPanel(QWidget):
         self.last_build_dir: Path | None = None
         self.last_gamedata_dir: Path | None = None
         self.last_files: list[Path] = []
-        self.last_single_project = None
-        self.last_single_kind: str | None = None
-        self.last_single_index: int | None = None
-        self.last_visited: tuple[str, int] | None = None
 
-        layout = QVBoxLayout(self)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+
+        self.scroll = QScrollArea(self)
+        self.scroll.setObjectName("buildScroll")
+        self.scroll.setWidgetResizable(True)
+        self.scroll.setFrameShape(QFrame.NoFrame)
+        outer.addWidget(self.scroll, 1)
+
+        content = QWidget(self.scroll)
+        content.setObjectName("buildContent")
+        self.content = content
+        self.scroll.setWidget(content)
+
+        layout = QVBoxLayout(content)
         layout.setContentsMargins(10, 10, 10, 10)
-        layout.setSpacing(8)
+        layout.setSpacing(10)
 
-        title = QLabel("Сборка мода", self)
+        title = QLabel("Сборка мода", content)
         title.setObjectName("cardTitle")
         layout.addWidget(title)
         hint = QLabel(
             "Сначала проверьте проект, затем соберите его в папку gamedata. "
             "Сборка выполняется ядром aqm.",
-            self,
+            content,
         )
         hint.setObjectName("mutedLabel")
         hint.setWordWrap(True)
         layout.addWidget(hint)
 
-        whole_caption = QLabel("Сборка всего проекта", self)
+        whole_caption = QLabel("Сборка всего проекта", content)
         whole_caption.setObjectName("fieldCaption")
         layout.addWidget(whole_caption)
 
-        layout.addWidget(QLabel("Папка вывода:", self))
+        layout.addWidget(QLabel("Папка вывода:", content))
         output_row = QHBoxLayout()
         output_row.setSpacing(6)
-        self.output_edit = QLineEdit(self)
+        self.output_edit = QLineEdit(content)
         self.output_edit.setText(self.default_output_path())
-        self.browse_button = QPushButton("Папка...", self)
+        self.browse_button = QPushButton("Папка...", content)
         self.browse_button.setToolTip("Выбрать папку вывода")
         self.browse_button.setSizePolicy(
             QSizePolicy.Preferred, QSizePolicy.Fixed
@@ -136,16 +149,16 @@ class BuildPanel(QWidget):
         output_row.addWidget(self.browse_button)
         layout.addLayout(output_row)
 
-        layout.addWidget(QLabel("Свои конфиги (необязательно):", self))
+        layout.addWidget(QLabel("Свои конфиги (необязательно):", content))
         vanilla_row = QHBoxLayout()
         vanilla_row.setSpacing(6)
-        self.vanilla_edit = QLineEdit(self)
+        self.vanilla_edit = QLineEdit(content)
         self.vanilla_edit.setPlaceholderText(
             "Используются встроенные конфиги Anomaly 1.5.3 "
             "(свой путь — только для GAMMA/EFP/модпаков)"
         )
         self.vanilla_edit.setText("")
-        self.vanilla_browse_button = QPushButton("Обзор...", self)
+        self.vanilla_browse_button = QPushButton("Обзор...", content)
         self.vanilla_browse_button.setToolTip(
             "Выбрать папку распакованных конфигов"
         )
@@ -160,8 +173,8 @@ class BuildPanel(QWidget):
 
         buttons = QHBoxLayout()
         buttons.setSpacing(6)
-        self.validate_button = QPushButton("Проверить", self)
-        self.build_button = QPushButton("Собрать весь проект", self)
+        self.validate_button = QPushButton("Проверить", content)
+        self.build_button = QPushButton("Собрать весь проект", content)
         for button in (self.validate_button, self.build_button):
             button.setSizePolicy(
                 QSizePolicy.MinimumExpanding, QSizePolicy.Fixed
@@ -169,38 +182,20 @@ class BuildPanel(QWidget):
             buttons.addWidget(button, 1)
         layout.addLayout(buttons)
 
-        single_caption = QLabel(
-            "Выборочная сборка (отдельный квест / СД)", self
-        )
-        single_caption.setObjectName("fieldCaption")
-        layout.addWidget(single_caption)
-        self.single_combo = QComboBox(self)
-        self.single_combo.setToolTip(
-            "Последний посещённый квест или свободный диалог выбирается "
-            "автоматически; можно выбрать вручную."
-        )
-        layout.addWidget(self.single_combo)
-        self.single_build_button = QPushButton("Собрать выбранное", self)
-        self.single_build_button.setObjectName("accentButton")
-        self.single_build_button.setSizePolicy(
-            QSizePolicy.MinimumExpanding, QSizePolicy.Fixed
-        )
-        layout.addWidget(self.single_build_button)
-
         merge_caption = QLabel(
-            "Слияние с внешними проектами (Merge)", self
+            "Слияние с внешними проектами (Merge)", content
         )
         merge_caption.setObjectName("fieldCaption")
         layout.addWidget(merge_caption)
-        self.merge_panel = MergePanel(workspace, self, compact=True)
+        self.merge_panel = MergePanel(workspace, content, compact=True)
         self.merge_panel.set_log_sink(self._append_merge_log)
         layout.addWidget(self.merge_panel)
 
         log_header = QHBoxLayout()
         log_header.setSpacing(6)
-        log_caption = QLabel("Журнал сборки", self)
+        log_caption = QLabel("Журнал сборки", content)
         log_caption.setObjectName("fieldCaption")
-        self.clear_log_button = QPushButton("Очистить лог", self)
+        self.clear_log_button = QPushButton("Очистить лог", content)
         self.clear_log_button.setObjectName("secondaryButton")
         self.clear_log_button.setSizePolicy(
             QSizePolicy.Preferred, QSizePolicy.Fixed
@@ -210,19 +205,13 @@ class BuildPanel(QWidget):
         log_header.addWidget(self.clear_log_button)
         layout.addLayout(log_header)
 
-        self.log = QTextEdit(self)
+        self.log = QPlainTextEdit(content)
         self.log.setReadOnly(True)
         self.log.setObjectName("buildLog")
         self.log.setPlaceholderText("Журнал проверки и сборки...")
-        self.log.setStyleSheet(
-            "QTextEdit#buildLog {"
-            " background-color: #18181b;"
-            " color: #d4d4d4;"
-            " border: 1px solid #2b2b31;"
-            " border-radius: 6px;"
-            " padding: 8px;"
-            " selection-background-color: #264f78;"
-            "}"
+        self.log.setMinimumHeight(180)
+        self.log.setSizePolicy(
+            QSizePolicy.Expanding, QSizePolicy.Expanding
         )
         log_font = QFont("Consolas", 10)
         log_font.setFamilies(
@@ -242,13 +231,8 @@ class BuildPanel(QWidget):
         self.browse_button.clicked.connect(self.choose_output_dir)
         self.vanilla_browse_button.clicked.connect(self.choose_vanilla_dir)
         self.clear_log_button.clicked.connect(self.clear_log)
-        self.single_build_button.clicked.connect(self.run_single_build)
-        self.single_combo.currentIndexChanged.connect(
-            self._on_single_combo_changed
-        )
         self.merge_panel.changed.connect(self._on_merge_changed)
         self.merge_panel.merged.connect(self._on_merge_changed)
-        self.refresh_single_items()
 
     # ------------------------------------------------------------------
     # Пути и журнал
@@ -264,7 +248,7 @@ class BuildPanel(QWidget):
         return ""
 
     # ------------------------------------------------------------------
-    # Выборочная сборка и слияние
+    # Слияние
     # ------------------------------------------------------------------
 
     def _append_merge_log(self, level: str, message: str) -> None:
@@ -272,8 +256,7 @@ class BuildPanel(QWidget):
         self._append(message, level=level)
 
     def _on_merge_changed(self, *_args) -> None:
-        """После слияния обновляет список элементов и сообщает окну."""
-        self.refresh_single_items()
+        """После слияния сообщает окну о новом состоянии проекта."""
         self.workspace_changed.emit()
 
     def set_workspace(self, workspace: WorkspaceProject) -> None:
@@ -281,70 +264,6 @@ class BuildPanel(QWidget):
         self.workspace = workspace
         self.merge_panel.set_workspace(workspace)
         self.output_edit.setText(self.default_output_path())
-        self.refresh_single_items()
-
-    def _single_entries(self) -> list[tuple[str, str, int]]:
-        """Возвращает подписи и индексы всех квестов и свободных диалогов."""
-        entries: list[tuple[str, str, int]] = []
-        for index, quest in enumerate(self.workspace.quests):
-            title = (quest.title_ru or "").strip() or quest.id or "Без названия"
-            entries.append((f"[Квест] {title}", "quest", index))
-        for index, dialog in enumerate(self.workspace.free_dialogs or []):
-            name = (getattr(dialog, "task_title_ru", "") or "").strip()
-            if not name:
-                name = "Свободный диалог"
-            entries.append((f"[СД] {dialog.id} / {name}", "free_dialog", index))
-        return entries
-
-    def refresh_single_items(
-        self, selected: tuple[str, int] | None = None
-    ) -> None:
-        """Пересобирает выпадающий список, сохраняя последний выбор."""
-        target = selected or self.last_visited
-        entries = self._single_entries()
-        self.single_combo.blockSignals(True)
-        try:
-            self.single_combo.clear()
-            for label, kind, index in entries:
-                self.single_combo.addItem(label, (kind, index))
-            position = -1
-            if target is not None:
-                for row in range(self.single_combo.count()):
-                    if self.single_combo.itemData(row) == target:
-                        position = row
-                        break
-            if position < 0 and self.single_combo.count():
-                position = 0
-            if position >= 0:
-                self.single_combo.setCurrentIndex(position)
-                self.last_visited = self.single_combo.itemData(position)
-        finally:
-            self.single_combo.blockSignals(False)
-
-    def set_selected_item(self, kind: str, index: int) -> None:
-        """Программно выбирает квест/СД (последний посещённый)."""
-        target = (kind, index)
-        self.last_visited = target
-        for row in range(self.single_combo.count()):
-            if self.single_combo.itemData(row) == target:
-                self.single_combo.blockSignals(True)
-                try:
-                    self.single_combo.setCurrentIndex(row)
-                finally:
-                    self.single_combo.blockSignals(False)
-                return
-
-    def current_selection(self) -> tuple[str, int] | None:
-        """Текущий выбранный элемент ``(kind, index)``."""
-        data = self.single_combo.currentData()
-        if isinstance(data, (tuple, list)) and len(data) == 2:
-            return (str(data[0]), int(data[1]))
-        return None
-
-    def _on_single_combo_changed(self, _index: int) -> None:
-        data = self.current_selection()
-        if data is not None:
-            self.last_visited = data
 
     def choose_output_dir(self) -> None:
         """Диалог выбора папки вывода."""
@@ -386,6 +305,7 @@ class BuildPanel(QWidget):
     _LEVEL_TOKENS = (
         ("[CRITICAL]", "CRITICAL"),
         ("[WARNING]", "WARNING"),
+        ("[WARN]", "WARNING"),
         ("[ERROR]", "ERROR"),
         ("[DEBUG]", "DEBUG"),
         ("[INFO]", "INFO"),
@@ -406,6 +326,14 @@ class BuildPanel(QWidget):
                     level = name
                     raw = raw[len(token):].lstrip()
                     break
+            else:
+                lowered = raw.casefold()
+                if "успешно" in lowered:
+                    level = "OK"
+                elif "ошибк" in lowered:
+                    level = "ERROR"
+                elif "предупрежд" in lowered or "warning" in lowered:
+                    level = "WARNING"
         level = (level or "INFO").upper()
         if level == "WARN":
             level = "WARNING"
@@ -523,41 +451,6 @@ class BuildPanel(QWidget):
                     "#ff7b86",
                 )
                 return False
-            return self._compile_project(project)
-
-    def run_single_build(self) -> bool:
-        """Собирает в ``gamedata`` только выбранный квест или СД."""
-        selection = self.current_selection()
-        if selection is None:
-            self._append(
-                "[ERROR] Не выбран квест или свободный диалог",
-                "#ff7b86",
-            )
-            return False
-        kind, index = selection
-        self.build_started.emit()
-        self.clear_log()
-        self.last_build_dir = None
-        self.last_gamedata_dir = None
-        self.last_files = []
-        self.last_single_project = None
-        self.last_single_kind = kind
-        self.last_single_index = index
-        with self.capture_logs():
-            try:
-                project = build_single_item_mod_project(
-                    self.workspace, kind, index
-                )
-            except Exception as exc:  # noqa: BLE001
-                self._append(
-                    f"[ERROR] Не удалось собрать выбранный элемент: "
-                    f"{type(exc).__name__}: {exc}",
-                    "#ff7b86",
-                )
-                return False
-            self.last_single_project = project
-            label = "квест" if kind == "quest" else "свободный диалог"
-            self._append(f"[INFO] Выборочная сборка: {label} #{index}")
             return self._compile_project(project)
 
     def _compile_project(self, project) -> bool:

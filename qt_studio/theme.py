@@ -8,6 +8,8 @@ from PySide6.QtCore import QEvent, QObject
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import QApplication, QComboBox, QSpinBox
 
+from qt_studio.styles import EXTRA_STYLESHEET
+
 #: Базовый размер шрифта интерфейса в пунктах.
 BASE_FONT_PT = 11.0
 
@@ -367,7 +369,7 @@ QToolTip {
     border: 1px solid #3b4352;
     padding: 5px 7px;
 }
-"""
+""" + EXTRA_STYLESHEET
 
 
 def clamp_ui_scale(scale: float) -> float:
