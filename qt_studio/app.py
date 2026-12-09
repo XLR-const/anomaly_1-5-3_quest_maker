@@ -60,6 +60,10 @@ from qt_studio.widgets.forms import SettingsForm, StageForm, TakeForm
 from qt_studio.widgets.free_dialogs import FreeDialogsWidget
 from qt_studio.widgets.right_panel import RightStudioPanel
 from qt_studio.widgets.story_map import DeleteQuestDialog, StoryMapWidget
+from qt_studio.widgets.welcome_screen import (
+    WelcomeScreen,
+    record_recent_project,
+)
 
 
 class BusyOverlay(QFrame):
@@ -553,13 +557,23 @@ class MainWindow(QMainWindow):
 
         central = QWidget(self)
         root = QVBoxLayout(central)
-        root.setContentsMargins(12, 10, 12, 8)
-        root.setSpacing(8)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(0)
         self.setCentralWidget(central)
+        self.screen_stack = QStackedWidget(central)
+        root.addWidget(self.screen_stack)
+
+        self.welcome_screen = WelcomeScreen(self.screen_stack)
+        self.workspace_page = QWidget(self.screen_stack)
+        workspace_layout = QVBoxLayout(self.workspace_page)
+        workspace_layout.setContentsMargins(12, 10, 12, 8)
+        workspace_layout.setSpacing(8)
+        self.screen_stack.addWidget(self.welcome_screen)
+        self.screen_stack.addWidget(self.workspace_page)
         self._build_menu()
 
         # Верхняя полоска рабочей зоны.
-        top = QFrame(central)
+        top = QFrame(self.workspace_page)
         top.setObjectName("topBar")
         top_layout = QHBoxLayout(top)
         top_layout.setContentsMargins(12, 8, 12, 8)
@@ -598,20 +612,20 @@ class MainWindow(QMainWindow):
             top_layout.addWidget(button)
         self.quests_mode_button = self.mode_buttons["quests"]
         self.quests_mode_button.setChecked(True)
-        root.addWidget(top)
+        workspace_layout.addWidget(top)
 
         # Полоска вкладок.
-        self.tabs = QTabBar(central)
+        self.tabs = QTabBar(self.workspace_page)
         self.tabs.setObjectName("mainTabBar")
         self.tabs.setExpanding(False)
         self.tabs.setDrawBase(False)
         self.tabs.setMovable(False)
         self.tabs.setUsesScrollButtons(True)
-        root.addWidget(self.tabs)
+        workspace_layout.addWidget(self.tabs)
 
-        self.stack = QStackedWidget(central)
+        self.stack = QStackedWidget(self.workspace_page)
         self.stack.setObjectName("contentStack")
-        root.addWidget(self.stack, 1)
+        workspace_layout.addWidget(self.stack, 1)
 
         self.empty_page = QWidget(self.stack)
         empty_layout = QVBoxLayout(self.empty_page)
@@ -643,6 +657,20 @@ class MainWindow(QMainWindow):
             )
         self._build_pages()
 
+        self.welcome_screen.create_project_requested.connect(
+            self.create_project_from_welcome
+        )
+        self.welcome_screen.open_project_requested.connect(
+            self.open_project_dialog
+        )
+        self.welcome_screen.import_project_requested.connect(
+            self.import_script_dialog
+        )
+        self.welcome_screen.recent_project_requested.connect(
+            self.open_recent_project
+        )
+        self.screen_stack.setCurrentIndex(0)
+
         self.tabs.currentChanged.connect(self._on_tab_changed)
         self.tabs.tabBarClicked.connect(self._on_tab_clicked)
         self.workspace_edit.textChanged.connect(self._on_workspace_name_changed)
@@ -654,6 +682,7 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage("Готово. Код пересобирается автоматически.")
         self.refresh_code()
         self.update_window_title()
+        self.welcome_screen.refresh_recent_projects()
 
     def resizeEvent(self, event) -> None:  # noqa: N802 (Qt API)
         """Растягивает оверлей прогресса на всё окно."""
@@ -709,6 +738,10 @@ class MainWindow(QMainWindow):
         self.save_as_action = file_menu.addAction("Сохранить проект как...")
         self.save_as_action.setShortcut("Ctrl+Shift+S")
         file_menu.addSeparator()
+        self.welcome_action = file_menu.addAction(
+            "На стартовый экран (Закрыть проект)"
+        )
+        file_menu.addSeparator()
         self.import_action = file_menu.addAction("Импорт проекта из .py...")
         self.export_current_action = file_menu.addAction(
             "Экспортировать текущий квест (.py)..."
@@ -720,6 +753,7 @@ class MainWindow(QMainWindow):
         self.open_action.triggered.connect(self.open_project_dialog)
         self.save_action.triggered.connect(self.save_project)
         self.save_as_action.triggered.connect(self.save_project_as_dialog)
+        self.welcome_action.triggered.connect(self.close_project_to_welcome)
         self.import_action.triggered.connect(self.import_script_dialog)
         self.export_current_action.triggered.connect(
             self.export_current_quest_dialog
@@ -836,13 +870,70 @@ class MainWindow(QMainWindow):
     # Файл: новый / сохранить / открыть
     # ------------------------------------------------------------------
 
-    def new_project(self) -> None:
-        """Создаёт новую рабочую зону с одним стартовым квестом."""
-        self.set_workspace(make_default_workspace())
+    def ensure_workspace_active(self) -> None:
+        """Показывает рабочую зону студии (страница 1)."""
+        if self.screen_stack.currentIndex() != 1:
+            self.screen_stack.setCurrentIndex(1)
+
+    def close_project_to_welcome(self) -> bool:
+        """Возвращает на стартовый экран, спрашивая о несохранённых правках."""
+        if self.is_dirty and self.isVisible():
+            answer = QMessageBox.question(
+                self,
+                "Несохранённые изменения",
+                "Закрыть проект без сохранения изменений?",
+                QMessageBox.Yes | QMessageBox.No,
+                QMessageBox.No,
+            )
+            if answer != QMessageBox.Yes:
+                return False
+            self.is_dirty = False
+        self.welcome_screen.refresh_recent_projects()
+        self.screen_stack.setCurrentIndex(0)
+        self.update_window_title()
+        self.statusBar().showMessage("Стартовый экран.", 3000)
+        return True
+
+    def create_project_from_welcome(self) -> None:
+        """Спрашивает имя проекта и открывает чистую рабочую зону."""
+        name, accepted = QInputDialog.getText(
+            self,
+            "Новый проект",
+            "Название проекта / mod_id:",
+            text="my_story_mod",
+        )
+        if not accepted:
+            return
+        self._start_new_project(name.strip() or "my_story_mod")
+
+    def _start_new_project(self, workspace_name: str | None = None) -> None:
+        workspace = (
+            make_default_workspace(workspace_name)
+            if workspace_name
+            else make_default_workspace()
+        )
+        self.set_workspace(workspace)
         self.current_project_path = None
         self.is_dirty = False
+        self.ensure_workspace_active()
         self.update_window_title()
         self.statusBar().showMessage("Создан новый проект.", 3000)
+
+    def new_project(self) -> None:
+        """Создаёт новую рабочую зону с одним стартовым квестом."""
+        self._start_new_project()
+
+    def open_recent_project(self, path: str) -> bool:
+        """Открывает недавний проект по клику из стартового экрана."""
+        if not Path(path).is_file():
+            self.welcome_screen.refresh_recent_projects()
+            QMessageBox.warning(
+                self,
+                "Недавние проекты",
+                f"Файл проекта не найден:\n{path}",
+            )
+            return False
+        return self.open_project_from(path)
 
     def save_project(self) -> bool:
         """Сохраняет в текущий файл или вызывает «Сохранить как...»."""
@@ -892,6 +983,9 @@ class MainWindow(QMainWindow):
         self.current_project_path = Path(target)
         self.is_dirty = False
         self.update_window_title()
+        record_recent_project(target)
+        if hasattr(self, "welcome_screen"):
+            self.welcome_screen.refresh_recent_projects()
         self.statusBar().showMessage(f"Проект сохранён: {target}", 5000)
         return True
 
@@ -916,7 +1010,10 @@ class MainWindow(QMainWindow):
             return False
         self.current_project_path = Path(path)
         self.is_dirty = False
+        self.ensure_workspace_active()
         self.update_window_title()
+        record_recent_project(path)
+        self.welcome_screen.refresh_recent_projects()
         self.statusBar().showMessage(f"Проект открыт: {path}", 5000)
         return True
 
@@ -934,6 +1031,7 @@ class MainWindow(QMainWindow):
         self.set_workspace(workspace)
         self.current_project_path = None
         self.is_dirty = True
+        self.ensure_workspace_active()
         self.update_window_title()
         self.statusBar().showMessage(f"Импортирован скрипт: {path}", 5000)
         return True
@@ -1292,6 +1390,7 @@ class MainWindow(QMainWindow):
         """Переключает рабочую зону в один из системных режимов."""
         if self._building:
             return
+        self.ensure_workspace_active()
         if mode == "quests":
             self._mode = "quests"
             row = self.tabs.currentIndex()
@@ -1616,6 +1715,7 @@ class MainWindow(QMainWindow):
 
     def quest_editor(self, index: int) -> QuestEditor:
         """Возвращает редактор квеста по индексу."""
+        self.ensure_workspace_active()
         return self.editors[index]
 
     # ------------------------------------------------------------------

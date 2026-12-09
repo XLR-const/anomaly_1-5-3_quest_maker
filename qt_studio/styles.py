@@ -187,12 +187,93 @@ QProgressBar#busyProgress::chunk {
 }
 """
 
+WELCOME_STYLESHEET = """
+QWidget#welcomeScreen {
+    background-color: #0f0f12;
+}
+QLabel#welcomeTitle {
+    color: #f8fafc;
+    font-size: 26pt;
+    font-weight: 800;
+}
+QLabel#welcomeSubtitle {
+    color: #a1a1aa;
+    font-size: 11pt;
+}
+QLabel#welcomeSectionTitle {
+    color: #f59e0b;
+    font-size: 11pt;
+    font-weight: 700;
+}
+QFrame#welcomeRecentPanel {
+    background-color: #18181b;
+    border: 1px solid #27272a;
+    border-radius: 14px;
+}
+QPushButton#welcomeCard {
+    background-color: #18181b;
+    color: #e7eaf1;
+    border: 1px solid #2b2b31;
+    border-radius: 12px;
+    text-align: left;
+    padding: 14px 18px;
+    font-size: 11pt;
+}
+QPushButton#welcomeCard:hover {
+    background-color: #1f1f23;
+    border: 1px solid #f59e0b;
+    color: #ffffff;
+}
+QPushButton#welcomeCard:pressed {
+    background-color: #27272a;
+}
+QPushButton#recentRow {
+    background-color: #111114;
+    color: #e7eaf1;
+    border: 1px solid #27272a;
+    border-radius: 9px;
+    text-align: left;
+    padding: 8px 12px;
+    font-size: 10pt;
+}
+QPushButton#recentRow:hover {
+    background-color: #27272a;
+    border: 1px solid #f59e0b;
+    color: #ffffff;
+}
+QPushButton#recentRow:pressed {
+    background-color: #3f3f46;
+}
+QPushButton#welcomeClearButton {
+    background: transparent;
+    color: #a1a1aa;
+    border: 1px solid #3f3f46;
+    border-radius: 6px;
+    padding: 4px 9px;
+}
+QPushButton#welcomeClearButton:hover {
+    color: #f59e0b;
+    border: 1px solid #f59e0b;
+}
+QScrollArea#welcomeRecentScroll,
+QWidget#welcomeRecentContainer {
+    background: transparent;
+    border: none;
+}
+QLabel#welcomeEmpty {
+    color: #71717a;
+    font-size: 10pt;
+    padding: 18px;
+}
+"""
+
 EXTRA_STYLESHEET = (
     MENU_STYLESHEET
     + TAB_STYLESHEET
     + SCROLLBAR_STYLESHEET
     + BUILD_LOG_STYLESHEET
     + BUSY_OVERLAY_STYLESHEET
+    + WELCOME_STYLESHEET
 )
 
 __all__ = [
@@ -202,4 +283,5 @@ __all__ = [
     "MENU_STYLESHEET",
     "SCROLLBAR_STYLESHEET",
     "TAB_STYLESHEET",
+    "WELCOME_STYLESHEET",
 ]

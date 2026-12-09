@@ -4653,5 +4653,113 @@ class TabPreservationAndBusyOverlayTests(unittest.TestCase):
             window.deleteLater()
 
 
+class WelcomeScreenIntegrationTests(unittest.TestCase):
+    """Стартовый экран: карточки, недавние проекты и переход в студию."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        from PySide6.QtWidgets import QApplication
+
+        cls.app = QApplication.instance() or QApplication([])
+
+    def test_main_window_starts_on_welcome_with_action_cards(self) -> None:
+        from PySide6.QtWidgets import QLabel, QPushButton, QScrollArea
+
+        from qt_studio.app import MainWindow
+
+        window = MainWindow()
+        try:
+            self.assertEqual(window.screen_stack.currentIndex(), 0)
+            self.assertIs(
+                window.screen_stack.currentWidget(), window.welcome_screen
+            )
+            labels = [
+                label.text()
+                for label in window.welcome_screen.findChildren(QLabel)
+            ]
+            self.assertIn("Anomaly Quest Studio", labels)
+            self.assertTrue(
+                any("Начать работу" in text for text in labels)
+            )
+            self.assertTrue(
+                any("Недавние проекты" in text for text in labels)
+            )
+
+            texts = [
+                button.text()
+                for button in window.welcome_screen.findChildren(
+                    QPushButton
+                )
+            ]
+            for phrase in (
+                "Создать новый проект",
+                "Открыть проект (.json)",
+                "Импортировать из .py",
+                "Очистить список",
+            ):
+                self.assertTrue(
+                    any(phrase in text for text in texts), phrase
+                )
+            self.assertIsNotNone(
+                window.welcome_screen.findChild(
+                    QScrollArea, "welcomeRecentScroll"
+                )
+            )
+        finally:
+            window.is_dirty = False
+            window.close()
+            window.deleteLater()
+
+    def test_new_project_and_recent_switch_and_return_to_welcome(self) -> None:
+        from qt_studio.app import MainWindow
+
+        window = MainWindow()
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "recent_welcome_test.json"
+            save_workspace_json(
+                make_default_workspace("recent_welcome_test"), path
+            )
+            try:
+                self.assertEqual(window.screen_stack.currentIndex(), 0)
+
+                window.new_project()
+                self.assertEqual(window.screen_stack.currentIndex(), 1)
+                self.assertIs(
+                    window.stack.currentWidget(), window.quest_editor(0)
+                )
+
+                window.is_dirty = False
+                self.assertTrue(window.close_project_to_welcome())
+                self.assertEqual(window.screen_stack.currentIndex(), 0)
+
+                self.assertTrue(window.open_project_from(str(path)))
+                self.assertEqual(window.screen_stack.currentIndex(), 1)
+                self.assertEqual(window.current_project_path, path)
+
+                window.is_dirty = False
+                window.welcome_action.trigger()
+                self.assertEqual(window.screen_stack.currentIndex(), 0)
+
+                window.welcome_screen.refresh_recent_projects()
+                row = next(
+                    (
+                        item
+                        for item in window.welcome_screen.recent_rows
+                        if item.path == path
+                    ),
+                    None,
+                )
+                self.assertIsNotNone(row)
+                assert row is not None
+                row.click()
+                self.app.processEvents()
+                self.assertEqual(window.screen_stack.currentIndex(), 1)
+                self.assertEqual(window.current_project_path, path)
+            finally:
+                window.is_dirty = False
+                window.close()
+                window.deleteLater()
+
+
 if __name__ == "__main__":
     unittest.main()
