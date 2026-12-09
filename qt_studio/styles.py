@@ -156,15 +156,48 @@ QPlainTextEdit#buildLog, QTextEdit#buildLog {
 }
 """
 
+BUSY_OVERLAY_STYLESHEET = """
+QFrame#busyOverlay {
+    background-color: rgba(9, 9, 11, 0.78);
+}
+QFrame#busyCard {
+    background-color: #18181b;
+    border: 1px solid #3f3f46;
+    border-radius: 12px;
+}
+QLabel#busyTitle {
+    color: #f8fafc;
+    font-size: 15pt;
+    font-weight: 700;
+}
+QLabel#busyHint {
+    color: #a1a1aa;
+    font-size: 9pt;
+}
+QProgressBar#busyProgress {
+    background-color: #09090b;
+    border: 1px solid #3f3f46;
+    border-radius: 4px;
+    min-height: 8px;
+    max-height: 8px;
+}
+QProgressBar#busyProgress::chunk {
+    background-color: #f59e0b;
+    border-radius: 3px;
+}
+"""
+
 EXTRA_STYLESHEET = (
     MENU_STYLESHEET
     + TAB_STYLESHEET
     + SCROLLBAR_STYLESHEET
     + BUILD_LOG_STYLESHEET
+    + BUSY_OVERLAY_STYLESHEET
 )
 
 __all__ = [
     "BUILD_LOG_STYLESHEET",
+    "BUSY_OVERLAY_STYLESHEET",
     "EXTRA_STYLESHEET",
     "MENU_STYLESHEET",
     "SCROLLBAR_STYLESHEET",

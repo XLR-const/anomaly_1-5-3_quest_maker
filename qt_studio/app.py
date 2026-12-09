@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+import inspect
 from pathlib import Path
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import QEvent, QEventLoop, Qt, Signal
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import (
     QApplication,
     QButtonGroup,
+    QDialog,
     QFileDialog,
     QFrame,
     QHBoxLayout,
@@ -19,6 +21,7 @@ from PySide6.QtWidgets import (
     QMainWindow,
     QMessageBox,
     QPlainTextEdit,
+    QProgressBar,
     QPushButton,
     QScrollArea,
     QSizePolicy,
@@ -45,6 +48,8 @@ from qt_studio.models import (
     WorkspaceProject,
     make_default_workspace,
 )
+from qt_studio.quest_deletion import execute_cascade_delete
+from qt_studio.styles import BUSY_OVERLAY_STYLESHEET
 from qt_studio.theme import install_wheel_guard
 from qt_studio.widgets.completion import (
     CompletionHub,
@@ -54,7 +59,130 @@ from qt_studio.widgets.completion import (
 from qt_studio.widgets.forms import SettingsForm, StageForm, TakeForm
 from qt_studio.widgets.free_dialogs import FreeDialogsWidget
 from qt_studio.widgets.right_panel import RightStudioPanel
-from qt_studio.widgets.story_map import StoryMapWidget
+from qt_studio.widgets.story_map import DeleteQuestDialog, StoryMapWidget
+
+
+class BusyOverlay(QFrame):
+    """Полупрозрачный оверлей прогресса, блокирующий случайные клики."""
+
+    _BLOCKED_EVENTS = {
+        QEvent.KeyPress,
+        QEvent.KeyRelease,
+        QEvent.ShortcutOverride,
+        QEvent.MouseButtonPress,
+        QEvent.MouseButtonRelease,
+        QEvent.MouseButtonDblClick,
+        QEvent.MouseMove,
+        QEvent.Wheel,
+        QEvent.ContextMenu,
+        QEvent.TabletPress,
+        QEvent.TabletRelease,
+    }
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setObjectName("busyOverlay")
+        self.setAttribute(Qt.WA_StyledBackground, True)
+        self.setStyleSheet(BUSY_OVERLAY_STYLESHEET)
+        self.setFocusPolicy(Qt.StrongFocus)
+        self._filter_installed = False
+        self._active = False
+
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(24, 24, 24, 24)
+        outer.addStretch(1)
+        row = QHBoxLayout()
+        row.addStretch(1)
+        card = QFrame(self)
+        card.setObjectName("busyCard")
+        card.setFixedWidth(430)
+        card_layout = QVBoxLayout(card)
+        card_layout.setContentsMargins(22, 18, 22, 18)
+        card_layout.setSpacing(9)
+        self.title_label = QLabel("Выполняется операция...", card)
+        self.title_label.setObjectName("busyTitle")
+        self.title_label.setWordWrap(True)
+        self.hint_label = QLabel(
+            "Пожалуйста, подождите пару секунд", card
+        )
+        self.hint_label.setObjectName("busyHint")
+        self.progress = QProgressBar(card)
+        self.progress.setObjectName("busyProgress")
+        self.progress.setRange(0, 100)
+        self.progress.setValue(0)
+        self.progress.setTextVisible(False)
+        card_layout.addWidget(self.title_label)
+        card_layout.addWidget(self.hint_label)
+        card_layout.addWidget(self.progress)
+        row.addWidget(card)
+        row.addStretch(1)
+        outer.addLayout(row)
+        outer.addStretch(1)
+        self.hide()
+
+    def start(self, title: str) -> None:
+        """Показывает оверлей с заголовком операции."""
+        self.title_label.setText(title or "Выполняется операция...")
+        self.hint_label.setText("Пожалуйста, подождите пару секунд")
+        self.progress.setValue(0)
+        self._active = True
+        self.show()
+        self.raise_()
+        self.setFocus(Qt.OtherFocusReason)
+        app = QApplication.instance()
+        if app is not None and not self._filter_installed:
+            app.installEventFilter(self)
+            self._filter_installed = True
+        QApplication.processEvents(QEventLoop.ExcludeUserInputEvents)
+
+    def advance(self, value: int, subtitle: str | None = None) -> None:
+        """Плавно обновляет прогресс и подпись, не пуская ввод событий."""
+        self.progress.setValue(max(0, min(100, int(value))))
+        if subtitle:
+            self.hint_label.setText(subtitle)
+        self.progress.repaint()
+        self.repaint()
+        QApplication.processEvents(QEventLoop.ExcludeUserInputEvents)
+
+    def stop(self) -> None:
+        """Скрывает оверлей и снимает глобальный фильтр событий."""
+        self._active = False
+        app = QApplication.instance()
+        if app is not None and self._filter_installed:
+            app.removeEventFilter(self)
+            self._filter_installed = False
+        self.hide()
+
+    def _is_overlay_target(self, watched: object) -> bool:
+        if watched is self:
+            return True
+        try:
+            return self.isAncestorOf(watched)  # type: ignore[arg-type]
+        except (TypeError, RuntimeError):
+            return False
+
+    def eventFilter(self, watched, event) -> bool:  # noqa: N802 (Qt API)
+        """Блокирует мышь и клавиатуру, пока оверлей активен."""
+        if not self._active:
+            return super().eventFilter(watched, event)
+        if self._is_overlay_target(watched):
+            return False
+        if event.type() in self._BLOCKED_EVENTS:
+            event.accept()
+            return True
+        return super().eventFilter(watched, event)
+
+    def keyPressEvent(self, event) -> None:  # noqa: N802 (Qt API)
+        event.accept()
+
+    def keyReleaseEvent(self, event) -> None:  # noqa: N802 (Qt API)
+        event.accept()
+
+    def mousePressEvent(self, event) -> None:  # noqa: N802 (Qt API)
+        event.accept()
+
+    def mouseReleaseEvent(self, event) -> None:  # noqa: N802 (Qt API)
+        event.accept()
 
 
 class CodePage(QWidget):
@@ -110,6 +238,7 @@ class QuestEditor(QWidget):
     """Три колонки редактора одного квеста."""
 
     changed = Signal()
+    delete_quest_requested = Signal(str)
 
     def __init__(
         self,
@@ -164,6 +293,16 @@ class QuestEditor(QWidget):
         title = QLabel("Скелет квеста", panel)
         title.setObjectName("sideTitle")
         layout.addWidget(title)
+
+        self.delete_quest_button = QPushButton("🗑 Удалить квест", panel)
+        self.delete_quest_button.setObjectName("dangerButton")
+        self.delete_quest_button.setToolTip(
+            "Каскадное удаление квеста и его дочерней ветки"
+        )
+        self.delete_quest_button.clicked.connect(
+            lambda: self.delete_quest_requested.emit(self.quest.id)
+        )
+        layout.addWidget(self.delete_quest_button)
 
         self.block_list = QListWidget(panel)
         self.block_list.setObjectName("blockList")
@@ -509,9 +648,50 @@ class MainWindow(QMainWindow):
         self.workspace_edit.textChanged.connect(self._on_workspace_name_changed)
         self._building = False
 
+        self._busy_overlay = BusyOverlay(self)
+        self._busy_overlay.setGeometry(self.rect())
+
         self.statusBar().showMessage("Готово. Код пересобирается автоматически.")
         self.refresh_code()
         self.update_window_title()
+
+    def resizeEvent(self, event) -> None:  # noqa: N802 (Qt API)
+        """Растягивает оверлей прогресса на всё окно."""
+        super().resizeEvent(event)
+        overlay = getattr(self, "_busy_overlay", None)
+        if overlay is not None:
+            overlay.setGeometry(self.rect())
+
+    def run_with_busy_overlay(self, title: str, callback):
+        """Выполняет callback под оверлеем, передавая ему ``advance``."""
+        overlay = getattr(self, "_busy_overlay", None)
+        if overlay is None:
+            return callback()
+        overlay.start(title)
+
+        def advance(value: int, subtitle: str | None = None) -> None:
+            overlay.advance(value, subtitle)
+
+        try:
+            QApplication.processEvents(QEventLoop.ExcludeUserInputEvents)
+            try:
+                signature = inspect.signature(callback)
+                takes_advance = any(
+                    parameter.kind
+                    in (
+                        inspect.Parameter.POSITIONAL_ONLY,
+                        inspect.Parameter.POSITIONAL_OR_KEYWORD,
+                        inspect.Parameter.VAR_POSITIONAL,
+                    )
+                    for parameter in signature.parameters.values()
+                )
+            except (TypeError, ValueError):
+                takes_advance = False
+            return callback(advance) if takes_advance else callback()
+        finally:
+            QApplication.processEvents(QEventLoop.ExcludeUserInputEvents)
+            overlay.stop()
+            QApplication.processEvents(QEventLoop.ExcludeUserInputEvents)
 
     # ------------------------------------------------------------------
     # Меню «Файл»
@@ -717,12 +897,23 @@ class MainWindow(QMainWindow):
 
     def open_project_from(self, path: str) -> bool:
         """Загружает рабочую зону из JSON и перестраивает окно."""
-        try:
+        def load(advance) -> None:
+            advance(15, "Чтение JSON проекта...")
             workspace = load_workspace_json(path)
+            advance(45, "Пересборка вкладок и панелей...")
+            self.set_workspace(workspace)
+            advance(75, "Отрисовка карты сюжета...")
+            self.story_page.refresh()
+            self.refresh_code()
+            advance(100, "Готово")
+
+        try:
+            self.run_with_busy_overlay(
+                "Открытие проекта и сборка графа...", load
+            )
         except Exception as exc:  # noqa: BLE001
             QMessageBox.critical(self, "Открытие проекта", str(exc))
             return False
-        self.set_workspace(workspace)
         self.current_project_path = Path(path)
         self.is_dirty = False
         self.update_window_title()
@@ -938,6 +1129,9 @@ class MainWindow(QMainWindow):
             hub=self.completion_hub,
         )
         editor.changed.connect(self._on_quest_changed)
+        editor.delete_quest_requested.connect(
+            self.open_delete_quest_dialog
+        )
         editor_index = len(self.editors)
         self.editors.append(editor)
         self.stack.insertWidget(editor_index, editor)
@@ -1058,6 +1252,15 @@ class MainWindow(QMainWindow):
             for row in range(self.tabs.count())
             if self._editor_index_for_tab(row) >= 0
         ]
+
+    @property
+    def open_quest_ids(self) -> list[str]:
+        """ID квестов, открытых во вкладках, в порядке полосы вкладок."""
+        result: list[str] = []
+        for index in self.open_quest_tabs:
+            if 0 <= index < len(self.editors):
+                result.append(str(self.editors[index].quest.id))
+        return result
 
     @property
     def story_index(self) -> int:
@@ -1222,6 +1425,153 @@ class MainWindow(QMainWindow):
         self._sync_tab_titles()
         self.mark_dirty()
         self.refresh_code()
+
+    def open_delete_quest_dialog(self, quest_id: str) -> bool:
+        """Открывает модальное окно каскадного удаления квеста."""
+        quest = next(
+            (
+                item for item in self.workspace.quests
+                if str(item.id) == str(quest_id)
+            ),
+            None,
+        )
+        if quest is None:
+            return False
+        dialog = DeleteQuestDialog(self.workspace, quest, self)
+        accepted = dialog.exec()
+        plan = dialog.plan
+        cascade_ids = list(plan.cascade_quest_ids)
+        dialog.deleteLater()
+        if accepted != QDialog.Accepted:
+            return False
+
+        def perform(advance) -> None:
+            advance(15, "Проверка плана каскадного удаления...")
+            execute_cascade_delete(self.workspace, plan)
+            advance(45, "Пересборка открытых вкладок...")
+            self._on_quests_cascade_deleted(
+                cascade_ids, progress=advance
+            )
+            advance(100, "Готово")
+
+        self.run_with_busy_overlay(
+            "Каскадное удаление квестов...", perform
+        )
+        return True
+
+    def _on_quests_cascade_deleted(
+        self, quest_ids: list, progress=None
+    ) -> None:
+        """Закрывает только вкладки удалённых квестов, сохраняя остальные."""
+        deleted = {str(item) for item in quest_ids or []}
+        current_row = self.tabs.currentIndex()
+        current_id = ""
+        open_ids: list[str] = []
+        for row in range(self.tabs.count()):
+            editor_index = self._editor_index_for_tab(row)
+            if not 0 <= editor_index < len(self.editors):
+                continue
+            quest_id = str(self.editors[editor_index].quest.id)
+            open_ids.append(quest_id)
+            if row == current_row:
+                current_id = quest_id
+
+        survivors = []
+        for editor in self.editors:
+            if str(editor.quest.id) in deleted:
+                if editor.right_panel is not None:
+                    editor.right_panel.close_databases()
+                self.stack.removeWidget(editor)
+                editor.deleteLater()
+            else:
+                survivors.append(editor)
+        self.editors = survivors
+
+        self._building = True
+        self.tabs.blockSignals(True)
+        try:
+            while self.tabs.count():
+                self.tabs.removeTab(0)
+            for quest_id in open_ids:
+                if quest_id in deleted:
+                    continue
+                editor_index = next(
+                    (
+                        index for index, editor in enumerate(self.editors)
+                        if str(editor.quest.id) == quest_id
+                    ),
+                    -1,
+                )
+                if editor_index < 0:
+                    continue
+                title = (
+                    self.editors[editor_index].quest.title_ru.strip()
+                    or "Без названия"
+                )
+                row = self.tabs.count()
+                self.tabs.addTab(title)
+                self.tabs.setTabData(row, editor_index)
+                self._install_tab_close_button(row, editor_index)
+            self._add_plus_tab()
+        finally:
+            self.tabs.blockSignals(False)
+            self._building = False
+        if progress is not None:
+            progress(60, "Закрытие вкладок удалённых квестов...")
+
+        surviving_ids = [
+            quest_id for quest_id in open_ids if quest_id not in deleted
+        ]
+        if not surviving_ids:
+            self._last_valid_tab = -1
+            self._mode = "quests"
+            self._sync_mode_buttons()
+            self._show_empty_quest_hint()
+        else:
+            base_position = (
+                open_ids.index(current_id)
+                if current_id in open_ids
+                else 0
+            )
+            target_id = min(
+                surviving_ids,
+                key=lambda item: abs(open_ids.index(item) - base_position),
+            )
+            target_index = next(
+                index for index, editor in enumerate(self.editors)
+                if str(editor.quest.id) == target_id
+            )
+            row = self._tab_row_for_editor(target_index)
+            self._mode = "quests"
+            self._sync_mode_buttons()
+            self.tabs.setCurrentIndex(row)
+            self._on_tab_changed(row)
+
+        self._sync_tab_titles()
+        self.completion_hub.refresh()
+        if progress is not None:
+            progress(75, "Перерисовка карты сюжета...")
+        self.story_page.refresh()
+        self.free_dialogs_page.refresh()
+        for editor in self.editors:
+            panel = editor.right_panel
+            if panel is None:
+                continue
+            palette = getattr(panel, "palette_panel", None)
+            if palette is not None:
+                palette.refresh()
+            db_search = getattr(panel, "db_search", None)
+            if db_search is not None:
+                db_search.sync_palette_buttons()
+        self.mark_dirty()
+        if progress is not None:
+            progress(90, "Пересборка Python-кода...")
+        self.refresh_code()
+        self.statusBar().showMessage(
+            "Каскадно удалено квестов: "
+            f"{len(deleted)}. Открытые вкладки сохранены.",
+            6000,
+        )
 
     def _sync_tab_titles(self) -> None:
         for row in range(self.tabs.count()):

@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QListWidget,
+    QMessageBox,
     QPlainTextEdit,
     QPushButton,
     QScrollArea,
@@ -23,6 +24,10 @@ from PySide6.QtWidgets import (
 )
 
 from qt_studio.models import DialogDraft, WorkspaceProject
+from qt_studio.quest_deletion import (
+    collect_dialog_own_infos,
+    collect_quest_own_infos,
+)
 from qt_studio.widgets.phrase_tree import PhraseTreeWidget
 from qt_studio.widgets.rule_rows import ConditionListWidget, PaletteComboBox
 
@@ -213,9 +218,18 @@ class FreeDialogsWidget(QWidget):
         settings_layout = QVBoxLayout(settings_card)
         settings_layout.setContentsMargins(14, 12, 14, 12)
         settings_layout.setSpacing(8)
+        header = QHBoxLayout()
         heading = QLabel("Собеседник и режим диалога", settings_card)
         heading.setObjectName("cardTitle")
-        settings_layout.addWidget(heading)
+        header.addWidget(heading)
+        header.addStretch(1)
+        self.delete_dialog_button = QPushButton(
+            "🗑 Удалить диалог", settings_card
+        )
+        self.delete_dialog_button.setObjectName("dangerButton")
+        self.delete_dialog_button.setEnabled(False)
+        header.addWidget(self.delete_dialog_button)
+        settings_layout.addLayout(header)
 
         form = QFormLayout()
         form.setSpacing(8)
@@ -308,6 +322,7 @@ class FreeDialogsWidget(QWidget):
         tree_layout.addWidget(self.tree, 1)
         layout.addWidget(tree_card)
         layout.addStretch(1)
+        self.delete_dialog_button.clicked.connect(self.delete_current_dialog)
         return panel
 
     def _refresh_tree_layout(self) -> None:
@@ -382,10 +397,12 @@ class FreeDialogsWidget(QWidget):
                 self.tree.set_task_id("")
             finally:
                 self._loading = False
+            self.delete_dialog_button.setEnabled(False)
             self.center_stack.setCurrentWidget(self.placeholder)
             return
         dialog = self.workspace.free_dialogs[row]
         self._current = dialog
+        self.delete_dialog_button.setEnabled(True)
         self._loading = True
         try:
             self.id_edit.setEnabled(True)
@@ -482,6 +499,77 @@ class FreeDialogsWidget(QWidget):
     # Операции
     # ------------------------------------------------------------------
 
+    def _info_used_elsewhere(self, info: str, exclude: DialogDraft) -> bool:
+        """Проверяет, используется ли поршень другими квестами/диалогами."""
+        for quest in self.workspace.quests:
+            if info in collect_quest_own_infos(quest):
+                return True
+        for dialog in self.workspace.free_dialogs:
+            if dialog is exclude:
+                continue
+            if info in collect_dialog_own_infos(dialog):
+                return True
+        return False
+
+    def _cleanup_dialog_infos(self, dialog: DialogDraft) -> None:
+        """Удаляет собственные неиспользуемые поршни диалога из Палитры."""
+        removable = {
+            info
+            for info in collect_dialog_own_infos(dialog)
+            if info and not self._info_used_elsewhere(info, dialog)
+        }
+        if not removable:
+            return
+        self.workspace.info_portions[:] = [
+            info
+            for info in self.workspace.info_portions
+            if info not in removable
+        ]
+        palette_infos = self.workspace.palette.get("info_portions")
+        if isinstance(palette_infos, list):
+            self.workspace.palette["info_portions"] = [
+                record
+                for record in palette_infos
+                if not (
+                    isinstance(record, dict)
+                    and str(record.get("id") or "") in removable
+                )
+            ]
+
+    def delete_current_dialog(self) -> bool:
+        """Спрашивает подтверждение и удаляет текущий свободный диалог."""
+        row = self.dialog_list.currentRow()
+        if not 0 <= row < len(self.workspace.free_dialogs):
+            return False
+        dialog = self.workspace.free_dialogs[row]
+        title = dialog.id
+        if dialog.phrases and dialog.phrases[0].text_ru.strip():
+            title = dialog.phrases[0].text_ru.strip()
+        answer = QMessageBox.question(
+            self,
+            "Удаление свободного диалога",
+            f"Удалить свободный диалог «{title}»?",
+            QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.No,
+        )
+        if answer != QMessageBox.Yes:
+            return False
+        return self._delete_dialog_at(row)
+
+    def _delete_dialog_at(self, row: int) -> bool:
+        if not 0 <= row < len(self.workspace.free_dialogs):
+            return False
+        dialog = self.workspace.free_dialogs[row]
+        self._cleanup_dialog_infos(dialog)
+        del self.workspace.free_dialogs[row]
+        self.refresh(select_row=min(row, len(self.workspace.free_dialogs) - 1))
+        self.changed.emit()
+        panel = getattr(self, "right_panel", None)
+        palette = getattr(panel, "palette_panel", None)
+        if palette is not None:
+            palette.refresh()
+        return True
+
     def add_dialog(self) -> DialogDraft:
         """Создаёт свободный диалог и выбирает его в списке."""
         dialog = self.workspace.add_free_dialog()
@@ -502,10 +590,7 @@ class FreeDialogsWidget(QWidget):
         row = self.dialog_list.currentRow()
         if not 0 <= row < len(self.workspace.free_dialogs):
             return False
-        del self.workspace.free_dialogs[row]
-        self.refresh(select_row=min(row, len(self.workspace.free_dialogs) - 1))
-        self.changed.emit()
-        return True
+        return self._delete_dialog_at(row)
 
 
 __all__ = ["DIALOG_MODES", "FreeDialogsWidget"]

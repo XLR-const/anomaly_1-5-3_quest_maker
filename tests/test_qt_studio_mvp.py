@@ -4223,5 +4223,435 @@ class FullUiRegressionTests(unittest.TestCase):
                 window.close()
 
 
+class CascadeDeleteAndHighlightTests(unittest.TestCase):
+    """Каскадное удаление квестов, подсветка схемы и удаление диалогов."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        from PySide6.QtWidgets import QApplication
+
+        cls.app = QApplication.instance() or QApplication([])
+
+    @staticmethod
+    def _three_chapter_workspace(name: str = "cascade_mod"):
+        workspace = make_default_workspace(name)
+        first = workspace.quests[0]
+        first.id = "chapter_1"
+        first.title_ru = "Глава 1"
+        first.complete_info = "chapter_1_done"
+        second = workspace.add_quest("Глава 2")
+        second.id = "chapter_2"
+        second.title_ru = "Глава 2"
+        second.complete_info = "chapter_2_done"
+        second.link_after_quest(first)
+        third = workspace.add_quest("Глава 3")
+        third.id = "chapter_3"
+        third.title_ru = "Глава 3"
+        third.complete_info = "chapter_3_done"
+        third.link_after_quest(second)
+        first.on_complete_actions.append(
+            {"type": "start_next_quest", "target_quest_id": "chapter_2"}
+        )
+        second.on_complete_actions.append(
+            {"type": "start_next_quest", "target_quest_id": "chapter_3"}
+        )
+        second.stages[0].start_actions.append(
+            {"type": "give_info", "info": "chapter_2_bonus"}
+        )
+        for info in (
+            "chapter_1_done",
+            "chapter_2_done",
+            "chapter_3_done",
+            "chapter_2_bonus",
+        ):
+            workspace.add_info_portion(info)
+        return workspace
+
+    def test_leaf_delete_keeps_parent_clean(self) -> None:
+        from qt_studio.quest_deletion import (
+            analyze_cascade_delete,
+            execute_cascade_delete,
+        )
+
+        workspace = self._three_chapter_workspace("leaf_delete_mod")
+        plan = analyze_cascade_delete(workspace, "chapter_3")
+        self.assertEqual(plan.cascade_quest_ids, ["chapter_3"])
+        self.assertEqual(plan.parent_quest_ids, ["chapter_2"])
+        self.assertIn("chapter_3_done", plan.cascade_info_portions)
+        self.assertNotIn("chapter_2_done", plan.cascade_info_portions)
+
+        execute_cascade_delete(workspace, plan)
+        self.assertEqual(
+            [quest.id for quest in workspace.quests],
+            ["chapter_1", "chapter_2"],
+        )
+        parent = workspace.quests[1]
+        self.assertEqual(parent.complete_info, "chapter_2_done")
+        self.assertFalse(
+            any(
+                action.get("type") == "start_next_quest"
+                and action.get("target_quest_id") == "chapter_3"
+                for action in parent.on_complete_actions
+            )
+        )
+        self.assertNotIn("chapter_3_done", workspace.info_portions)
+        self.assertIn("chapter_2_done", workspace.info_portions)
+
+    def test_intermediate_cascade_and_diamond_protection(self) -> None:
+        from qt_studio.quest_deletion import (
+            analyze_cascade_delete,
+            execute_cascade_delete,
+        )
+
+        workspace = self._three_chapter_workspace("cascade_mid_mod")
+        plan = analyze_cascade_delete(workspace, "chapter_2")
+        self.assertEqual(
+            plan.cascade_quest_ids, ["chapter_2", "chapter_3"]
+        )
+        self.assertEqual(plan.parent_quest_ids, ["chapter_1"])
+        execute_cascade_delete(workspace, plan)
+        self.assertEqual([quest.id for quest in workspace.quests], ["chapter_1"])
+        self.assertEqual(workspace.quests[0].complete_info, "chapter_1_done")
+        self.assertFalse(
+            any(
+                action.get("type") == "start_next_quest"
+                and action.get("target_quest_id") in {"chapter_2", "chapter_3"}
+                for action in workspace.quests[0].on_complete_actions
+            )
+        )
+        self.assertIn("chapter_1_done", workspace.info_portions)
+        for info in ("chapter_2_done", "chapter_3_done", "chapter_2_bonus"):
+            self.assertNotIn(info, workspace.info_portions)
+
+        diamond = make_default_workspace("diamond_mod")
+        root = diamond.quests[0]
+        root.id = "d_root"
+        root.complete_info = "d_root_done"
+        left = diamond.add_quest("Левая ветка")
+        left.id = "d_left"
+        left.complete_info = "d_left_done"
+        right = diamond.add_quest("Правая ветка")
+        right.id = "d_right"
+        right.complete_info = "d_right_done"
+        common = diamond.add_quest("Общий потомок")
+        common.id = "d_common"
+        common.complete_info = "d_common_done"
+        root.on_complete_actions.extend(
+            [
+                {"type": "start_next_quest", "target_quest_id": "d_left"},
+                {"type": "start_next_quest", "target_quest_id": "d_right"},
+            ]
+        )
+        left.on_complete_actions.append(
+            {"type": "start_next_quest", "target_quest_id": "d_common"}
+        )
+        right.on_complete_actions.append(
+            {"type": "start_next_quest", "target_quest_id": "d_common"}
+        )
+        common.take_dialog.phrases[0].conditions.append(
+            {"type": "has_info", "info": "d_left_done"}
+        )
+        for info in ("d_left_done", "d_common_done"):
+            diamond.add_info_portion(info)
+
+        diamond_plan = analyze_cascade_delete(diamond, "d_left")
+        self.assertEqual(diamond_plan.cascade_quest_ids, ["d_left"])
+        self.assertEqual(diamond_plan.detached_quest_ids, ["d_common"])
+        self.assertNotIn("d_common_done", diamond_plan.cascade_info_portions)
+        execute_cascade_delete(diamond, diamond_plan)
+        self.assertEqual(
+            [quest.id for quest in diamond.quests],
+            ["d_root", "d_right", "d_common"],
+        )
+        self.assertTrue(
+            any(
+                action.get("target_quest_id") == "d_common"
+                for action in diamond.quests[1].on_complete_actions
+            )
+        )
+        self.assertFalse(
+            any(
+                condition.get("info") == "d_left_done"
+                for condition in diamond.quests[2]
+                .take_dialog.phrases[0].conditions
+            )
+        )
+
+    def test_story_map_delete_highlight_and_dialog(self) -> None:
+        from PySide6.QtTest import QSignalSpy
+
+        from qt_studio.widgets.story_map import (
+            DeleteQuestDialog,
+            StoryMapWidget,
+        )
+
+        workspace = self._three_chapter_workspace("highlight_mod")
+        widget = StoryMapWidget(workspace)
+        try:
+            widget.set_delete_highlight_ids(
+                {"chapter_2", "chapter_3"}, {"chapter_1"}
+            )
+            by_id = {card.quest.id: card for card in widget.card_items}
+            self.assertEqual(by_id["chapter_2"].delete_state, "delete")
+            self.assertEqual(by_id["chapter_3"].delete_state, "delete")
+            self.assertIn(
+                "БУДЕТ УДАЛЕНО", by_id["chapter_2"].delete_badge.text()
+            )
+            self.assertEqual(by_id["chapter_1"].delete_state, "parent")
+            self.assertIn(
+                "Отвяжется", by_id["chapter_1"].delete_badge.text()
+            )
+
+            spy = QSignalSpy(widget.quest_open_requested)
+            target_index = next(
+                index
+                for index, quest in enumerate(workspace.quests)
+                if quest.id == "chapter_2"
+            )
+            widget.open_quest(target_index)
+            self.assertEqual(spy.count(), 0)
+            widget.clear_delete_highlight()
+            widget.open_quest(target_index)
+            self.assertEqual(spy.count(), 1)
+        finally:
+            widget.deleteLater()
+
+        dialog_workspace = self._three_chapter_workspace("dialog_mod")
+        dialog = DeleteQuestDialog(dialog_workspace, "chapter_2")
+        try:
+            from PySide6.QtWidgets import QDialog
+
+            self.assertEqual(
+                dialog.plan.cascade_quest_ids,
+                ["chapter_2", "chapter_3"],
+            )
+            by_id = {
+                card.quest.id: card
+                for card in dialog.story_map.card_items
+            }
+            self.assertEqual(by_id["chapter_2"].delete_state, "delete")
+            self.assertEqual(by_id["chapter_1"].delete_state, "parent")
+            self.assertGreaterEqual(dialog.info_list.count(), 1)
+            spy = QSignalSpy(dialog.quests_deleted)
+            dialog.confirm_delete()
+            self.assertEqual(dialog.result(), QDialog.Accepted)
+            self.assertEqual(spy.count(), 0)
+            self.assertEqual(
+                [quest.id for quest in dialog_workspace.quests],
+                ["chapter_1", "chapter_2", "chapter_3"],
+            )
+        finally:
+            dialog.deleteLater()
+
+    def test_free_dialog_header_delete_cleans_own_infos(self) -> None:
+        from unittest.mock import patch
+
+        from qt_studio.widgets.free_dialogs import FreeDialogsWidget
+
+        workspace = make_default_workspace("free_delete_mod")
+        workspace.quests[0].on_init_actions.append(
+            {"type": "give_info", "info": "shared_info"}
+        )
+        dialog = workspace.add_free_dialog("Прощание")
+        dialog.id = "free_goodbye"
+        dialog.phrases[0].actions.append(
+            {"type": "give_info", "info": "free_goodbye_custom"}
+        )
+        for info in (
+            "free_goodbye_done",
+            "free_goodbye_custom",
+            "shared_info",
+        ):
+            workspace.add_info_portion(info)
+
+        widget = FreeDialogsWidget(workspace)
+        try:
+            self.assertEqual(widget.dialog_list.count(), 1)
+            self.assertIn("Удалить диалог", widget.delete_dialog_button.text())
+            with patch(
+                "qt_studio.widgets.free_dialogs.QMessageBox.question",
+                return_value=__import__(
+                    "PySide6.QtWidgets", fromlist=["QMessageBox"]
+                ).QMessageBox.Yes,
+            ):
+                widget.delete_dialog_button.click()
+            self.assertEqual(workspace.free_dialogs, [])
+            self.assertEqual(widget.dialog_list.count(), 0)
+            self.assertIs(
+                widget.center_stack.currentWidget(), widget.placeholder
+            )
+            self.assertNotIn("free_goodbye_done", workspace.info_portions)
+            self.assertNotIn(
+                "free_goodbye_custom", workspace.info_portions
+            )
+            self.assertIn("shared_info", workspace.info_portions)
+        finally:
+            widget.deleteLater()
+
+
+class TabPreservationAndBusyOverlayTests(unittest.TestCase):
+    """Сохранение вкладок после удаления и оверлей прогресса."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        from PySide6.QtWidgets import QApplication
+
+        cls.app = QApplication.instance() or QApplication([])
+
+    @staticmethod
+    def _window_with_chapters(count: int = 5):
+        from qt_studio.app import MainWindow
+
+        window = MainWindow()
+        workspace = window.workspace
+        first = workspace.quests[0]
+        first.id = "chapter_1"
+        first.title_ru = "Глава 1"
+        for number in range(2, count + 1):
+            quest = workspace.add_quest(f"Глава {number}")
+            quest.id = f"chapter_{number}"
+            quest.title_ru = f"Глава {number}"
+        window.set_workspace(workspace)
+        return window, workspace
+
+    def test_cascade_delete_preserves_other_open_tabs(self) -> None:
+        from qt_studio.quest_deletion import (
+            analyze_cascade_delete,
+            execute_cascade_delete,
+        )
+
+        window, workspace = self._window_with_chapters(5)
+        try:
+            for index in (0, 1, 4):
+                window._open_quest_tab(index)
+            window.tabs.setCurrentIndex(window._tab_row_for_editor(4))
+            self.assertEqual(
+                window.open_quest_ids,
+                ["chapter_1", "chapter_2", "chapter_5"],
+            )
+
+            plan = analyze_cascade_delete(workspace, "chapter_5")
+            execute_cascade_delete(workspace, plan)
+            window._on_quests_cascade_deleted(plan.cascade_quest_ids)
+            self.app.processEvents()
+
+            self.assertEqual(
+                window.open_quest_ids, ["chapter_1", "chapter_2"]
+            )
+            self.assertEqual(window.tabs.count(), 3)
+            self.assertEqual(window.tabs.tabText(window.plus_index), "+")
+            self.assertEqual(
+                window.tabs.tabText(window.tabs.currentIndex()), "Глава 2"
+            )
+            self.assertIs(
+                window.stack.currentWidget(), window.quest_editor(1)
+            )
+        finally:
+            window.is_dirty = False
+            window.close()
+            window.deleteLater()
+
+    def test_busy_overlay_wraps_project_open_and_delete(self) -> None:
+        from unittest.mock import patch
+
+        from PySide6.QtWidgets import QDialog
+
+        import qt_studio.app as app_module
+        from qt_studio.app import BusyOverlay, DeleteQuestDialog
+
+        window, workspace = self._window_with_chapters(3)
+        window.show()
+        self.app.processEvents()
+        try:
+            overlay = window._busy_overlay
+            self.assertIsInstance(overlay, BusyOverlay)
+            self.assertEqual(overlay.progress.minimum(), 0)
+            self.assertEqual(overlay.progress.maximum(), 100)
+            self.assertTrue(overlay.isHidden())
+
+            seen = []
+
+            def callback(advance):
+                advance(50, "Половина операции...")
+                seen.append(
+                    (
+                        overlay.isHidden(),
+                        overlay.title_label.text(),
+                        overlay.progress.value(),
+                        overlay.hint_label.text(),
+                    )
+                )
+                return "done"
+
+            self.assertEqual(
+                window.run_with_busy_overlay("Тест оверлея", callback),
+                "done",
+            )
+            self.assertEqual(
+                seen,
+                [(False, "Тест оверлея", 50, "Половина операции...")],
+            )
+            self.assertTrue(overlay.isHidden())
+
+            with self.assertRaises(RuntimeError):
+                window.run_with_busy_overlay(
+                    "Ошибка",
+                    lambda: (_ for _ in ()).throw(RuntimeError("boom")),
+                )
+            self.assertTrue(overlay.isHidden())
+
+            with tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp) / "busy_project.json"
+                workspace.workspace_name = "busy_project"
+                save_workspace_json(workspace, path)
+                original_set = window.set_workspace
+                during_open = []
+
+                def wrapped_set(new_workspace):
+                    during_open.append(overlay.isHidden())
+                    return original_set(new_workspace)
+
+                window.set_workspace = wrapped_set
+                try:
+                    self.assertTrue(window.open_project_from(str(path)))
+                finally:
+                    window.set_workspace = original_set
+                self.assertEqual(during_open, [False])
+                self.assertTrue(overlay.isHidden())
+                self.assertEqual(overlay.progress.value(), 100)
+
+            current_workspace = window.workspace
+            during_delete = []
+            original_execute = app_module.execute_cascade_delete
+
+            def wrapped_execute(target_workspace, target_plan):
+                during_delete.append(overlay.isHidden())
+                return original_execute(target_workspace, target_plan)
+
+            with patch.object(
+                DeleteQuestDialog,
+                "exec",
+                return_value=QDialog.Accepted,
+            ), patch.object(
+                app_module,
+                "execute_cascade_delete",
+                side_effect=wrapped_execute,
+            ):
+                self.assertTrue(
+                    window.open_delete_quest_dialog("chapter_3")
+                )
+            self.assertEqual(during_delete, [False])
+            self.assertTrue(overlay.isHidden())
+            self.assertEqual(overlay.progress.value(), 100)
+            self.assertEqual(
+                [item.id for item in current_workspace.quests],
+                ["chapter_1", "chapter_2"],
+            )
+        finally:
+            window.is_dirty = False
+            window.close()
+            window.deleteLater()
+
+
 if __name__ == "__main__":
     unittest.main()

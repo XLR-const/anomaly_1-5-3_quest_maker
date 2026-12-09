@@ -18,12 +18,14 @@ from __future__ import annotations
 import heapq
 from html import escape
 
-from PySide6.QtCore import QEvent, QPoint, Qt, Signal
+from PySide6.QtCore import QEvent, QPoint, QTimer, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPen, QPolygon
 from PySide6.QtWidgets import (
+    QDialog,
     QFrame,
     QHBoxLayout,
     QLabel,
+    QListWidget,
     QPushButton,
     QScrollArea,
     QVBoxLayout,
@@ -31,6 +33,7 @@ from PySide6.QtWidgets import (
 )
 
 from qt_studio.models import WorkspaceProject
+from qt_studio.quest_deletion import analyze_cascade_delete
 
 # ---------------------------------------------------------------------------
 # Палитра карты. Меняется только здесь, в коде — без настроек в интерфейсе.
@@ -172,6 +175,8 @@ class QuestCard(QFrame):
         self.fill_color = _card_fill_for_depth(self.depth)
         self._press_pos: QPoint | None = None
         self._press_moved = False
+        self.delete_state = ""
+        self.delete_badge: QLabel | None = None
 
         self.setObjectName("storyMapCard")
         self.setFrameShape(QFrame.NoFrame)
@@ -306,6 +311,53 @@ class QuestCard(QFrame):
         label.setAttribute(Qt.WA_TransparentForMouseEvents, True)
         self.badges.append(label)
         return label
+
+    def set_delete_highlight(self, state: str) -> None:
+        """Подсвечивает карточку в режиме предпросмотра удаления."""
+        state = state if state in {"delete", "parent"} else ""
+        self.delete_state = state
+        if self.delete_badge is not None:
+            self.delete_badge.setParent(None)
+            self.delete_badge.deleteLater()
+            self.delete_badge = None
+        if not state:
+            self.setStyleSheet(
+                "QFrame#storyMapCard {"
+                f"background-color: {self.fill_color.name()};"
+                f"border: 2px solid {self.accent_color.name()};"
+                "border-radius: 7px;"
+                "}"
+            )
+            return
+        if state == "delete":
+            border = "#ef4444"
+            text = "🗑 БУДЕТ УДАЛЕНО"
+            background = "#ef4444"
+            foreground = "#ffffff"
+        else:
+            border = "#f59e0b"
+            text = "✂ Отвяжется от удаляемого"
+            background = "#f59e0b"
+            foreground = "#1f2937"
+        self.setStyleSheet(
+            "QFrame#storyMapCard {"
+            f"background-color: {self.fill_color.name()};"
+            f"border: 3px solid {border};"
+            "border-radius: 7px;"
+            "}"
+        )
+        badge = QLabel(text, self)
+        badge.setAlignment(Qt.AlignCenter)
+        badge.setStyleSheet(
+            f"color: {foreground}; background-color: {background};"
+            "border: none; border-radius: 3px; padding: 0 3px;"
+            "font-size: 7pt; font-weight: 700;"
+        )
+        badge.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+        badge.setGeometry(8, CARD_H - 20, CARD_W - 16, 15)
+        badge.raise_()
+        badge.show()
+        self.delete_badge = badge
 
     def mousePressEvent(self, event) -> None:  # noqa: N802 (Qt API)
         """Запоминает точку нажатия, чтобы отличить клик от перетаскивания."""
@@ -613,6 +665,9 @@ class StoryMapWidget(QWidget):
         self._pan_start_global = QPoint()
         self._pan_start_h = 0
         self._pan_start_v = 0
+        self._delete_quest_ids: set[str] = set()
+        self._delete_parent_ids: set[str] = set()
+        self._delete_preview = False
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 6, 0, 0)
@@ -684,8 +739,47 @@ class StoryMapWidget(QWidget):
 
     def open_quest(self, index: int) -> None:
         """Запрашивает открытие квеста по индексу рабочей зоны."""
+        if self._delete_preview:
+            return
         if self.workspace is not None and 0 <= index < len(self.workspace.quests):
             self.quest_open_requested.emit(index)
+
+    def set_delete_highlight_ids(
+        self,
+        quest_ids: set[str],
+        parent_ids: set[str] | None = None,
+    ) -> None:
+        """Включает режим предпросмотра удаления и подсвечивает карточки."""
+        self._delete_quest_ids = {str(item) for item in quest_ids or set()}
+        self._delete_parent_ids = {
+            str(item) for item in (parent_ids or set())
+        }
+        self._delete_preview = True
+        self._apply_delete_highlights()
+
+    def clear_delete_highlight(self) -> None:
+        """Выключает режим предпросмотра удаления."""
+        self._delete_quest_ids = set()
+        self._delete_parent_ids = set()
+        self._delete_preview = False
+        self._apply_delete_highlights()
+
+    def _apply_delete_highlights(self) -> None:
+        for card in self.card_items:
+            quest_id = str(getattr(card.quest, "id", "") or "")
+            if quest_id in self._delete_quest_ids:
+                card.set_delete_highlight("delete")
+            elif quest_id in self._delete_parent_ids:
+                card.set_delete_highlight("parent")
+            else:
+                card.set_delete_highlight("")
+
+    def scroll_to_quest(self, quest_id: str) -> None:
+        """Прокручивает схему к карточке указанного квеста."""
+        for card in self.card_items:
+            if str(getattr(card.quest, "id", "") or "") == str(quest_id):
+                self.scroll_area.ensureWidgetVisible(card, 60, 60)
+                return
 
     def fit_view(self) -> None:
         """Возвращает прокрутку карты в начало."""
@@ -1314,6 +1408,99 @@ class StoryMapWidget(QWidget):
             self._card_indexes[position] for position in order
         ]
         self.backbone_cards.sort(key=lambda card: card.quest_index)
+        if self._delete_preview:
+            self._apply_delete_highlights()
+
+
+class DeleteQuestDialog(QDialog):
+    """Модальный предпросмотр каскадного удаления квеста."""
+
+    quests_deleted = Signal(list)
+
+    def __init__(
+        self,
+        workspace: WorkspaceProject,
+        target: object,
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self.workspace = workspace
+        self.target_quest_id = str(
+            getattr(target, "id", target) or ""
+        ).strip()
+        self.plan = analyze_cascade_delete(workspace, self.target_quest_id)
+        self.setWindowTitle("Каскадное удаление квеста")
+        self.resize(880, 640)
+        self.setModal(True)
+        self._build()
+
+    def _build(self) -> None:
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(14, 12, 14, 12)
+        layout.setSpacing(8)
+
+        cascade_ids = self.plan.cascade_quest_ids
+        parents = self.plan.parent_quest_ids
+        detached = self.plan.detached_quest_ids
+        summary = QLabel(self)
+        summary.setWordWrap(True)
+        summary.setText(
+            f"Удаляемый квест: {self.plan.target_title} "
+            f"({self.plan.target_quest_id})\n"
+            f"Каскад: {len(cascade_ids)} шт. — "
+            + ", ".join(cascade_ids)
+            + "\nВышестоящие родители (останутся): "
+            + (", ".join(parents) if parents else "—")
+            + (
+                "\nОтвязываемые общие потомки: " + ", ".join(detached)
+                if detached else ""
+            )
+        )
+        layout.addWidget(summary)
+
+        self.story_map = StoryMapWidget(self.workspace, self)
+        self.story_map.set_delete_highlight_ids(
+            set(cascade_ids), set(parents)
+        )
+        layout.addWidget(self.story_map, 1)
+        QTimer.singleShot(
+            0,
+            lambda: self.story_map.scroll_to_quest(
+                self.plan.target_quest_id
+            ),
+        )
+
+        infos_caption = QLabel(
+            "Инфопоршни, которые будут удалены из Палитры: "
+            f"{len(self.plan.cascade_info_portions)} шт.",
+            self,
+        )
+        infos_caption.setObjectName("fieldCaption")
+        layout.addWidget(infos_caption)
+        self.info_list = QListWidget(self)
+        self.info_list.setObjectName("deleteInfoPortions")
+        self.info_list.setMaximumHeight(110)
+        if self.plan.cascade_info_portions:
+            self.info_list.addItems(self.plan.cascade_info_portions)
+        else:
+            self.info_list.addItem("Нет собственных инфопоршней")
+        layout.addWidget(self.info_list)
+
+        buttons = QHBoxLayout()
+        buttons.addStretch(1)
+        self.cancel_button = QPushButton("Отмена", self)
+        self.confirm_button = QPushButton("Подтвердить удаление", self)
+        self.confirm_button.setObjectName("dangerButton")
+        buttons.addWidget(self.cancel_button)
+        buttons.addWidget(self.confirm_button)
+        layout.addLayout(buttons)
+
+        self.cancel_button.clicked.connect(self.reject)
+        self.confirm_button.clicked.connect(self.confirm_delete)
+
+    def confirm_delete(self) -> None:
+        """Закрывает предпросмотр: тяжёлое удаление выполнит MainWindow."""
+        self.accept()
 
 
 __all__ = [
@@ -1323,6 +1510,7 @@ __all__ = [
     "CARD_WIDTH",
     "CENTER_X",
     "CONNECTOR_WIDTH",
+    "DeleteQuestDialog",
     "HORIZONTAL_SPACING",
     "LAYOUT_MARGIN",
     "LEVEL_ONE_NODE_HEX",
