@@ -1,4 +1,9 @@
-"""Дополнительные QSS-правила Qt Studio: меню, вкладки и консоль сборки."""
+"""Дополнительные QSS-правила Qt Studio: меню, вкладки и консоль сборки.
+
+Константы ``WELCOME_STYLESHEET``, ``EXTRA_STYLESHEET`` и
+``BUSY_OVERLAY_STYLESHEET`` дополняют базовую тему из
+:mod:`qt_studio.ui.theme`.
+"""
 
 from __future__ import annotations
 

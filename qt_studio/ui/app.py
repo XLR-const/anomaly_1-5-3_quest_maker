@@ -1,4 +1,9 @@
-"""Главное окно Qt Studio: вкладки квестов, формы и живой код."""
+"""Главное окно Qt Studio: стартовый экран, вкладки квестов и живой код.
+
+``MainWindow`` связывает :class:`WelcomeScreen`, ``QuestEditor`` и правую
+панель ``RightStudioPanel``; :class:`BusyOverlay` показывает пошаговый
+прогресс, а :class:`CodePage` — результат ``generate_python_code``.
+"""
 
 from __future__ import annotations
 

@@ -1,4 +1,9 @@
-"""Стартовый экран Qt Studio в стиле PyCharm / Photoshop."""
+"""Стартовый экран Qt Studio в стиле PyCharm / Photoshop.
+
+``WelcomeScreen`` предлагает создать проект, открыть ``.json``, импортировать
+``.py`` из SDK ``aqm`` и показывает до 8 недавних проектов из ``QSettings``
+и папки ``qt_studio/projects``.
+"""
 
 from __future__ import annotations
 

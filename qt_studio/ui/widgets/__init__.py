@@ -1,4 +1,8 @@
-"""Виджеты Qt Studio."""
+"""Виджеты Qt Studio.
+
+Пакет реэкспортирует основные панели: ``BuildPanel``, ``DatabaseSearchWidget``,
+``PalettePanel``, ``PhraseTreeWidget``, ``RightStudioPanel`` и строки правил.
+"""
 
 from qt_studio.ui.widgets.build_panel import BuildPanel
 from qt_studio.ui.widgets.completion import (

@@ -1,4 +1,8 @@
-"""Аккуратная тёмная тема Qt Studio."""
+"""Аккуратная тёмная тема Qt Studio.
+
+``apply_theme`` масштабирует шрифты и отступы под монитор, ``WheelGuard``
+защищает закрытые ``QComboBox``/``QSpinBox`` от случайной прокрутки.
+"""
 
 from __future__ import annotations
 

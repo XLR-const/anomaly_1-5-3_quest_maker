@@ -1,4 +1,9 @@
-"""Диалоги создания кастомных NPC и отрядов с валидацией моделей ``aqm``."""
+"""Диалоги создания кастомных NPC и отрядов с валидацией моделей ``aqm``.
+
+``CustomNpcDialog`` и ``CustomSquadDialog`` собирают словари для
+``WorkspaceProject.add_custom_npc`` / ``add_custom_squad`` и проверяют ID
+через Pydantic-модели SDK до добавления в палитру.
+"""
 
 from __future__ import annotations
 
