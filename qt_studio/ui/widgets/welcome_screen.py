@@ -18,7 +18,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from qt_studio.styles import WELCOME_STYLESHEET
+from qt_studio.ui.styles import WELCOME_STYLESHEET
 
 RECENT_ORG = "AnomalyQuestStudio"
 RECENT_APP = "RecentProjects"
@@ -66,7 +66,7 @@ def load_recent_projects() -> list[Path]:
     if result:
         return result
 
-    projects_dir = Path(__file__).resolve().parents[1] / "projects"
+    projects_dir = Path(__file__).resolve().parents[2] / "projects"
     if not projects_dir.is_dir():
         return []
     candidates = sorted(

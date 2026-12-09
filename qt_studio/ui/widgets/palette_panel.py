@@ -18,12 +18,12 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from qt_studio.models import (
+from qt_studio.core.models import (
     PALETTE_CATEGORIES,
     PALETTE_CATEGORY_LABELS,
     WorkspaceProject,
 )
-from qt_studio.widgets.completion import CompletionHub, get_completion_hub
+from qt_studio.ui.widgets.completion import CompletionHub, get_completion_hub
 
 
 class PalettePanel(QWidget):
@@ -244,7 +244,7 @@ class PalettePanel(QWidget):
 
     def create_custom_npc(self) -> None:
         """Открывает диалог создания кастомного NPC."""
-        from qt_studio.widgets.custom_entities import CustomNpcDialog
+        from qt_studio.ui.widgets.custom_entities import CustomNpcDialog
 
         dialog = CustomNpcDialog(self.workspace, self)
         if dialog.exec() == QDialog.Accepted and dialog.result_data:
@@ -252,7 +252,7 @@ class PalettePanel(QWidget):
 
     def create_custom_squad(self) -> None:
         """Открывает диалог создания кастомного отряда."""
-        from qt_studio.widgets.custom_entities import CustomSquadDialog
+        from qt_studio.ui.widgets.custom_entities import CustomSquadDialog
 
         dialog = CustomSquadDialog(self.workspace, self)
         if dialog.exec() == QDialog.Accepted and dialog.result_data:

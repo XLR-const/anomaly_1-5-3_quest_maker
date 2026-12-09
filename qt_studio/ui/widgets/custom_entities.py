@@ -20,8 +20,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from qt_studio.models import WorkspaceProject
-from qt_studio.widgets.rule_rows import PaletteComboBox
+from qt_studio.core.models import WorkspaceProject
+from qt_studio.ui.widgets.rule_rows import PaletteComboBox
 
 #: Технические имена фракций Anomaly для выпадающих списков.
 FACTIONS: tuple[tuple[str, str], ...] = (

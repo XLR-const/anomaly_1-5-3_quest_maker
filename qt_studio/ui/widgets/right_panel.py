@@ -13,11 +13,11 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from qt_studio.models import WorkspaceProject
-from qt_studio.widgets.build_panel import BuildPanel
-from qt_studio.widgets.completion import CompletionHub, get_completion_hub
-from qt_studio.widgets.db_search import DatabaseSearchWidget
-from qt_studio.widgets.palette_panel import PalettePanel
+from qt_studio.core.models import WorkspaceProject
+from qt_studio.ui.widgets.build_panel import BuildPanel
+from qt_studio.ui.widgets.completion import CompletionHub, get_completion_hub
+from qt_studio.ui.widgets.db_search import DatabaseSearchWidget
+from qt_studio.ui.widgets.palette_panel import PalettePanel
 
 
 class RightStudioPanel(QWidget):

@@ -2,7 +2,7 @@
 
 Модуль загружает внешний Python-файл, находит в нём ``ModProject`` (или
 вызывает фабрику проекта), а затем переводит Pydantic-модели SDK в
-редактируемые dataclass-черновики :mod:`qt_studio.models`.
+редактируемые dataclass-черновики :mod:`qt_studio.core.models`.
 """
 
 from __future__ import annotations
@@ -14,7 +14,7 @@ from types import ModuleType
 from typing import Any
 
 from aqm.core.models import ModProject
-from qt_studio.models import (
+from qt_studio.core.models import (
     DialogDraft,
     PhraseNode,
     QuestDraft,

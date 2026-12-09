@@ -1,6 +1,6 @@
 """Сохранение и загрузка рабочей зоны Qt Studio в JSON.
 
-Формат намеренно «плоский»: dataclasses ``qt_studio.models`` сериализуются
+Формат намеренно «плоский»: dataclasses ``qt_studio.core.models`` сериализуются
 в обычные словари и списки. Это позволяет открыть проект в другом редакторе
 и не привязывает файл состояния к Pydantic-моделям ``aqm``.
 """
@@ -11,7 +11,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from qt_studio.models import (
+from qt_studio.core.models import (
     PALETTE_CATEGORIES,
     DialogDraft,
     PhraseNode,
@@ -30,7 +30,7 @@ def get_default_projects_dir() -> Path:
     Каталог создаётся при первом обращении, а ``.gitkeep`` удерживает его в
     репозитории (сами ``*.json`` игнорируются через ``.gitignore``).
     """
-    directory = Path(__file__).resolve().parent / "projects"
+    directory = Path(__file__).resolve().parents[1] / "projects"
     directory.mkdir(parents=True, exist_ok=True)
     keep = directory / ".gitkeep"
     if not keep.exists():

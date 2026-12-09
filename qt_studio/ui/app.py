@@ -33,34 +33,34 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from qt_studio.compiler import (
+from qt_studio.core.compiler import (
     generate_python_code,
     generate_single_quest_python_code,
 )
-from qt_studio.importer import import_python_script
-from qt_studio.io_project import (
+from qt_studio.core.importer import import_python_script
+from qt_studio.core.io_project import (
     get_default_projects_dir,
     load_workspace_json,
     save_workspace_json,
 )
-from qt_studio.models import (
+from qt_studio.core.models import (
     QuestDraft,
     WorkspaceProject,
     make_default_workspace,
 )
-from qt_studio.quest_deletion import execute_cascade_delete
-from qt_studio.styles import BUSY_OVERLAY_STYLESHEET
-from qt_studio.theme import install_wheel_guard
-from qt_studio.widgets.completion import (
+from qt_studio.core.quest_deletion import execute_cascade_delete
+from qt_studio.ui.styles import BUSY_OVERLAY_STYLESHEET
+from qt_studio.ui.theme import install_wheel_guard
+from qt_studio.ui.widgets.completion import (
     CompletionHub,
     get_completion_hub,
     set_completion_hub,
 )
-from qt_studio.widgets.forms import SettingsForm, StageForm, TakeForm
-from qt_studio.widgets.free_dialogs import FreeDialogsWidget
-from qt_studio.widgets.right_panel import RightStudioPanel
-from qt_studio.widgets.story_map import DeleteQuestDialog, StoryMapWidget
-from qt_studio.widgets.welcome_screen import (
+from qt_studio.ui.widgets.forms import SettingsForm, StageForm, TakeForm
+from qt_studio.ui.widgets.free_dialogs import FreeDialogsWidget
+from qt_studio.ui.widgets.right_panel import RightStudioPanel
+from qt_studio.ui.widgets.story_map import DeleteQuestDialog, StoryMapWidget
+from qt_studio.ui.widgets.welcome_screen import (
     WelcomeScreen,
     record_recent_project,
 )

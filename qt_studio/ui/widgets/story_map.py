@@ -32,8 +32,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from qt_studio.models import WorkspaceProject
-from qt_studio.quest_deletion import analyze_cascade_delete
+from qt_studio.core.models import WorkspaceProject
+from qt_studio.core.quest_deletion import analyze_cascade_delete
 
 # ---------------------------------------------------------------------------
 # Палитра карты. Меняется только здесь, в коде — без настроек в интерфейсе.

@@ -1,6 +1,6 @@
 """Каскадное удаление квестов с защитой Diamond DAG.
 
-Модуль не зависит от Qt: он анализирует черновики :mod:`qt_studio.models`
+Модуль не зависит от Qt: он анализирует черновики :mod:`qt_studio.core.models`
 и аккуратно вычищает ссылки в сохраняемых квестах и Палитре.
 """
 
@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from qt_studio.models import DialogDraft, QuestDraft, WorkspaceProject
+from qt_studio.core.models import DialogDraft, QuestDraft, WorkspaceProject
 
 _INFO_CONDITION_TYPES = {"has_info", "dont_has_info"}
 

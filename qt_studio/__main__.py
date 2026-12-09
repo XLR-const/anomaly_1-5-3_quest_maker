@@ -8,8 +8,8 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QCursor, QGuiApplication
 from PySide6.QtWidgets import QApplication
 
-from qt_studio.app import MainWindow
-from qt_studio.theme import apply_theme, clamp_ui_scale
+from qt_studio.ui.app import MainWindow
+from qt_studio.ui.theme import apply_theme, clamp_ui_scale
 
 #: Разрешение, относительно которого рассчитывается базовый масштаб.
 BASE_SCREEN_SIZE = (1920, 1080)

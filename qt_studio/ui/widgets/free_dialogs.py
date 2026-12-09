@@ -23,13 +23,13 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from qt_studio.models import DialogDraft, WorkspaceProject
-from qt_studio.quest_deletion import (
+from qt_studio.core.models import DialogDraft, WorkspaceProject
+from qt_studio.core.quest_deletion import (
     collect_dialog_own_infos,
     collect_quest_own_infos,
 )
-from qt_studio.widgets.phrase_tree import PhraseTreeWidget
-from qt_studio.widgets.rule_rows import ConditionListWidget, PaletteComboBox
+from qt_studio.ui.widgets.phrase_tree import PhraseTreeWidget
+from qt_studio.ui.widgets.rule_rows import ConditionListWidget, PaletteComboBox
 
 DIALOG_MODES = (
     ("repeatable", "Многоразовый диалог без КПК"),
@@ -142,7 +142,7 @@ class FreeDialogsWidget(QWidget):
                 widget.setParent(None)
                 widget.deleteLater()
 
-        from qt_studio.widgets.right_panel import RightStudioPanel
+        from qt_studio.ui.widgets.right_panel import RightStudioPanel
 
         self.right_panel = RightStudioPanel(self.workspace, self.right_holder)
         self.right_panel.setMinimumWidth(300)

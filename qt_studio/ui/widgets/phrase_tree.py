@@ -19,9 +19,9 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from qt_studio.models import DialogDraft, PhraseNode, WorkspaceProject
-from qt_studio.widgets.eng_text import EngTextField
-from qt_studio.widgets.rule_rows import ActionListWidget, ConditionListWidget
+from qt_studio.core.models import DialogDraft, PhraseNode, WorkspaceProject
+from qt_studio.ui.widgets.eng_text import EngTextField
+from qt_studio.ui.widgets.rule_rows import ActionListWidget, ConditionListWidget
 
 
 def _label_for(node: PhraseNode) -> str:

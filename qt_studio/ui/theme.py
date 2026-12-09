@@ -8,7 +8,7 @@ from PySide6.QtCore import QEvent, QObject
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import QApplication, QComboBox, QSpinBox
 
-from qt_studio.styles import EXTRA_STYLESHEET
+from qt_studio.ui.styles import EXTRA_STYLESHEET
 
 #: Базовый размер шрифта интерфейса в пунктах.
 BASE_FONT_PT = 11.0

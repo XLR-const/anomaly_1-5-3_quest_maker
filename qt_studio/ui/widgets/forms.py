@@ -20,16 +20,16 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from qt_studio.models import (
+from qt_studio.core.models import (
     DialogDraft,
     PhraseNode,
     QuestDraft,
     StageDraft,
     WorkspaceProject,
 )
-from qt_studio.widgets.eng_text import EngTextField
-from qt_studio.widgets.phrase_tree import PhraseTreeWidget
-from qt_studio.widgets.rule_rows import (
+from qt_studio.ui.widgets.eng_text import EngTextField
+from qt_studio.ui.widgets.phrase_tree import PhraseTreeWidget
+from qt_studio.ui.widgets.rule_rows import (
     ActionListWidget,
     ConditionListWidget,
     PaletteComboBox,

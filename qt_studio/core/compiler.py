@@ -47,7 +47,7 @@ from aqm import (
     WarfareCapture,
 )
 
-from qt_studio.models import (
+from qt_studio.core.models import (
     DialogDraft,
     PhraseNode,
     QuestDraft,

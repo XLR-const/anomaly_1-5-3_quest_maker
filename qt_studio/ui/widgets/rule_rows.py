@@ -2,7 +2,7 @@
 
 Каждая строка показывает только те поля, которые реально существуют у
 выбранного типа в ``aqm.core.models``. Значения хранятся в обычных словарях,
-совместимых с :mod:`qt_studio.compiler`.
+совместимых с :mod:`qt_studio.core.compiler`.
 """
 
 from __future__ import annotations
@@ -28,8 +28,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from qt_studio.models import WorkspaceProject
-from qt_studio.widgets.completion import get_completion_hub
+from qt_studio.core.models import WorkspaceProject
+from qt_studio.ui.widgets.completion import get_completion_hub
 
 #: Категории, которые объединяет меню ``all_targets``.
 ALL_TARGET_CATEGORIES = ("smarts", "npcs", "squads")

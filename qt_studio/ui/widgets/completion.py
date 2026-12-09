@@ -12,7 +12,7 @@ from typing import Iterable
 from PySide6.QtCore import QEvent, QObject, QStringListModel, Qt, Signal
 from PySide6.QtWidgets import QApplication, QCompleter, QLineEdit, QWidget
 
-from qt_studio.models import PALETTE_CATEGORIES, WorkspaceProject
+from qt_studio.core.models import PALETTE_CATEGORIES, WorkspaceProject
 
 #: Служебные категории автодополнения.
 CATEGORY_INFO = "info_portions"

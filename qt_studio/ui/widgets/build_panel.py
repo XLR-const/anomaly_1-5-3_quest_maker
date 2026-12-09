@@ -24,9 +24,9 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from qt_studio.compiler import build_mod_project
-from qt_studio.models import WorkspaceProject
-from qt_studio.widgets.merge_panel import MergePanel
+from qt_studio.core.compiler import build_mod_project
+from qt_studio.core.models import WorkspaceProject
+from qt_studio.ui.widgets.merge_panel import MergePanel
 
 
 def _validator():

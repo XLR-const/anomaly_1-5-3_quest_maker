@@ -23,8 +23,8 @@ from PySide6.QtWidgets import (
 
 from aqm import get_default_db_path
 from aqm.db.repository import GameDatabase
-from qt_studio.models import PALETTE_CATEGORY_LABELS, WorkspaceProject
-from qt_studio.widgets.completion import CompletionHub, get_completion_hub
+from qt_studio.core.models import PALETTE_CATEGORY_LABELS, WorkspaceProject
+from qt_studio.ui.widgets.completion import CompletionHub, get_completion_hub
 
 #: Категории поиска: подпись и внутренний тип репозитория.
 SEARCH_CATEGORIES: list[tuple[str, str]] = [

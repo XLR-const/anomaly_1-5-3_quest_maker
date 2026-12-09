@@ -28,12 +28,12 @@ from aqm import (  # noqa: E402
     get_default_vanilla_root,
 )
 from aqm.core.validator import ProjectValidator as ModValidator  # noqa: E402
-from qt_studio.compiler import build_mod_project, generate_python_code  # noqa: E402
-from qt_studio.io_project import (  # noqa: E402
+from qt_studio.core.compiler import build_mod_project, generate_python_code  # noqa: E402
+from qt_studio.core.io_project import (  # noqa: E402
     load_workspace_json,
     save_workspace_json,
 )
-from qt_studio.models import (  # noqa: E402
+from qt_studio.core.models import (  # noqa: E402
     DialogDraft,
     PhraseNode,
     StageDraft,
@@ -877,7 +877,7 @@ class WorkspaceModelTests(unittest.TestCase):
     def test_embedded_vanilla_root_is_used_by_default_and_on_fallback(
         self,
     ) -> None:
-        from qt_studio.compiler import build_mod_project
+        from qt_studio.core.compiler import build_mod_project
 
         root = get_default_vanilla_root()
         self.assertIsNotNone(root)
@@ -927,7 +927,7 @@ class QtStudioWindowTests(unittest.TestCase):
         cls.app = QApplication.instance() or QApplication([])
 
     def test_main_window_and_code_tab(self) -> None:
-        from qt_studio.app import MainWindow
+        from qt_studio.ui.app import MainWindow
 
         window = MainWindow()
         try:
@@ -967,8 +967,8 @@ class QtStudioWindowTests(unittest.TestCase):
             window.close()
 
     def test_stage_buttons_and_phrase_tree_widget(self) -> None:
-        from qt_studio.app import MainWindow
-        from qt_studio.models import DialogDraft
+        from qt_studio.ui.app import MainWindow
+        from qt_studio.core.models import DialogDraft
 
         window = MainWindow()
         try:
@@ -981,7 +981,7 @@ class QtStudioWindowTests(unittest.TestCase):
         finally:
             window.close()
 
-        from qt_studio.widgets.phrase_tree import PhraseTreeWidget
+        from qt_studio.ui.widgets.phrase_tree import PhraseTreeWidget
 
         dialog = DialogDraft(id="widget_dialog")
         tree = PhraseTreeWidget()
@@ -993,7 +993,7 @@ class QtStudioWindowTests(unittest.TestCase):
         self.assertEqual(dialog.phrases[0].children[0].speaker, "npc")
 
     def test_rule_rows_fit_center_scroll_without_hscrollbar(self) -> None:
-        from qt_studio.app import MainWindow
+        from qt_studio.ui.app import MainWindow
 
         window = MainWindow()
         try:
@@ -1083,7 +1083,7 @@ class QtStudioWindowTests(unittest.TestCase):
         from PySide6.QtGui import QWheelEvent
         from PySide6.QtWidgets import QApplication, QComboBox, QSpinBox
 
-        from qt_studio.theme import install_wheel_guard
+        from qt_studio.ui.theme import install_wheel_guard
 
         install_wheel_guard(self.app)
 
@@ -1112,7 +1112,7 @@ class QtStudioWindowTests(unittest.TestCase):
         self.assertEqual(spin.value(), 5)
 
     def test_remove_current_stage_dialog(self) -> None:
-        from qt_studio.widgets.forms import StageForm
+        from qt_studio.ui.widgets.forms import StageForm
 
         stage = StageDraft(
             id="s1",
@@ -1137,8 +1137,8 @@ class RightPanelAndPersistenceTests(unittest.TestCase):
         cls.app = QApplication.instance() or QApplication([])
 
     def test_database_search_and_palette_add(self) -> None:
-        from qt_studio.widgets.db_search import DatabaseSearchWidget
-        from qt_studio.widgets.palette_panel import PalettePanel
+        from qt_studio.ui.widgets.db_search import DatabaseSearchWidget
+        from qt_studio.ui.widgets.palette_panel import PalettePanel
 
         workspace = make_default_workspace("search_mod")
         search = DatabaseSearchWidget(workspace)
@@ -1166,7 +1166,7 @@ class RightPanelAndPersistenceTests(unittest.TestCase):
             search.close()
 
     def test_category_filter_returns_only_selected_entity_type(self) -> None:
-        from qt_studio.widgets.db_search import DatabaseSearchWidget
+        from qt_studio.ui.widgets.db_search import DatabaseSearchWidget
 
         workspace = make_default_workspace("filter_mod")
         search = DatabaseSearchWidget(workspace)
@@ -1212,7 +1212,7 @@ class RightPanelAndPersistenceTests(unittest.TestCase):
         from PySide6.QtCore import Qt
         from PySide6.QtWidgets import QLabel, QListWidget
 
-        from qt_studio.widgets.db_search import DatabaseSearchWidget
+        from qt_studio.ui.widgets.db_search import DatabaseSearchWidget
 
         workspace = make_default_workspace("cards_mod")
         search = DatabaseSearchWidget(workspace)
@@ -1248,7 +1248,7 @@ class RightPanelAndPersistenceTests(unittest.TestCase):
         from PySide6.QtCore import Qt
         from PySide6.QtTest import QTest
 
-        from qt_studio.widgets.db_search import DatabaseSearchWidget
+        from qt_studio.ui.widgets.db_search import DatabaseSearchWidget
 
         workspace = make_default_workspace("gui_search_mod")
         search = DatabaseSearchWidget(workspace)
@@ -1267,7 +1267,7 @@ class RightPanelAndPersistenceTests(unittest.TestCase):
             search.close()
 
     def test_palette_removal_syncs_db_table_button(self) -> None:
-        from qt_studio.widgets.right_panel import RightStudioPanel
+        from qt_studio.ui.widgets.right_panel import RightStudioPanel
 
         workspace = make_default_workspace("sync_palette_mod")
         panel = RightStudioPanel(workspace)
@@ -1293,7 +1293,7 @@ class RightPanelAndPersistenceTests(unittest.TestCase):
             panel.close_databases()
 
     def test_right_panel_mode_switch_three_tabs(self) -> None:
-        from qt_studio.widgets.right_panel import RightStudioPanel
+        from qt_studio.ui.widgets.right_panel import RightStudioPanel
 
         workspace = make_default_workspace("right_mod")
         panel = RightStudioPanel(workspace)
@@ -1325,7 +1325,7 @@ class RightPanelAndPersistenceTests(unittest.TestCase):
             panel.close_databases()
 
     def test_main_window_has_build_mode_action(self) -> None:
-        from qt_studio.app import MainWindow
+        from qt_studio.ui.app import MainWindow
 
         window = MainWindow()
         try:
@@ -1344,8 +1344,8 @@ class RightPanelAndPersistenceTests(unittest.TestCase):
             window.close()
 
     def test_palette_combo_populates_and_returns_clean_id(self) -> None:
-        from qt_studio.widgets.forms import SettingsForm, StageForm
-        from qt_studio.widgets.rule_rows import (
+        from qt_studio.ui.widgets.forms import SettingsForm, StageForm
+        from qt_studio.ui.widgets.rule_rows import (
             ActionRuleRow,
             ConditionRuleRow,
             PaletteComboBox,
@@ -1439,7 +1439,7 @@ class RightPanelAndPersistenceTests(unittest.TestCase):
         )
 
     def test_action_rule_row_quest_dropdown_selects_target(self) -> None:
-        from qt_studio.widgets.rule_rows import ActionRuleRow, QuestComboBox
+        from qt_studio.ui.widgets.rule_rows import ActionRuleRow, QuestComboBox
 
         workspace = make_default_workspace("quest_combo_mod")
         workspace.quests[0].id = "quest_a"
@@ -1469,7 +1469,7 @@ class RightPanelAndPersistenceTests(unittest.TestCase):
             selected_row.deleteLater()
 
     def test_give_task_defaults_to_current_and_marks_complete_infos(self) -> None:
-        from qt_studio.widgets.rule_rows import (
+        from qt_studio.ui.widgets.rule_rows import (
             ActionRuleRow,
             PaletteComboBox,
         )
@@ -1520,7 +1520,7 @@ class RightPanelAndPersistenceTests(unittest.TestCase):
         from PySide6.QtCore import Qt
         from PySide6.QtTest import QTest
 
-        from qt_studio.widgets.rule_rows import PaletteComboBox
+        from qt_studio.ui.widgets.rule_rows import PaletteComboBox
 
         workspace = make_default_workspace("combo_popup_mod")
         workspace.add_to_palette("npcs", "esc_2_12_stalker_wolf", "Волк")
@@ -1543,7 +1543,7 @@ class RightPanelAndPersistenceTests(unittest.TestCase):
     def test_palette_combo_compact_items_popup_filter_and_manual_id(self) -> None:
         from PySide6.QtCore import Qt
 
-        from qt_studio.widgets.rule_rows import (
+        from qt_studio.ui.widgets.rule_rows import (
             PaletteComboBox,
             QuestComboBox,
         )
@@ -1618,7 +1618,7 @@ class RightPanelAndPersistenceTests(unittest.TestCase):
     def test_add_info_button_click_uses_field_text(self) -> None:
         from PySide6.QtTest import QSignalSpy
 
-        from qt_studio.widgets.palette_panel import PalettePanel
+        from qt_studio.ui.widgets.palette_panel import PalettePanel
 
         workspace = make_default_workspace("info_button_mod")
         panel = PalettePanel(workspace)
@@ -1634,7 +1634,7 @@ class RightPanelAndPersistenceTests(unittest.TestCase):
             panel.deleteLater()
 
     def test_palette_info_portions_add_and_remove(self) -> None:
-        from qt_studio.widgets.palette_panel import PalettePanel
+        from qt_studio.ui.widgets.palette_panel import PalettePanel
 
         workspace = make_default_workspace("palette_mod")
         panel = PalettePanel(workspace)
@@ -1682,7 +1682,7 @@ class RightPanelAndPersistenceTests(unittest.TestCase):
         self.assertEqual(loaded.info_portions, ["json_mod_started"])
 
     def test_palette_creates_and_removes_custom_entities(self) -> None:
-        from qt_studio.widgets.palette_panel import PalettePanel
+        from qt_studio.ui.widgets.palette_panel import PalettePanel
 
         workspace = make_default_workspace("custom_panel_mod")
         panel = PalettePanel(workspace)
@@ -1727,7 +1727,7 @@ class RightPanelAndPersistenceTests(unittest.TestCase):
         import logging
         from unittest.mock import patch
 
-        from qt_studio.widgets.build_panel import BuildPanel
+        from qt_studio.ui.widgets.build_panel import BuildPanel
 
         workspace = make_default_workspace("log_mod")
         panel = BuildPanel(workspace)
@@ -1769,7 +1769,7 @@ class RightPanelAndPersistenceTests(unittest.TestCase):
             panel.deleteLater()
 
     def test_validate_and_build_panel(self) -> None:
-        from qt_studio.widgets.build_panel import BuildPanel
+        from qt_studio.ui.widgets.build_panel import BuildPanel
 
         workspace = make_default_workspace("build_mod")
         panel = BuildPanel(workspace)
@@ -1801,7 +1801,7 @@ class RightPanelAndPersistenceTests(unittest.TestCase):
     def test_build_uses_export_dialog_and_remembers_last_dir(self) -> None:
         from unittest.mock import patch
 
-        from qt_studio.widgets.build_panel import BuildPanel
+        from qt_studio.ui.widgets.build_panel import BuildPanel
 
         panel = BuildPanel(make_default_workspace("dialog_mod"))
         try:
@@ -1810,7 +1810,7 @@ class RightPanelAndPersistenceTests(unittest.TestCase):
                 second = Path(tmp) / "second"
                 panel._last_export_dir = Path(tmp)
                 with patch(
-                    "qt_studio.widgets.build_panel.QFileDialog"
+                    "qt_studio.ui.widgets.build_panel.QFileDialog"
                     ".getExistingDirectory",
                     return_value=str(first),
                 ) as dialog, patch.object(
@@ -1824,7 +1824,7 @@ class RightPanelAndPersistenceTests(unittest.TestCase):
                     self.assertEqual(panel._last_export_dir, first)
 
                 with patch(
-                    "qt_studio.widgets.build_panel.QFileDialog"
+                    "qt_studio.ui.widgets.build_panel.QFileDialog"
                     ".getExistingDirectory",
                     return_value=str(second),
                 ) as dialog, patch.object(
@@ -1837,7 +1837,7 @@ class RightPanelAndPersistenceTests(unittest.TestCase):
                     self.assertEqual(panel._last_export_dir, second)
 
                 with patch(
-                    "qt_studio.widgets.build_panel.QFileDialog"
+                    "qt_studio.ui.widgets.build_panel.QFileDialog"
                     ".getExistingDirectory",
                     return_value="",
                 ), patch.object(
@@ -1858,7 +1858,7 @@ class ProjectFilesAndImportTests(unittest.TestCase):
     """Проекты в ``qt_studio/projects``, полный round-trip и импорт .py."""
 
     def test_default_projects_dir_and_full_roundtrip(self) -> None:
-        from qt_studio.io_project import get_default_projects_dir
+        from qt_studio.core.io_project import get_default_projects_dir
 
         directory = get_default_projects_dir()
         self.assertEqual(directory.name, "projects")
@@ -1900,7 +1900,7 @@ class ProjectFilesAndImportTests(unittest.TestCase):
         self.assertEqual(loaded.active_step_index, 2)
 
     def test_import_reference_scripts_and_recompile(self) -> None:
-        from qt_studio.importer import import_python_script
+        from qt_studio.core.importer import import_python_script
 
         examples = [
             PROJECT_ROOT / "examples" / "custom_npc_quest.py",
@@ -1924,7 +1924,7 @@ class ProjectFilesAndImportTests(unittest.TestCase):
                 self.assertTrue(validator.validate_project(project))
 
     def test_export_single_quest_from_two(self) -> None:
-        from qt_studio.compiler import generate_single_quest_python_code
+        from qt_studio.core.compiler import generate_single_quest_python_code
 
         workspace = make_default_workspace("single_mod")
         second = workspace.add_quest("Второй квест")
@@ -1950,7 +1950,7 @@ class FileAndViewMenuTests(unittest.TestCase):
         cls.app = QApplication.instance() or QApplication([])
 
     def test_file_and_view_menu_actions(self) -> None:
-        from qt_studio.app import MainWindow
+        from qt_studio.ui.app import MainWindow
 
         window = MainWindow()
         try:
@@ -1998,7 +1998,7 @@ class FileAndViewMenuTests(unittest.TestCase):
             window.close()
 
     def test_save_open_restores_active_quest_and_stage(self) -> None:
-        from qt_studio.app import MainWindow
+        from qt_studio.ui.app import MainWindow
 
         window = MainWindow()
         with tempfile.TemporaryDirectory() as tmp:
@@ -2110,7 +2110,7 @@ class LosslessImportAuditTests(unittest.TestCase):
         cls.app = QApplication.instance() or QApplication([])
 
     def test_import_golden_and_story_counts_match(self) -> None:
-        from qt_studio.importer import import_python_script
+        from qt_studio.core.importer import import_python_script
         from importlib.util import module_from_spec, spec_from_file_location
 
         for script, factory in (
@@ -2152,8 +2152,8 @@ class LosslessImportAuditTests(unittest.TestCase):
 
         from PySide6.QtWidgets import QLabel
 
-        from qt_studio.app import MainWindow
-        from qt_studio.widgets.rule_rows import (
+        from qt_studio.ui.app import MainWindow
+        from qt_studio.ui.widgets.rule_rows import (
             ActionRuleRow,
             ConditionRuleRow,
         )
@@ -2328,9 +2328,9 @@ class LosslessImportAuditTests(unittest.TestCase):
         from collections import Counter
         from importlib.util import module_from_spec, spec_from_file_location
 
-        from qt_studio.app import MainWindow
-        from qt_studio.widgets.forms import SettingsForm
-        from qt_studio.widgets.rule_rows import (
+        from qt_studio.ui.app import MainWindow
+        from qt_studio.ui.widgets.forms import SettingsForm
+        from qt_studio.ui.widgets.rule_rows import (
             ActionRuleRow,
             ConditionRuleRow,
         )
@@ -2700,8 +2700,8 @@ class LosslessImportAuditTests(unittest.TestCase):
                 window.close()
 
     def test_all_condition_and_action_types_survive_import_and_ui(self) -> None:
-        from qt_studio.importer import import_python_script
-        from qt_studio.widgets.rule_rows import (
+        from qt_studio.core.importer import import_python_script
+        from qt_studio.ui.widgets.rule_rows import (
             ActionListWidget,
             ConditionListWidget,
         )
@@ -2836,7 +2836,7 @@ class StoryChainAndMapTests(unittest.TestCase):
         cls.app = QApplication.instance() or QApplication([])
 
     def test_long_chain_assets_exist_in_database_and_palette(self) -> None:
-        from qt_studio.io_project import workspace_to_dict
+        from qt_studio.core.io_project import workspace_to_dict
 
         project_path = (
             PROJECT_ROOT
@@ -2983,8 +2983,8 @@ class StoryChainAndMapTests(unittest.TestCase):
     def test_chain_form_story_map_and_compile(self) -> None:
         from PySide6.QtTest import QSignalSpy
 
-        from qt_studio.widgets.forms import SettingsForm
-        from qt_studio.widgets.story_map import StoryMapWidget
+        from qt_studio.ui.widgets.forms import SettingsForm
+        from qt_studio.ui.widgets.story_map import StoryMapWidget
 
         workspace = make_default_workspace("chain_mod")
         first = workspace.quests[0]
@@ -3047,7 +3047,7 @@ class StoryChainAndMapTests(unittest.TestCase):
     def test_story_map_depth_decay_and_nonlinear_backbone(self) -> None:
         from PySide6.QtCore import QPoint, QRect
 
-        from qt_studio.widgets.story_map import (
+        from qt_studio.ui.widgets.story_map import (
             CARD_HEIGHT,
             CARD_WIDTH,
             LEVEL_ONE_NODE_HEX,
@@ -3180,7 +3180,7 @@ class StoryChainAndMapTests(unittest.TestCase):
         from PySide6.QtCore import Qt
         from PySide6.QtTest import QSignalSpy, QTest
 
-        from qt_studio.widgets.story_map import (
+        from qt_studio.ui.widgets.story_map import (
             CARD_HEIGHT,
             CARD_WIDTH,
             StoryMapWidget,
@@ -3240,7 +3240,7 @@ class StoryChainAndMapTests(unittest.TestCase):
         from PySide6.QtGui import QMouseEvent
         from PySide6.QtWidgets import QApplication
 
-        from qt_studio.widgets.story_map import StoryMapWidget
+        from qt_studio.ui.widgets.story_map import StoryMapWidget
 
         workspace = make_default_workspace("pan_map_mod")
         previous = workspace.quests[0]
@@ -3320,7 +3320,7 @@ class StoryChainAndMapTests(unittest.TestCase):
     def test_reference_story_project_loads_with_multilevel_graph(self) -> None:
         from PySide6.QtCore import QPoint
 
-        from qt_studio.widgets.story_map import (
+        from qt_studio.ui.widgets.story_map import (
             LEVEL_ONE_NODE_HEX,
             ROOT_NODE_HEX,
             StoryMapWidget,
@@ -3417,7 +3417,7 @@ class StoryChainAndMapTests(unittest.TestCase):
     def test_long_chain_stress_project_layout_and_scroll(self) -> None:
         from PySide6.QtCore import QPoint, QRect
 
-        from qt_studio.widgets.story_map import StoryMapWidget
+        from qt_studio.ui.widgets.story_map import StoryMapWidget
 
         project_path = (
             PROJECT_ROOT
@@ -3525,7 +3525,7 @@ class StoryChainAndMapTests(unittest.TestCase):
     def test_story_map_reference_is_symmetric_and_paints(self) -> None:
         from PySide6.QtCore import QPoint, QRect
 
-        from qt_studio.widgets.story_map import StoryMapWidget
+        from qt_studio.ui.widgets.story_map import StoryMapWidget
 
         project_path = (
             PROJECT_ROOT
@@ -3588,7 +3588,7 @@ class StoryChainAndMapTests(unittest.TestCase):
             widget.deleteLater()
 
     def test_give_task_does_not_create_story_map_edges(self) -> None:
-        from qt_studio.widgets.story_map import StoryMapWidget
+        from qt_studio.ui.widgets.story_map import StoryMapWidget
 
         workspace = make_default_workspace("give_task_map_mod")
         root = workspace.quests[0]
@@ -3639,7 +3639,7 @@ class FreeDialogsTests(unittest.TestCase):
         cls.app = QApplication.instance() or QApplication([])
 
     def test_free_dialog_widget_placeholder_rename_and_right_panel(self) -> None:
-        from qt_studio.widgets.free_dialogs import FreeDialogsWidget
+        from qt_studio.ui.widgets.free_dialogs import FreeDialogsWidget
 
         workspace = make_default_workspace("free_ui_mod")
         widget = FreeDialogsWidget(workspace)
@@ -3665,8 +3665,8 @@ class FreeDialogsTests(unittest.TestCase):
             widget.deleteLater()
 
     def test_phrase_editor_actions_stay_visible_and_unsquashed(self) -> None:
-        from qt_studio.app import MainWindow
-        from qt_studio.widgets.rule_rows import ActionRuleRow, ConditionRuleRow
+        from qt_studio.ui.app import MainWindow
+        from qt_studio.ui.widgets.rule_rows import ActionRuleRow, ConditionRuleRow
 
         window = MainWindow()
         try:
@@ -3754,7 +3754,7 @@ class FreeDialogsTests(unittest.TestCase):
 
     def test_side_task_once_ui_flow_saves_give_and_complete(self) -> None:
         from aqm import CompleteTask, GiveMoney, GiveTask, TakeItem
-        from qt_studio.widgets.free_dialogs import FreeDialogsWidget
+        from qt_studio.ui.widgets.free_dialogs import FreeDialogsWidget
 
         workspace = make_default_workspace("side_flow_mod")
         workspace.add_to_palette("npcs", "esc_2_12_stalker_wolf", "Волк")
@@ -3849,8 +3849,8 @@ class FreeDialogsTests(unittest.TestCase):
         )
 
     def test_free_dialog_widget_json_compile_and_import(self) -> None:
-        from qt_studio.importer import import_python_script
-        from qt_studio.widgets.free_dialogs import FreeDialogsWidget
+        from qt_studio.core.importer import import_python_script
+        from qt_studio.ui.widgets.free_dialogs import FreeDialogsWidget
 
         workspace = make_default_workspace("free_mod")
         widget = FreeDialogsWidget(workspace)
@@ -3905,7 +3905,7 @@ class MergePanelTests(unittest.TestCase):
         cls.app = QApplication.instance() or QApplication([])
 
     def test_merge_files_detect_conflicts_and_merge(self) -> None:
-        from qt_studio.widgets.merge_panel import MergePanel
+        from qt_studio.ui.widgets.merge_panel import MergePanel
 
         chapter_py = make_default_workspace("merge_a")
         chapter_py.quests[0].id = "shared_quest"
@@ -3953,7 +3953,7 @@ class BuildPanelBlock4ATests(unittest.TestCase):
         cls.app = QApplication.instance() or QApplication([])
 
     def test_view_menu_hides_panel_toggle_actions(self) -> None:
-        from qt_studio.app import MainWindow
+        from qt_studio.ui.app import MainWindow
 
         window = MainWindow()
         try:
@@ -3981,7 +3981,7 @@ class BuildPanelBlock4ATests(unittest.TestCase):
         from PySide6.QtCore import QPoint
         from PySide6.QtWidgets import QLabel, QPushButton, QScrollArea
 
-        from qt_studio.widgets.build_panel import BuildPanel
+        from qt_studio.ui.widgets.build_panel import BuildPanel
 
         panel = BuildPanel(make_default_workspace("layout_mod"))
         try:
@@ -4040,7 +4040,7 @@ class BuildPanelBlock4ATests(unittest.TestCase):
     def test_tabs_open_first_quest_and_story_map_single_click(self) -> None:
         from PySide6.QtWidgets import QTabBar, QToolButton
 
-        from qt_studio.app import MainWindow
+        from qt_studio.ui.app import MainWindow
 
         workspace = make_default_workspace("browser_tabs_mod")
         workspace.add_quest("Второй квест")
@@ -4116,7 +4116,7 @@ class BuildPanelBlock4ATests(unittest.TestCase):
             window.close()
 
     def test_merge_section_inside_build_panel_writes_to_single_log(self) -> None:
-        from qt_studio.widgets.build_panel import BuildPanel
+        from qt_studio.ui.widgets.build_panel import BuildPanel
 
         chapter_py = make_default_workspace("merge_py_panel")
         chapter_py.quests[0].id = "shared_quest"
@@ -4158,7 +4158,7 @@ class FullUiRegressionTests(unittest.TestCase):
         cls.app = QApplication.instance() or QApplication([])
 
     def test_all_reference_scripts_open_with_system_tabs(self) -> None:
-        from qt_studio.app import MainWindow
+        from qt_studio.ui.app import MainWindow
 
         for name in (
             "build_story_relay.py",
@@ -4268,7 +4268,7 @@ class CascadeDeleteAndHighlightTests(unittest.TestCase):
         return workspace
 
     def test_leaf_delete_keeps_parent_clean(self) -> None:
-        from qt_studio.quest_deletion import (
+        from qt_studio.core.quest_deletion import (
             analyze_cascade_delete,
             execute_cascade_delete,
         )
@@ -4298,7 +4298,7 @@ class CascadeDeleteAndHighlightTests(unittest.TestCase):
         self.assertIn("chapter_2_done", workspace.info_portions)
 
     def test_intermediate_cascade_and_diamond_protection(self) -> None:
-        from qt_studio.quest_deletion import (
+        from qt_studio.core.quest_deletion import (
             analyze_cascade_delete,
             execute_cascade_delete,
         )
@@ -4380,7 +4380,7 @@ class CascadeDeleteAndHighlightTests(unittest.TestCase):
     def test_story_map_delete_highlight_and_dialog(self) -> None:
         from PySide6.QtTest import QSignalSpy
 
-        from qt_studio.widgets.story_map import (
+        from qt_studio.ui.widgets.story_map import (
             DeleteQuestDialog,
             StoryMapWidget,
         )
@@ -4446,7 +4446,7 @@ class CascadeDeleteAndHighlightTests(unittest.TestCase):
     def test_free_dialog_header_delete_cleans_own_infos(self) -> None:
         from unittest.mock import patch
 
-        from qt_studio.widgets.free_dialogs import FreeDialogsWidget
+        from qt_studio.ui.widgets.free_dialogs import FreeDialogsWidget
 
         workspace = make_default_workspace("free_delete_mod")
         workspace.quests[0].on_init_actions.append(
@@ -4469,7 +4469,7 @@ class CascadeDeleteAndHighlightTests(unittest.TestCase):
             self.assertEqual(widget.dialog_list.count(), 1)
             self.assertIn("Удалить диалог", widget.delete_dialog_button.text())
             with patch(
-                "qt_studio.widgets.free_dialogs.QMessageBox.question",
+                "qt_studio.ui.widgets.free_dialogs.QMessageBox.question",
                 return_value=__import__(
                     "PySide6.QtWidgets", fromlist=["QMessageBox"]
                 ).QMessageBox.Yes,
@@ -4500,7 +4500,7 @@ class TabPreservationAndBusyOverlayTests(unittest.TestCase):
 
     @staticmethod
     def _window_with_chapters(count: int = 5):
-        from qt_studio.app import MainWindow
+        from qt_studio.ui.app import MainWindow
 
         window = MainWindow()
         workspace = window.workspace
@@ -4515,7 +4515,7 @@ class TabPreservationAndBusyOverlayTests(unittest.TestCase):
         return window, workspace
 
     def test_cascade_delete_preserves_other_open_tabs(self) -> None:
-        from qt_studio.quest_deletion import (
+        from qt_studio.core.quest_deletion import (
             analyze_cascade_delete,
             execute_cascade_delete,
         )
@@ -4556,8 +4556,8 @@ class TabPreservationAndBusyOverlayTests(unittest.TestCase):
 
         from PySide6.QtWidgets import QDialog
 
-        import qt_studio.app as app_module
-        from qt_studio.app import BusyOverlay, DeleteQuestDialog
+        import qt_studio.ui.app as app_module
+        from qt_studio.ui.app import BusyOverlay, DeleteQuestDialog
 
         window, workspace = self._window_with_chapters(3)
         window.show()
@@ -4665,7 +4665,7 @@ class WelcomeScreenIntegrationTests(unittest.TestCase):
     def test_main_window_starts_on_welcome_with_action_cards(self) -> None:
         from PySide6.QtWidgets import QLabel, QPushButton, QScrollArea
 
-        from qt_studio.app import MainWindow
+        from qt_studio.ui.app import MainWindow
 
         window = MainWindow()
         try:
@@ -4711,7 +4711,7 @@ class WelcomeScreenIntegrationTests(unittest.TestCase):
             window.deleteLater()
 
     def test_new_project_and_recent_switch_and_return_to_welcome(self) -> None:
-        from qt_studio.app import MainWindow
+        from qt_studio.ui.app import MainWindow
 
         window = MainWindow()
         with tempfile.TemporaryDirectory() as tmp:

@@ -25,10 +25,10 @@ from PySide6.QtCore import Qt
 from aqm.core.models import ModProject
 from aqm.validation import MergeValidator, ValidationReport
 
-from qt_studio.compiler import build_mod_project
-from qt_studio.importer import import_python_script
-from qt_studio.io_project import get_default_projects_dir, load_workspace_json
-from qt_studio.models import WorkspaceProject, make_identifier
+from qt_studio.core.compiler import build_mod_project
+from qt_studio.core.importer import import_python_script
+from qt_studio.core.io_project import get_default_projects_dir, load_workspace_json
+from qt_studio.core.models import WorkspaceProject, make_identifier
 
 
 class MergePanel(QWidget):
