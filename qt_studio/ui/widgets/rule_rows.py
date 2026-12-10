@@ -71,6 +71,14 @@ def _show_text_start(combo: QComboBox) -> None:
         editor.setCursorPosition(0)
 
 
+def _editor_focused(combo: QComboBox) -> bool:
+    """True, если пользователь сейчас печатает в поле ввода."""
+    editor = combo.lineEdit()
+    if editor is not None and editor.hasFocus():
+        return True
+    return bool(combo.hasFocus())
+
+
 class PaletteComboBox(QComboBox):
     """Редактируемое меню значений из палитры и инфопоршней."""
 
@@ -132,7 +140,10 @@ class PaletteComboBox(QComboBox):
         value = self.get_value()
         text = str(self.currentText() or "").strip()
         self.setToolTip(f"{text}\nID: {value}" if value else text)
-        _show_text_start(self)
+        # Во время ручного набора курсор не трогаем: иначе буквы
+        # печатаются задом наперёд (курсор прыгает в начало).
+        if not _editor_focused(self):
+            _show_text_start(self)
 
     def _schedule_popup(self) -> None:
         """Открывает popup после обработки клика, не давая ему закрыться."""
@@ -270,6 +281,8 @@ class PaletteComboBox(QComboBox):
         else:
             self.setCurrentIndex(-1)
             self.setEditText(target)
+        # Программный выбор всегда показывает начало строки.
+        _show_text_start(self)
 
     #: Удобный псевдоним для внешних интеграций.
     value = get_value
@@ -285,10 +298,12 @@ class QuestComboBox(QComboBox):
         value: str = "",
         placeholder: str = "",
         current_value: str = "",
+        exclude_value: str = "",
     ) -> None:
         super().__init__(parent)
         self._workspace = workspace
         self._current_value = str(current_value or "").strip()
+        self._exclude_value = str(exclude_value or "").strip()
         self.setEditable(True)
         self.setInsertPolicy(QComboBox.NoInsert)
         self.setMinimumContentsLength(8)
@@ -328,7 +343,10 @@ class QuestComboBox(QComboBox):
         value = self.get_value()
         text = str(self.currentText() or "").strip()
         self.setToolTip(f"{text}\nID: {value}" if value else text)
-        _show_text_start(self)
+        # Во время ручного набора курсор не трогаем: иначе буквы
+        # печатаются задом наперёд (курсор прыгает в начало).
+        if not _editor_focused(self):
+            _show_text_start(self)
 
     def _entries(self) -> list[tuple[str, str]]:
         """Возвращает пары ``(подпись, quest_id)`` без дублей."""
@@ -357,7 +375,11 @@ class QuestComboBox(QComboBox):
             seen.add(self._current_value)
         for quest in self._workspace.quests:
             quest_id = str(getattr(quest, "id", "") or "").strip()
-            if not quest_id or quest_id in seen:
+            if (
+                not quest_id
+                or quest_id in seen
+                or quest_id == self._exclude_value
+            ):
                 continue
             title = str(getattr(quest, "title_ru", "") or "").strip()
             label = title or quest_id
@@ -428,6 +450,7 @@ class QuestComboBox(QComboBox):
         else:
             self.setCurrentIndex(-1)
             self.setEditText(target)
+        _show_text_start(self)
 
     value = get_value
 
@@ -622,14 +645,16 @@ class _RuleRowBase(QFrame):
         self.type_combo.setMinimumContentsLength(18)
         for label, type_name in types:
             self.type_combo.addItem(label, type_name)
-        self.remove_button = QPushButton("x", self)
+        self.remove_button = QPushButton("×", self)
         self.remove_button.setObjectName("dangerButton")
         self.remove_button.setFixedSize(28, 28)
         self.remove_button.setSizePolicy(
             QSizePolicy.Fixed, QSizePolicy.Fixed
         )
         self.remove_button.setToolTip("Удалить строку")
-        header.addWidget(self.type_combo, 0)
+        header.addWidget(
+            self.type_combo, 0, Qt.AlignLeft | Qt.AlignTop
+        )
         root.addLayout(header)
 
         self.stack = QStackedWidget(self)
@@ -657,14 +682,23 @@ class _RuleRowBase(QFrame):
                     default_value = str(default or "").strip()
                     if not default_value and type_name == "give_task":
                         default_value = self._task_id
+                    if type_name == "start_next_quest":
+                        placeholder = "Выберите следующий квест проекта..."
+                    else:
+                        placeholder = "Квест проекта"
                     editor = QuestComboBox(
                         self._workspace,
                         page,
                         value=default_value,
-                        placeholder="Квест проекта",
+                        placeholder=placeholder,
                         current_value=(
                             self._task_id
                             if type_name == "give_task"
+                            else ""
+                        ),
+                        exclude_value=(
+                            self._task_id
+                            if type_name == "start_next_quest"
                             else ""
                         ),
                     )
@@ -700,7 +734,12 @@ class _RuleRowBase(QFrame):
             self._pages[type_name] = page
         self.stack.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
         header.addWidget(self.stack, 1)
-        header.addWidget(self.remove_button, 0)
+        self._header_stack_index = header.count() - 1
+        self._header_spacer_index = header.count()
+        header.addStretch(1)
+        header.addWidget(
+            self.remove_button, 0, Qt.AlignRight | Qt.AlignTop
+        )
 
         self.type_combo.currentIndexChanged.connect(self._on_type_changed)
         self.remove_button.clicked.connect(
@@ -729,8 +768,8 @@ class _RuleRowBase(QFrame):
         """Создаёт редактор поля нужного вида."""
         if kind == "link_role":
             combo = QComboBox(parent)
-            combo.addItem("Следующий основной квест", "main_next")
-            combo.addItem("Подквест-звено", "subquest")
+            combo.addItem("Продолжение магистрали", "main_next")
+            combo.addItem("Подквест / звено", "subquest")
             selected = str(default or self._default_link_role())
             index = combo.findData(selected)
             combo.setCurrentIndex(max(0, index))
@@ -778,6 +817,11 @@ class _RuleRowBase(QFrame):
             self.stack.setCurrentWidget(page)
         enabled = bool(self._field_specs.get(type_name))
         self.stack.setVisible(enabled)
+        stack_index = getattr(self, "_header_stack_index", -1)
+        spacer_index = getattr(self, "_header_spacer_index", -1)
+        if stack_index >= 0 and spacer_index >= 0:
+            self._header.setStretch(stack_index, 1 if enabled else 0)
+            self._header.setStretch(spacer_index, 0 if enabled else 1)
         self._refresh_dynamic_visibility()
 
     def _refresh_dynamic_visibility(self, *_args: Any) -> None:
@@ -987,27 +1031,38 @@ class ActionRuleRow(_RuleRowBase):
         self._apply_type()
 
     def _build_bridge_layout(self) -> None:
-        """Оставляет цель и чекбокс в верхней строке, поля связки — снизу."""
+        """Собирает ``start_next_quest`` в чистый вертикальный блок полей."""
         self._target_editor = self._editors[
             "start_next_quest.target_quest_id"
         ]
         self._bridge_check = self._editors[
             "start_next_quest.add_bridge_stage"
         ]
+        self._target_editor.setMinimumHeight(30)
         self._target_editor.setMinimumWidth(180)
-        self._target_editor.setMaximumWidth(320)
+        self._target_editor.setMaximumWidth(16777215)
+        self._target_editor.setSizePolicy(
+            QSizePolicy.Expanding, QSizePolicy.Fixed
+        )
         self._link_role_editor = self._editors.get(
             "start_next_quest.link_role"
         )
         if self._link_role_editor is not None:
-            self._link_role_editor.setMinimumWidth(170)
-            self._link_role_editor.setMaximumWidth(230)
-        self._bridge_check.setText("Этап-связка в КПК")
+            self._link_role_editor.setMinimumWidth(230)
+            self._link_role_editor.setMinimumHeight(30)
+            self._link_role_editor.setMaximumWidth(16777215)
+            self._link_role_editor.setSizeAdjustPolicy(
+                QComboBox.AdjustToContents
+            )
+        self._bridge_check.setText("Промежуточный этап-связка")
         self._bridge_check.setToolTip(
             "Добавить промежуточный этап-связку в КПК"
         )
         self._bridge_check.setSizePolicy(
-            QSizePolicy.Preferred, QSizePolicy.Fixed
+            QSizePolicy.Minimum, QSizePolicy.Fixed
+        )
+        self._bridge_check.setMinimumWidth(
+            self._bridge_check.sizeHint().width()
         )
         title_editor = self._editors.get("start_next_quest.bridge_title")
         if isinstance(title_editor, QLineEdit):
@@ -1016,11 +1071,54 @@ class ActionRuleRow(_RuleRowBase):
         if isinstance(descr_editor, QLineEdit):
             descr_editor.setPlaceholderText("Описание задачи в КПК")
 
-        panel = QFrame(self)
+        # Заменяем «плоскую» страницу полей на вертикальный блок.
+        old_page = self._pages["start_next_quest"]
+        stack_index = self.stack.indexOf(old_page)
+        new_page = QWidget(self)
+        new_page.setObjectName("startNextQuestPage")
+        old_layout = old_page.layout()
+        if old_layout is not None:
+            while old_layout.count():
+                item = old_layout.takeAt(0)
+                widget = item.widget()
+                if widget is not None:
+                    widget.setParent(new_page)
+
+        # Служебные подписи-обёртки больше не нужны и давали наложение.
+        for orphan_key in (
+            "start_next_quest.target_quest_id",
+            "start_next_quest.link_role",
+            "start_next_quest.add_bridge_stage",
+        ):
+            label = self._field_labels.pop(orphan_key, None)
+            if label is not None:
+                label.setParent(None)
+                label.deleteLater()
+
+        outer = QVBoxLayout(new_page)
+        outer.setContentsMargins(0, 4, 0, 0)
+        outer.setSpacing(6)
+
+        # Строка 1: цель перехода на всю доступную ширину.
+        outer.addWidget(self._target_editor)
+
+        # Строка 2: роль связи.
+        second_row = QHBoxLayout()
+        second_row.setSpacing(10)
+        if self._link_role_editor is not None:
+            second_row.addWidget(self._link_role_editor)
+        second_row.addStretch(1)
+        outer.addLayout(second_row)
+
+        # Строка 3: чекбокс этапа-связки отдельно, чтобы не обрезался.
+        outer.addWidget(self._bridge_check, 0, Qt.AlignLeft)
+
+        # Строки 3–5: поля этапа-связки друг под другом.
+        panel = QFrame(new_page)
         panel.setObjectName("bridgePanel")
         form = QFormLayout(panel)
-        form.setContentsMargins(9, 8, 9, 8)
-        form.setSpacing(7)
+        form.setContentsMargins(0, 2, 0, 0)
+        form.setSpacing(6)
         form.setFieldGrowthPolicy(QFormLayout.AllNonFixedFieldsGrow)
         for field_name in (
             "bridge_title",
@@ -1029,12 +1127,22 @@ class ActionRuleRow(_RuleRowBase):
         ):
             key = f"start_next_quest.{field_name}"
             label = self._field_labels.get(key)
+            if label is not None:
+                label.setSizePolicy(
+                    QSizePolicy.Preferred, QSizePolicy.Preferred
+                )
+                label.setMinimumWidth(label.sizeHint().width())
             editor = self._editors.get(key)
             if editor is not None:
                 form.addRow(label, editor)
         panel.setVisible(False)
+        outer.addWidget(panel)
         self._bridge_panel = panel
-        self._root.addWidget(panel)
+
+        self.stack.insertWidget(stack_index, new_page)
+        self.stack.removeWidget(old_page)
+        old_page.deleteLater()
+        self._pages["start_next_quest"] = new_page
 
     def _apply_type(self) -> None:
         super()._apply_type()

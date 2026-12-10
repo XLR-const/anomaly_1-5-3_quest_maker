@@ -829,6 +829,45 @@ class MainWindow(QMainWindow):
             self.is_dirty = True
             self.update_window_title()
 
+    @property
+    def is_dirty(self) -> bool:
+        """Есть ли несохранённые изменения текущего проекта."""
+        return bool(getattr(self, "_is_dirty", False))
+
+    @is_dirty.setter
+    def is_dirty(self, value: bool) -> None:
+        self._is_dirty = bool(value)
+
+    def _confirm_discard_unsaved(self) -> bool:
+        """Спрашивает, что делать с несохранёнными правками перед сменой.
+
+        Возвращает ``True``, если можно продолжать (сохранено или
+        пользователь отказался от правок), и ``False`` при отмене.
+        """
+        if not self.is_dirty:
+            return True
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Warning)
+        box.setWindowTitle("Несохранённые изменения")
+        box.setText(
+            "В текущем проекте есть несохранённые изменения.\n"
+            "Сохранить их перед продолжением?"
+        )
+        save_button = box.addButton("Сохранить", QMessageBox.AcceptRole)
+        discard_button = box.addButton(
+            "Не сохранять", QMessageBox.DestructiveRole
+        )
+        cancel_button = box.addButton("Отмена", QMessageBox.RejectRole)
+        box.setDefaultButton(save_button)
+        box.exec()
+        clicked = box.clickedButton()
+        if clicked is cancel_button or clicked is None:
+            return False
+        if clicked is save_button:
+            return bool(self.save_project())
+        self.is_dirty = False
+        return True
+
     # ------------------------------------------------------------------
     # Вид
     # ------------------------------------------------------------------
@@ -882,17 +921,9 @@ class MainWindow(QMainWindow):
 
     def close_project_to_welcome(self) -> bool:
         """Возвращает на стартовый экран, спрашивая о несохранённых правках."""
-        if self.is_dirty and self.isVisible():
-            answer = QMessageBox.question(
-                self,
-                "Несохранённые изменения",
-                "Закрыть проект без сохранения изменений?",
-                QMessageBox.Yes | QMessageBox.No,
-                QMessageBox.No,
-            )
-            if answer != QMessageBox.Yes:
-                return False
-            self.is_dirty = False
+        if not self._confirm_discard_unsaved():
+            return False
+        self.is_dirty = False
         self.welcome_screen.refresh_recent_projects()
         self.screen_stack.setCurrentIndex(0)
         self.update_window_title()
@@ -901,6 +932,8 @@ class MainWindow(QMainWindow):
 
     def create_project_from_welcome(self) -> None:
         """Спрашивает имя проекта и открывает чистую рабочую зону."""
+        if not self._confirm_discard_unsaved():
+            return
         name, accepted = QInputDialog.getText(
             self,
             "Новый проект",
@@ -926,6 +959,8 @@ class MainWindow(QMainWindow):
 
     def new_project(self) -> None:
         """Создаёт новую рабочую зону с одним стартовым квестом."""
+        if not self._confirm_discard_unsaved():
+            return
         self._start_new_project()
 
     def open_recent_project(self, path: str) -> bool:
@@ -996,6 +1031,9 @@ class MainWindow(QMainWindow):
 
     def open_project_from(self, path: str) -> bool:
         """Загружает рабочую зону из JSON и перестраивает окно."""
+        if not self._confirm_discard_unsaved():
+            return False
+
         def load(advance) -> None:
             advance(15, "Чтение JSON проекта...")
             workspace = load_workspace_json(path)
@@ -1028,18 +1066,34 @@ class MainWindow(QMainWindow):
 
     def _on_import_py(self, path: str | Path) -> bool:
         """Импортирует ``.py`` в рабочую зону и перестраивает живые формы."""
-        try:
+        if not self._confirm_discard_unsaved():
+            return False
+
+        def load(advance) -> None:
+            advance(15, "Чтение и разбор .py-файла...")
             workspace = import_python_script(path)
+            advance(45, "Пересборка вкладок и панелей...")
+            self.set_workspace(workspace)
+            advance(75, "Отрисовка карты сюжета...")
+            self.story_page.refresh()
+            self.refresh_code()
+            advance(100, "Готово")
+
+        try:
+            self.run_with_busy_overlay("Импорт проекта из .py...", load)
         except Exception as exc:  # noqa: BLE001
             QMessageBox.critical(self, "Импорт", str(exc))
             return False
-        self.set_workspace(workspace)
         self.current_project_path = None
         self.is_dirty = True
         self.ensure_workspace_active()
         self.update_window_title()
         self.statusBar().showMessage(f"Импортирован скрипт: {path}", 5000)
         return True
+
+    def import_py_project(self, path: str | Path) -> bool:
+        """Публичный алиас импорта ``.py`` (с оверлеем и проверкой правок)."""
+        return self._on_import_py(path)
 
     def import_script_dialog(self) -> None:
         """Импортирует готовый Python-скрипт в рабочую зону."""

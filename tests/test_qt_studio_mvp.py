@@ -1127,6 +1127,177 @@ class QtStudioWindowTests(unittest.TestCase):
         self.assertEqual(stage.dialogs, [])
 
 
+    def test_palette_combo_keeps_cursor_during_manual_typing(self) -> None:
+        """Ручной набор не должен инвертироваться сбросом курсора в 0."""
+        from PySide6.QtTest import QTest
+
+        from qt_studio.ui.widgets.rule_rows import (
+            PaletteComboBox,
+            QuestComboBox,
+        )
+
+        workspace = make_default_workspace("cursor_mod")
+        workspace.add_to_palette("npcs", "esc_2_12_stalker_wolf", "Волк")
+        combos = (
+            PaletteComboBox("npcs", workspace),
+            QuestComboBox(workspace),
+        )
+        for combo in combos:
+            try:
+                combo.resize(260, 30)
+                combo.show()
+                self.app.processEvents()
+                editor = combo.lineEdit()
+                self.assertIsNotNone(editor)
+                editor.setFocus()
+                editor.clear()
+                editor.setCursorPosition(0)
+                QTest.keyClicks(editor, "abc")
+                self.app.processEvents()
+                self.assertEqual(editor.text(), "abc")
+                self.assertEqual(editor.cursorPosition(), 3)
+            finally:
+                combo.hide()
+                combo.deleteLater()
+
+    def test_start_next_quest_lists_other_quests_and_has_two_rows(self) -> None:
+        """Список целей исключает текущий квест; виджеты не накладываются."""
+        from PySide6.QtCore import QPoint
+        from PySide6.QtWidgets import QCheckBox, QComboBox, QLabel, QLineEdit
+
+        from qt_studio.ui.widgets.rule_rows import ActionRuleRow, QuestComboBox
+
+        workspace = make_default_workspace("next_quest_mod")
+        first = workspace.quests[0]
+        first.id = "quest_a"
+        first.title_ru = "Первый квест"
+        second = workspace.add_quest("Второй квест")
+        second.id = "quest_b"
+
+        row = ActionRuleRow(workspace=workspace, task_id="quest_a")
+        try:
+            row.set_data({"type": "start_next_quest"})
+            row.resize(900, 200)
+            row.show()
+            self.app.processEvents()
+
+            editor = row._editors["start_next_quest.target_quest_id"]
+            self.assertIsInstance(editor, QuestComboBox)
+            self.assertIn(
+                "Выберите следующий квест проекта...",
+                editor.lineEdit().placeholderText(),
+            )
+            labels = [
+                editor.itemText(index) for index in range(editor.count())
+            ]
+            values = [
+                editor.itemData(index) for index in range(editor.count())
+            ]
+            self.assertIn("Второй квест — quest_b", labels)
+            self.assertNotIn("quest_a", values)
+
+            target_pos = editor.mapTo(row, QPoint(0, 0))
+            remove_pos = row.remove_button.mapTo(row, QPoint(0, 0))
+            self.assertLessEqual(
+                target_pos.x() + editor.width(), remove_pos.x()
+            )
+
+            role = row._editors["start_next_quest.link_role"]
+            role_pos = role.mapTo(row, QPoint(0, 0))
+            check_pos = row._bridge_check.mapTo(row, QPoint(0, 0))
+            self.assertGreater(role_pos.y(), target_pos.y())
+            self.assertGreater(check_pos.y(), role_pos.y())
+            self.assertGreaterEqual(role.width(), 220)
+            self.assertEqual(
+                row._bridge_check.text(),
+                "Промежуточный этап-связка",
+            )
+            self.assertGreaterEqual(
+                row._bridge_check.width(),
+                row._bridge_check.sizeHint().width(),
+            )
+
+            page = row._pages["start_next_quest"]
+            page_widgets = []
+            for widget_type in (QComboBox, QCheckBox, QLabel, QLineEdit):
+                for widget in page.findChildren(widget_type):
+                    if not widget.isVisible():
+                        continue
+                    if isinstance(widget, QLineEdit) and isinstance(
+                        widget.parentWidget(), QComboBox
+                    ):
+                        continue  # внутренний редактор самого комбобокса
+                    point = widget.mapTo(page, QPoint(0, 0))
+                    page_widgets.append(
+                        (
+                            point.x(),
+                            point.y(),
+                            widget.width(),
+                            widget.height(),
+                        )
+                    )
+            for index, first_rect in enumerate(page_widgets):
+                for second_rect in page_widgets[index + 1:]:
+                    overlaps = (
+                        first_rect[0] < second_rect[0] + second_rect[2]
+                        and second_rect[0] < first_rect[0] + first_rect[2]
+                        and first_rect[1] < second_rect[1] + second_rect[3]
+                        and second_rect[1] < first_rect[1] + first_rect[3]
+                    )
+                    self.assertFalse(overlaps, (first_rect, second_rect))
+
+            row.set_data({"type": "complete_task"})
+            self.app.processEvents()
+            type_pos = row.type_combo.mapTo(row, QPoint(0, 0))
+            self.assertLessEqual(type_pos.x(), 24)
+        finally:
+            row.hide()
+            row.deleteLater()
+
+    def test_import_py_uses_overlay_and_dirty_switch_warns(self) -> None:
+        """Импорт .py идёт под BusyOverlay, смена проекта спрашивает правки."""
+        from unittest.mock import patch
+
+        from qt_studio.ui.app import MainWindow
+
+        window = MainWindow()
+        try:
+            workspace = make_default_workspace("import_busy_mod")
+            overlay = window._busy_overlay
+            with patch(
+                "qt_studio.ui.app.import_python_script",
+                return_value=workspace,
+            ), patch.object(overlay, "start") as start_mock, patch.object(
+                overlay, "advance"
+            ) as advance_mock, patch.object(
+                overlay, "stop"
+            ) as stop_mock:
+                self.assertTrue(window.import_py_project("fake.py"))
+                start_mock.assert_called_once()
+                self.assertEqual(
+                    [call.args[0] for call in advance_mock.call_args_list],
+                    [15, 45, 75, 100],
+                )
+                stop_mock.assert_called_once()
+
+            window.is_dirty = True
+            with patch.object(
+                window, "_confirm_discard_unsaved", return_value=False
+            ) as confirm:
+                self.assertFalse(window.open_project_from("ignored.json"))
+                confirm.assert_called_once()
+
+            with patch.object(
+                window, "_confirm_discard_unsaved", return_value=False
+            ) as confirm:
+                window.new_project()
+                confirm.assert_called_once()
+            self.assertEqual(window.screen_stack.currentIndex(), 1)
+        finally:
+            window.is_dirty = False
+            window.close()
+
+
 class RightPanelAndPersistenceTests(unittest.TestCase):
     """Поиск по БД, палитра, инфопоршни, JSON и сборка gamedata."""
 
