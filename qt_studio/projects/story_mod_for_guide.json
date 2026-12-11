@@ -1,0 +1,444 @@
+{
+  "version": 1,
+  "workspace_name": "story_mod_for_guide",
+  "palette": {
+    "smarts": [
+      {
+        "id": "esc_smart_terrain_2_12",
+        "label": "Деревня новичков"
+      },
+      {
+        "id": "esc_smart_terrain_7_11",
+        "label": "АТП"
+      }
+    ],
+    "npcs": [
+      {
+        "id": "esc_2_12_stalker_wolf",
+        "label": "Волк"
+      },
+      {
+        "id": "esc_2_12_stalker_fanat",
+        "label": "Фанат"
+      },
+      {
+        "id": "custom_wolf_liaison",
+        "label": "★ Связной Волк"
+      },
+      {
+        "id": "custom_fanat_liaison",
+        "label": "★ Связной Фанат"
+      }
+    ],
+    "squads": [
+      {
+        "id": "stalker_sim_squad_advanced",
+        "label": "sim_default_stalker_0, sim_default_stalker_1, sim_default_stalker_2"
+      },
+      {
+        "id": "bandit_sim_squad_advanced",
+        "label": "sim_default_bandit_0, sim_default_bandit_1, sim_default_bandit_2, sim_default_bandit_3"
+      },
+      {
+        "id": "custom_loners_help",
+        "label": "★ custom_loners_help"
+      },
+      {
+        "id": "custom_atp_bandits",
+        "label": "★ custom_atp_bandits"
+      }
+    ],
+    "items": [
+      {
+        "id": "bandage",
+        "label": "Бинт"
+      },
+      {
+        "id": "medkit",
+        "label": "Аптечка первой помощи"
+      },
+      {
+        "id": "grenade_f1",
+        "label": "Граната Ф-1"
+      },
+      {
+        "id": "zat_b40_sarge_pda",
+        "label": "КПК лидера отряда"
+      },
+      {
+        "id": "wpn_rpg7",
+        "label": "РПГ-7"
+      }
+    ]
+  },
+  "info_portions": [
+    "loner_wolf_taken",
+    "loner_wolf_done",
+    "wolf_supplies_reported",
+    "loner_fanat_taken",
+    "loner_fanat_done",
+    "fanat_supplies_reported",
+    "atp_bandits_dead"
+  ],
+  "custom_npcs": [
+    {
+      "id": "custom_wolf_liaison",
+      "name_ru": "Связной Волк",
+      "name_en": "Связной Волк",
+      "faction": "stalker",
+      "template_npc_id": "esc_2_12_stalker_wolf",
+      "spawn_smart": "esc_smart_terrain_2_12",
+      "immortal": true,
+      "supplies": [],
+      "story_id": "custom_wolf_liaison"
+    },
+    {
+      "id": "custom_fanat_liaison",
+      "name_ru": "Связной Фанат",
+      "name_en": "Связной Фанат",
+      "faction": "stalker",
+      "template_npc_id": "esc_2_12_stalker_fanat",
+      "spawn_smart": "esc_smart_terrain_2_12",
+      "immortal": true,
+      "supplies": [],
+      "story_id": "custom_fanat_liaison"
+    }
+  ],
+  "custom_squads": [
+    {
+      "id": "custom_loners_help",
+      "faction": "stalker",
+      "template_squad_id": "stalker_sim_squad_advanced",
+      "target_smart": "esc_smart_terrain_7_11",
+      "npc_in_squad": [
+        3,
+        3
+      ],
+      "death_infos": [],
+      "story_id": "custom_loners_help"
+    },
+    {
+      "id": "custom_atp_bandits",
+      "faction": "bandit",
+      "template_squad_id": "bandit_sim_squad_advanced",
+      "target_smart": "esc_smart_terrain_7_11",
+      "npc_in_squad": [
+        4,
+        4
+      ],
+      "death_infos": [
+        "atp_bandits_dead"
+      ],
+      "story_id": "custom_atp_bandits"
+    }
+  ],
+  "vanilla_root": "",
+  "active_quest_index": 0,
+  "active_step_index": 2,
+  "quests": [
+    {
+      "id": "starter_quest",
+      "title_ru": "Снабжение Волка",
+      "title_en": "",
+      "descr_ru": "Стартовый рабочий квест Qt Studio.",
+      "descr_en": "",
+      "giver_npc": "custom_wolf_liaison",
+      "reward_money": 0,
+      "reward_item": "",
+      "reward_item_count": 1,
+      "is_storyline": true,
+      "requires_warfare": false,
+      "take_dialog": {
+        "id": "starter_quest_take",
+        "npc_id": "custom_wolf_liaison",
+        "preconditions": [],
+        "phrases": [
+          {
+            "id": "p0",
+            "speaker": "actor",
+            "text_ru": "Связной Волка, нужна помощь?",
+            "text_en": "",
+            "conditions": [],
+            "actions": [],
+            "children": [
+              {
+                "id": "p1",
+                "speaker": "npc",
+                "text_ru": "Нужны бинт и аптечка",
+                "text_en": "",
+                "conditions": [],
+                "actions": [],
+                "children": [
+                  {
+                    "id": "p2",
+                    "speaker": "actor",
+                    "text_ru": "Да, берусь",
+                    "text_en": "",
+                    "conditions": [],
+                    "actions": [
+                      {
+                        "type": "give_task",
+                        "task_id": ""
+                      }
+                    ],
+                    "children": []
+                  },
+                  {
+                    "id": "p3",
+                    "speaker": "actor",
+                    "text_ru": "Жду",
+                    "text_en": "",
+                    "conditions": [],
+                    "actions": [],
+                    "children": []
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "mode": "repeatable",
+        "max_completions": 0,
+        "task_title_ru": "",
+        "task_descr_ru": "",
+        "task_target_alias": ""
+      },
+      "stages": [
+        {
+          "id": "s1",
+          "title_ru": "Принести бинт и аптечку",
+          "title_en": "",
+          "descr_ru": "Разберитесь с поручением квестодателя.",
+          "descr_en": "",
+          "target_alias": "custom_wolf_liaison",
+          "target_squad_id": "",
+          "start_actions": [],
+          "dialogs": [
+            {
+              "id": "starter_quest_turnin",
+              "npc_id": "custom_wolf_liaison",
+              "preconditions": [],
+              "phrases": [
+                {
+                  "id": "p0",
+                  "speaker": "actor",
+                  "text_ru": "Держи принес тебе аптечку и бинт",
+                  "text_en": "",
+                  "conditions": [
+                    {
+                      "type": "has_item",
+                      "item_alias": "medkit",
+                      "count": 1
+                    },
+                    {
+                      "type": "has_item",
+                      "item_alias": "bandage",
+                      "count": 1
+                    }
+                  ],
+                  "actions": [],
+                  "children": [
+                    {
+                      "id": "p1",
+                      "speaker": "npc",
+                      "text_ru": "Хорошая работа, сталкер. Теперь помоги моему товарищу связному Фанату",
+                      "text_en": "",
+                      "conditions": [],
+                      "actions": [
+                        {
+                          "type": "remove_item",
+                          "item_alias": "medkit",
+                          "count": 1
+                        },
+                        {
+                          "type": "remove_item",
+                          "item_alias": "bandage",
+                          "count": 1
+                        },
+                        {
+                          "type": "give_money",
+                          "amount": 5000
+                        },
+                        {
+                          "type": "give_info",
+                          "info": "wolf_supplies_reported"
+                        },
+                        {
+                          "type": "complete_task"
+                        },
+                        {
+                          "type": "start_next_quest",
+                          "target_quest_id": "dolg_pered_derevney",
+                          "link_role": "main_next",
+                          "add_bridge_stage": true,
+                          "bridge_title": "Найти связного Фаната",
+                          "bridge_descr": "Фанат ждёт в деревне новичков",
+                          "bridge_target_alias": "custom_fanat_liaison"
+                        }
+                      ],
+                      "children": []
+                    }
+                  ]
+                }
+              ],
+              "mode": "repeatable",
+              "max_completions": 0,
+              "task_title_ru": "",
+              "task_descr_ru": "",
+              "task_target_alias": ""
+            }
+          ],
+          "transition_conditions": [],
+          "fail_conditions": [],
+          "descr_variants": [],
+          "target_variants": [],
+          "warfare_capture": null,
+          "msg_complete_ru": "",
+          "msg_complete_en": ""
+        }
+      ],
+      "on_init_actions": [],
+      "on_complete_actions": [],
+      "on_fail_actions": [],
+      "taken_info": "",
+      "complete_info": "starter_quest_done",
+      "available_info": "",
+      "done_info": "",
+      "cleanup_infos": [],
+      "extra_condlists": []
+    },
+    {
+      "id": "dolg_pered_derevney",
+      "title_ru": "Долг перед деревней",
+      "title_en": "",
+      "descr_ru": "Стартовый рабочий квест Qt Studio.",
+      "descr_en": "",
+      "giver_npc": "",
+      "reward_money": 0,
+      "reward_item": "",
+      "reward_item_count": 1,
+      "is_storyline": true,
+      "requires_warfare": false,
+      "take_dialog": {
+        "id": "dolg_pered_derevney_take",
+        "npc_id": "",
+        "preconditions": [],
+        "phrases": [
+          {
+            "id": "p0",
+            "speaker": "actor",
+            "text_ru": "Есть работёнка для сталкера?",
+            "text_en": "",
+            "conditions": [],
+            "actions": [],
+            "children": [
+              {
+                "id": "p1",
+                "speaker": "npc",
+                "text_ru": "Есть. Возьмёшься?",
+                "text_en": "",
+                "conditions": [],
+                "actions": [],
+                "children": [
+                  {
+                    "id": "p2",
+                    "speaker": "actor",
+                    "text_ru": "Да",
+                    "text_en": "",
+                    "conditions": [],
+                    "actions": [
+                      {
+                        "type": "give_task"
+                      }
+                    ],
+                    "children": []
+                  },
+                  {
+                    "id": "p3",
+                    "speaker": "actor",
+                    "text_ru": "Нет",
+                    "text_en": "",
+                    "conditions": [],
+                    "actions": [],
+                    "children": []
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "mode": "repeatable",
+        "max_completions": 0,
+        "task_title_ru": "",
+        "task_descr_ru": "",
+        "task_target_alias": ""
+      },
+      "stages": [
+        {
+          "id": "s1",
+          "title_ru": "Выполнить поручение",
+          "title_en": "",
+          "descr_ru": "Разберитесь с поручением квестодателя.",
+          "descr_en": "",
+          "target_alias": "",
+          "target_squad_id": "",
+          "start_actions": [],
+          "dialogs": [
+            {
+              "id": "dolg_pered_derevney_turnin",
+              "npc_id": "",
+              "preconditions": [],
+              "phrases": [
+                {
+                  "id": "p0",
+                  "speaker": "actor",
+                  "text_ru": "Задание выполнено. Что дальше?",
+                  "text_en": "",
+                  "conditions": [],
+                  "actions": [],
+                  "children": [
+                    {
+                      "id": "p1",
+                      "speaker": "npc",
+                      "text_ru": "Хорошая работа, сталкер.",
+                      "text_en": "",
+                      "conditions": [],
+                      "actions": [
+                        {
+                          "type": "complete_task"
+                        }
+                      ],
+                      "children": []
+                    }
+                  ]
+                }
+              ],
+              "mode": "repeatable",
+              "max_completions": 0,
+              "task_title_ru": "",
+              "task_descr_ru": "",
+              "task_target_alias": ""
+            }
+          ],
+          "transition_conditions": [],
+          "fail_conditions": [],
+          "descr_variants": [],
+          "target_variants": [],
+          "warfare_capture": null,
+          "msg_complete_ru": "",
+          "msg_complete_en": ""
+        }
+      ],
+      "on_init_actions": [],
+      "on_complete_actions": [],
+      "on_fail_actions": [],
+      "taken_info": "",
+      "complete_info": "",
+      "available_info": "",
+      "done_info": "",
+      "cleanup_infos": [],
+      "extra_condlists": []
+    }
+  ],
+  "free_dialogs": []
+}

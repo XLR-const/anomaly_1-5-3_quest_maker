@@ -22,3 +22,4 @@ logs/
 
 qt_studio/projects/*.json
 !qt_studio/projects/.gitkeep
+!qt_studio/projects/story_mod_for_guide.json

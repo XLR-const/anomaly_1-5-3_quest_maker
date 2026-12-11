@@ -11,6 +11,7 @@ import re
 from typing import Any
 
 from PySide6.QtCore import QEvent, QSignalBlocker, Qt, QTimer, Signal
+from PySide6.QtGui import QStandardItem, QStandardItemModel
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -36,6 +37,8 @@ ALL_TARGET_CATEGORIES = ("smarts", "npcs", "squads")
 
 _PALETTE_ENTRIES_ATTR = "_qt_studio_palette_entries"
 _QUEST_ENTRIES_ATTR = "_qt_studio_quest_entries"
+_PALETTE_MODELS_ATTR = "_qt_studio_palette_models"
+_QUEST_MODELS_ATTR = "_qt_studio_quest_models"
 
 
 def _entry_cache(workspace: WorkspaceProject | None, attr: str) -> dict:
@@ -62,6 +65,45 @@ def _invalidate_entry_cache(
         setattr(workspace, attr, {})
     except Exception:  # noqa: BLE001
         pass
+    model_attr = (
+        _PALETTE_MODELS_ATTR
+        if attr == _PALETTE_ENTRIES_ATTR
+        else _QUEST_MODELS_ATTR
+    )
+    try:
+        setattr(workspace, model_attr, {})
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _combo_model_cache(
+    workspace: WorkspaceProject | None, attr: str
+) -> dict:
+    """Кэш готовых ``QStandardItemModel`` живёт на рабочей зоне."""
+    if workspace is None:
+        return {}
+    cache = getattr(workspace, attr, None)
+    if not isinstance(cache, dict):
+        cache = {}
+        try:
+            setattr(workspace, attr, cache)
+        except Exception:  # noqa: BLE001
+            return {}
+    return cache
+
+
+def _build_combo_model(
+    entries: list[tuple[str, str, str]]
+) -> QStandardItemModel:
+    """Собирает модель один раз; дальше её делят все строки правил."""
+    model = QStandardItemModel()
+    for text, item_id, tooltip in entries:
+        item = QStandardItem(text)
+        item.setData(item_id, Qt.UserRole)
+        item.setData(tooltip, Qt.ToolTipRole)
+        item.setEditable(False)
+        model.appendRow(item)
+    return model
 
 
 def _palette_sources(category: str) -> tuple[str, ...]:
@@ -202,10 +244,14 @@ class PaletteComboBox(QComboBox):
         parent: QWidget | None = None,
         value: str = "",
         placeholder: str = "",
+        defer_population: bool = False,
     ) -> None:
         super().__init__(parent)
         self._category = str(category or "")
         self._workspace = workspace
+        self.setObjectName("paletteCombo")
+        self._items_ready = False
+        self._defer_population = bool(defer_population)
         self.setEditable(True)
         self.setInsertPolicy(QComboBox.NoInsert)
         self.setMinimumContentsLength(8)
@@ -226,10 +272,22 @@ class PaletteComboBox(QComboBox):
         self._popup_pending = False
         self.currentTextChanged.connect(self._sync_tooltip)
         self.activated.connect(lambda *_: _show_text_start(self))
+        if self._defer_population:
+            self._pending_value = str(value or "").strip()
+        else:
+            self.refresh_items(keep_value=value, initial=True)
+
+    def _ensure_items(self) -> None:
+        """Заполняет список при первом обращении, а не при создании строки."""
+        if self._items_ready:
+            return
+        self._items_ready = True
+        value = getattr(self, "_pending_value", "")
         self.refresh_items(keep_value=value, initial=True)
 
     def showPopup(self) -> None:  # noqa: N802 (Qt API)
         """Открывает широкое меню, не обрезая читаемые названия."""
+        self._ensure_items()
         _ensure_combo_completer(self)
         self.view().setMinimumWidth(
             min(max(self.width(), 540), 680)
@@ -238,6 +296,7 @@ class PaletteComboBox(QComboBox):
 
     def focusInEvent(self, event) -> None:  # noqa: N802 (Qt API)
         """Лениво создаёт completer только при первом фокусе."""
+        self._ensure_items()
         _ensure_combo_completer(self)
         super().focusInEvent(event)
 
@@ -286,6 +345,7 @@ class PaletteComboBox(QComboBox):
     def mousePressEvent(self, event) -> None:  # noqa: N802 (Qt API)
         """Раскрывает список по левому клику в любом месте комбобокса."""
         if event.button() == Qt.LeftButton:
+            self._ensure_items()
             _ensure_combo_completer(self)
             self._schedule_popup()
             if self.lineEdit() is not None:
@@ -308,6 +368,18 @@ class PaletteComboBox(QComboBox):
             return []
         return _palette_entries(self._workspace, self._category)
 
+    def _combo_model(self) -> QStandardItemModel:
+        """Готовая модель категории: строки лишь подключают её за O(1)."""
+        if self._workspace is None:
+            return _build_combo_model([])
+        cache = _combo_model_cache(self._workspace, _PALETTE_MODELS_ATTR)
+        key = self._category or ""
+        model = cache.get(key)
+        if model is None:
+            model = _build_combo_model(self._entries())
+            cache[key] = model
+        return model
+
     def refresh_items(
         self,
         keep_value: str | None = None,
@@ -328,14 +400,15 @@ class PaletteComboBox(QComboBox):
             )
         else:
             target = str(keep_value or "").strip()
+        model = self._combo_model()
         blocker = QSignalBlocker(self)
         try:
-            self.clear()
-            for text, item_id, tooltip in self._entries():
-                self.addItem(text, item_id)
-                self.setItemData(
-                    self.count() - 1, tooltip, Qt.ToolTipRole
-                )
+            if getattr(self, "_attached_model", None) is not model:
+                self.setModel(model)
+                self._attached_model = model
+                completer = getattr(self, "_completer", None)
+                if completer is not None:
+                    completer.setModel(model)
             index = self.findData(target) if target else -1
             if index >= 0:
                 self.setCurrentIndex(index)
@@ -343,6 +416,7 @@ class PaletteComboBox(QComboBox):
                 self.setCurrentIndex(-1)
                 self.setEditText(target)
             self._sync_tooltip()
+            self._items_ready = True
         finally:
             del blocker
 
@@ -362,10 +436,14 @@ class PaletteComboBox(QComboBox):
         """Подключает новую рабочую зону и перечитывает палитру."""
         _invalidate_entry_cache(self._workspace, _PALETTE_ENTRIES_ATTR)
         self._workspace = workspace
-        self.refresh_items(force=True)
+        if self._items_ready:
+            self.refresh_items(force=True)
+        else:
+            self._pending_value = ""
 
     def set_value(self, value: str) -> None:
         """Выбирает элемент по ID или вводит значение вручную."""
+        self._ensure_items()
         target = str(value or "").strip()
         index = self.findData(target) if target else -1
         if index >= 0:
@@ -391,11 +469,15 @@ class QuestComboBox(QComboBox):
         placeholder: str = "",
         current_value: str = "",
         exclude_value: str = "",
+        defer_population: bool = False,
     ) -> None:
         super().__init__(parent)
         self._workspace = workspace
         self._current_value = str(current_value or "").strip()
         self._exclude_value = str(exclude_value or "").strip()
+        self.setObjectName("questCombo")
+        self._items_ready = False
+        self._defer_population = bool(defer_population)
         self.setEditable(True)
         self.setInsertPolicy(QComboBox.NoInsert)
         self.setMinimumContentsLength(8)
@@ -408,10 +490,22 @@ class QuestComboBox(QComboBox):
         self._completer: QCompleter | None = None
         self.currentTextChanged.connect(self._sync_tooltip)
         self.activated.connect(lambda *_: _show_text_start(self))
+        if self._defer_population:
+            self._pending_value = str(value or "").strip()
+        else:
+            self.refresh_items(keep_value=value, initial=True)
+
+    def _ensure_items(self) -> None:
+        """Заполняет список при первом обращении, а не при создании строки."""
+        if self._items_ready:
+            return
+        self._items_ready = True
+        value = getattr(self, "_pending_value", "")
         self.refresh_items(keep_value=value, initial=True)
 
     def showPopup(self) -> None:  # noqa: N802 (Qt API)
         """Открывает широкое меню, не обрезая названия квестов."""
+        self._ensure_items()
         _ensure_combo_completer(self)
         self.view().setMinimumWidth(
             min(max(self.width(), 540), 680)
@@ -420,6 +514,7 @@ class QuestComboBox(QComboBox):
 
     def focusInEvent(self, event) -> None:  # noqa: N802 (Qt API)
         """Лениво создаёт completer только при первом фокусе."""
+        self._ensure_items()
         _ensure_combo_completer(self)
         super().focusInEvent(event)
 
@@ -464,6 +559,18 @@ class QuestComboBox(QComboBox):
             seen.add(quest_id)
         return entries
 
+    def _combo_model(self) -> QStandardItemModel:
+        """Готовая модель квестов: строки лишь подключают её за O(1)."""
+        key = (self._current_value, self._exclude_value)
+        if self._workspace is None:
+            return _build_combo_model([])
+        cache = _combo_model_cache(self._workspace, _QUEST_MODELS_ATTR)
+        model = cache.get(key)
+        if model is None:
+            model = _build_combo_model(self._entries())
+            cache[key] = model
+        return model
+
     def refresh_items(
         self,
         keep_value: str | None = None,
@@ -484,14 +591,15 @@ class QuestComboBox(QComboBox):
             )
         else:
             target = str(keep_value or "").strip()
+        model = self._combo_model()
         blocker = QSignalBlocker(self)
         try:
-            self.clear()
-            for text, quest_id, tooltip in self._entries():
-                self.addItem(text, quest_id)
-                self.setItemData(
-                    self.count() - 1, tooltip, Qt.ToolTipRole
-                )
+            if getattr(self, "_attached_model", None) is not model:
+                self.setModel(model)
+                self._attached_model = model
+                completer = getattr(self, "_completer", None)
+                if completer is not None:
+                    completer.setModel(model)
             index = self.findData(target) if target else -1
             if index >= 0:
                 self.setCurrentIndex(index)
@@ -501,6 +609,7 @@ class QuestComboBox(QComboBox):
                 self.setCurrentIndex(-1)
                 self.setEditText(target)
             self._sync_tooltip()
+            self._items_ready = True
         finally:
             del blocker
 
@@ -520,10 +629,14 @@ class QuestComboBox(QComboBox):
         """Подключает новую рабочую зону и перечитывает квесты."""
         _invalidate_entry_cache(self._workspace, _QUEST_ENTRIES_ATTR)
         self._workspace = workspace
-        self.refresh_items(force=True)
+        if self._items_ready:
+            self.refresh_items(force=True)
+        else:
+            self._pending_value = ""
 
     def set_value(self, value: str) -> None:
         """Выбирает квест по ID или вводит значение вручную."""
+        self._ensure_items()
         target = str(value or "").strip()
         if not target and self._current_value:
             target = self._current_value
@@ -786,6 +899,7 @@ class _RuleRowBase(QFrame):
                             if type_name == "start_next_quest"
                             else ""
                         ),
+                        defer_population=True,
                     )
                 elif completion and kind == "text":
                     if len(completion) > 1:
@@ -802,6 +916,7 @@ class _RuleRowBase(QFrame):
                         page,
                         value=str(default),
                         placeholder=caption,
+                        defer_population=True,
                     )
                 else:
                     editor = self._make_editor(kind, default, page)
@@ -900,6 +1015,7 @@ class _RuleRowBase(QFrame):
         page = self._pages.get(type_name)
         if page is not None:
             self.stack.setCurrentWidget(page)
+            self._ensure_page_items(page)
         enabled = bool(self._field_specs.get(type_name))
         self.stack.setVisible(enabled)
         stack_index = getattr(self, "_header_stack_index", -1)
@@ -908,6 +1024,13 @@ class _RuleRowBase(QFrame):
             self._header.setStretch(stack_index, 1 if enabled else 0)
             self._header.setStretch(spacer_index, 0 if enabled else 1)
         self._refresh_dynamic_visibility()
+
+    def _ensure_page_items(self, page: QWidget) -> None:
+        """Лениво заполняет комбобоксы только видимой страницы типа."""
+        for combo in page.findChildren(QComboBox):
+            ensure = getattr(combo, "_ensure_items", None)
+            if ensure is not None:
+                ensure()
 
     def _refresh_dynamic_visibility(self, *_args: Any) -> None:
         """Скрывает поля связки, пока чекбокс промежуточного этапа выключен."""
@@ -956,7 +1079,8 @@ class _RuleRowBase(QFrame):
             )
         for editor in self._editors.values():
             if isinstance(editor, (PaletteComboBox, QuestComboBox)):
-                editor.refresh_items(force=False)
+                if getattr(editor, "_items_ready", True):
+                    editor.refresh_items(force=False)
 
     def _connect_editors(self) -> None:
         """Подключает сигналы всех редакторов к changed."""
@@ -1036,31 +1160,30 @@ class _RuleRowBase(QFrame):
     def set_data(self, data: dict[str, Any]) -> None:
         """Загружает словарь правила без генерации сигналов."""
         self._loading = True
-        type_name = str(data.get("type") or self.current_type())
-        index = self.type_combo.findData(type_name)
-        if index < 0:
-            self.type_combo.addItem(f"Тип: {type_name}", type_name)
+        try:
+            type_name = str(data.get("type") or self.current_type())
             index = self.type_combo.findData(type_name)
-        self.type_combo.setCurrentIndex(max(0, index))
-        known = {"type"}
-        for _label, candidate in self._types:
-            for field_name, _caption, kind, default in self._field_specs.get(
-                candidate, []
+            if index < 0:
+                self.type_combo.addItem(f"Тип: {type_name}", type_name)
+                index = self.type_combo.findData(type_name)
+            self.type_combo.setCurrentIndex(max(0, index))
+            known = {"type"}
+            for _label, candidate in self._types:
+                for field_name, _caption, _kind, _default in (
+                    self._field_specs.get(candidate, [])
+                ):
+                    known.add(field_name)
+            for field_name, _caption, _kind, default in self._field_specs.get(
+                type_name, []
             ):
-                known.add(field_name)
-                self._set_field(
-                    f"{candidate}.{field_name}", default
-                )
-        for field_name, _caption, _kind, _default in self._field_specs.get(
-            type_name, []
-        ):
-            if field_name in data:
-                self._set_field(f"{type_name}.{field_name}", data[field_name])
-        self._extra_data = {
-            key: value for key, value in data.items() if key not in known
-        }
-        self._apply_type()
-        self._loading = False
+                value = data.get(field_name, default)
+                self._set_field(f"{type_name}.{field_name}", value)
+            self._extra_data = {
+                key: value for key, value in data.items() if key not in known
+            }
+            self._apply_type()
+        finally:
+            self._loading = False
 
     def data(self) -> dict[str, Any]:
         """Возвращает словарь правила для компилятора."""
@@ -1366,12 +1489,25 @@ class _RuleListBase(QWidget):
             self.changed.emit()
 
     def set_items(self, items: list[dict[str, Any]]) -> None:
-        """Полностью заменяет правила без лишних сигналов."""
+        """Обновляет правила, переиспользуя уже созданные строки."""
         self._loading = True
-        self._clear_rows()
-        for item in items or []:
-            self.add_row(item, emit=False)
-        self._loading = False
+        try:
+            wanted = list(items or [])
+            # Лишние строки убираем, недостающие создаём, остальные
+            # переиспользуем — это в разы дешевле полной пересборки.
+            while len(self._rows) > len(wanted):
+                row = self._rows.pop()
+                self.rows_layout.removeWidget(row)
+                row.setParent(None)
+                row.deleteLater()
+            for index, item in enumerate(wanted):
+                if index < len(self._rows):
+                    self._rows[index].set_data(item)
+                else:
+                    self.add_row(item, emit=False)
+            self._sync_rows_visibility()
+        finally:
+            self._loading = False
 
     def items(self) -> list[dict[str, Any]]:
         """Возвращает актуальные правила."""

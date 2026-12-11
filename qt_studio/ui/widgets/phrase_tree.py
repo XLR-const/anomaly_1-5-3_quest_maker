@@ -284,6 +284,8 @@ class PhraseTreeWidget(QWidget):
     def _load_selected(self) -> None:
         node = self.selected_node()
         self._selected = node
+        was_enabled = self.updatesEnabled()
+        self.setUpdatesEnabled(False)
         self._loading = True
         panels = (self.conditions, self.actions)
         for panel in panels:
@@ -309,12 +311,17 @@ class PhraseTreeWidget(QWidget):
                     [dict(item) for item in node.conditions]
                 )
                 self.actions.set_items([dict(item) for item in node.actions])
+            self._loading = False
+            self._apply_rule_sizing()
+            self._update_selection_actions()
         finally:
             for panel in panels:
                 panel.setUpdatesEnabled(True)
-        self._loading = False
-        self._apply_rule_sizing()
-        self._update_selection_actions()
+            self._loading = False
+            # Один перерасчёт компоновки на всю загруженную реплику.
+            self.setUpdatesEnabled(was_enabled)
+            if was_enabled:
+                self.update()
 
     def _update_selection_actions(self) -> None:
         has_selection = self.selected_node() is not None

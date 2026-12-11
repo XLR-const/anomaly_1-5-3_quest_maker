@@ -192,6 +192,13 @@ QProgressBar#busyProgress::chunk {
 }
 """
 
+RULE_ROWS_STYLESHEET = """
+QComboBox#paletteCombo,
+QComboBox#questCombo {
+    padding-left: 6px;
+}
+"""
+
 WELCOME_STYLESHEET = """
 QWidget#welcomeScreen {
     background-color: #0f0f12;
@@ -279,6 +286,7 @@ EXTRA_STYLESHEET = (
     + BUILD_LOG_STYLESHEET
     + BUSY_OVERLAY_STYLESHEET
     + WELCOME_STYLESHEET
+    + RULE_ROWS_STYLESHEET
 )
 
 __all__ = [
@@ -286,6 +294,7 @@ __all__ = [
     "BUSY_OVERLAY_STYLESHEET",
     "EXTRA_STYLESHEET",
     "MENU_STYLESHEET",
+    "RULE_ROWS_STYLESHEET",
     "SCROLLBAR_STYLESHEET",
     "TAB_STYLESHEET",
     "WELCOME_STYLESHEET",

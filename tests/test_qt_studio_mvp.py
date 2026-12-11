@@ -1057,6 +1057,164 @@ class QtStudioWindowTests(unittest.TestCase):
         finally:
             tree.deleteLater()
 
+    def test_main_window_phrase_switch_is_fast_and_silent(self) -> None:
+        """Переключение 8-действенных реплик в MainWindow < 40 мс без changed."""
+        import time
+        from unittest.mock import patch
+
+        from PySide6.QtWidgets import QComboBox
+
+        from qt_studio.core.models import PhraseNode
+        from qt_studio.ui.app import MainWindow
+        from qt_studio.ui.widgets.rule_rows import (
+            PaletteComboBox,
+            QuestComboBox,
+        )
+
+        project = (
+            PROJECT_ROOT
+            / "qt_studio"
+            / "projects"
+            / "long_chain_stress_test.json"
+        )
+        workspace = load_workspace_json(project)
+
+        def make_actions(prefix: str) -> list[dict]:
+            return [
+                {
+                    "type": "start_next_quest",
+                    "target_quest_id": "ch8_final",
+                    "link_role": "main_next",
+                },
+                {"type": "give_item", "item_alias": "medkit", "count": 2},
+                {"type": "give_info", "info": f"{prefix}_info"},
+                {
+                    "type": "spawn_squad",
+                    "squad_alias": "army_sim_squad_advanced",
+                    "smart_alias": "esc_smart_terrain_2_12",
+                },
+                {"type": "give_money", "amount": 1000},
+                {
+                    "type": "take_item",
+                    "item_alias": "itm_pda_common",
+                    "count": 1,
+                },
+                {"type": "remove_info", "info": f"{prefix}_old"},
+                {
+                    "type": "clear_smart",
+                    "smart_alias": "esc_smart_terrain_2_12",
+                    "faction": "army",
+                },
+            ]
+
+        host_quest = next(
+            quest
+            for quest in workspace.quests
+            if any(stage.dialogs for stage in quest.stages)
+        )
+        stage_index = next(
+            index
+            for index, stage in enumerate(host_quest.stages)
+            if stage.dialogs
+        )
+        dialog = host_quest.stages[stage_index].dialogs[0]
+        first = PhraseNode(
+            id="bench_a",
+            speaker="actor",
+            text_ru="Реплика A",
+            actions=make_actions("bench_a"),
+        )
+        second = PhraseNode(
+            id="bench_b",
+            speaker="npc",
+            text_ru="Реплика B",
+            actions=make_actions("bench_b"),
+        )
+        dialog.phrases = [first, second]
+
+        window = MainWindow()
+        try:
+            window.set_workspace(workspace)
+            window.resize(1440, 900)
+            window.show()
+            self.app.processEvents()
+            editor_index = workspace.quests.index(host_quest)
+            editor = window.quest_editor(editor_index)
+            editor.block_list.setCurrentRow(
+                editor.row_for_stage(stage_index)
+            )
+            self.app.processEvents()
+            form = editor._stage_form
+            self.assertIsNotNone(form)
+            assert form is not None
+            tree = form._dialog_trees[0]
+            item_a = tree.tree.topLevelItem(0)
+            item_b = tree.tree.topLevelItem(1)
+            self.assertEqual(tree.actions.row_count(), 8)
+            self.assertEqual(len(tree.conditions._rows), 0)
+            lazy_combos = [
+                combo
+                for combo in tree.findChildren(QComboBox)
+                if isinstance(combo, (PaletteComboBox, QuestComboBox))
+            ]
+            self.assertTrue(lazy_combos)
+            self.assertTrue(
+                all(combo._completer is None for combo in lazy_combos)
+            )
+
+            emitted = []
+            tree.changed.connect(lambda: emitted.append(True))
+
+            # Прогрев: строки действий создаются один раз.
+            tree.tree.setCurrentItem(item_b)
+            self.app.processEvents()
+            tree.tree.setCurrentItem(item_a)
+            self.app.processEvents()
+            row_ids = [id(row) for row in tree.actions._rows]
+
+            with patch.object(window, "mark_dirty") as mark_dirty, patch.object(
+                window, "refresh_code"
+            ) as refresh_code, patch.object(
+                window.story_page, "refresh"
+            ) as story_refresh:
+                timings: list[float] = []
+                for index in range(20):
+                    target = item_b if index % 2 == 0 else item_a
+                    started = time.perf_counter()
+                    tree.tree.setCurrentItem(target)
+                    self.app.processEvents()
+                    timings.append((time.perf_counter() - started) * 1000)
+
+            average = sum(timings) / len(timings)
+            self.assertLess(
+                average,
+                40.0,
+                f"переключение реплик слишком медленное: {average:.2f} мс",
+            )
+            self.assertEqual(emitted, [])
+            mark_dirty.assert_not_called()
+            refresh_code.assert_not_called()
+            story_refresh.assert_not_called()
+            self.assertEqual(
+                [id(row) for row in tree.actions._rows], row_ids
+            )
+            self.assertEqual(tree.actions.row_count(), 8)
+            self.assertEqual(
+                [row.data()["type"] for row in tree.actions._rows],
+                [item["type"] for item in first.actions],
+            )
+            self.assertEqual(
+                tree.actions.items()[2]["info"], "bench_a_info"
+            )
+            tree.tree.setCurrentItem(item_b)
+            self.app.processEvents()
+            self.assertEqual(
+                tree.actions.items()[2]["info"], "bench_b_info"
+            )
+        finally:
+            window.is_dirty = False
+            window.close()
+
     def test_rule_rows_fit_center_scroll_without_hscrollbar(self) -> None:
         from qt_studio.ui.app import MainWindow
 
