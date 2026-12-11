@@ -825,6 +825,7 @@ class _RuleRowBase(QFrame):
         self._kinds: dict[str, str] = {}
         self._extra_data: dict[str, Any] = {}
         self._loading = False
+        self._editors_connected = False
 
         root = QVBoxLayout(self)
         root.setContentsMargins(8, 6, 8, 6)
@@ -856,82 +857,6 @@ class _RuleRowBase(QFrame):
         root.addLayout(header)
 
         self.stack = QStackedWidget(self)
-        for _label, type_name in types:
-            page = QWidget(self)
-            page_layout = QHBoxLayout(page)
-            page_layout.setContentsMargins(0, 0, 0, 0)
-            page_layout.setSpacing(6)
-            specs = fields.get(type_name, [])
-            if not specs:
-                hint = QLabel("Привязывается к текущему квесту автоматически", page)
-                hint.setObjectName("mutedLabel")
-                page_layout.addWidget(hint)
-            for field_name, caption, kind, default in specs:
-                caption_label = QLabel(caption, page)
-                caption_label.setObjectName("fieldCaption")
-                caption_label.setSizePolicy(
-                    QSizePolicy.Ignored, QSizePolicy.Preferred
-                )
-                caption_label.setToolTip(caption)
-                completion = FIELD_COMPLETION_CATEGORIES.get(
-                    (type_name, field_name)
-                )
-                if kind == "quest":
-                    default_value = str(default or "").strip()
-                    if not default_value and type_name == "give_task":
-                        default_value = self._task_id
-                    if type_name == "start_next_quest":
-                        placeholder = "Выберите следующий квест проекта..."
-                    else:
-                        placeholder = "Квест проекта"
-                    editor = QuestComboBox(
-                        self._workspace,
-                        page,
-                        value=default_value,
-                        placeholder=placeholder,
-                        current_value=(
-                            self._task_id
-                            if type_name == "give_task"
-                            else ""
-                        ),
-                        exclude_value=(
-                            self._task_id
-                            if type_name == "start_next_quest"
-                            else ""
-                        ),
-                        defer_population=True,
-                    )
-                elif completion and kind == "text":
-                    if len(completion) > 1:
-                        category = (
-                            "all_targets"
-                            if tuple(completion) == ALL_TARGET_CATEGORIES
-                            else "+".join(completion)
-                        )
-                    else:
-                        category = completion[0]
-                    editor = PaletteComboBox(
-                        category,
-                        self._workspace,
-                        page,
-                        value=str(default),
-                        placeholder=caption,
-                        defer_population=True,
-                    )
-                else:
-                    editor = self._make_editor(kind, default, page)
-                key = f"{type_name}.{field_name}"
-                self._editors[key] = editor
-                self._field_labels[key] = caption_label
-                self._kinds[key] = kind
-                if len(specs) == 1:
-                    editor.setMaximumWidth(280)
-                page_layout.addWidget(caption_label)
-                page_layout.addWidget(editor, 1)
-            if not specs or len(specs) == 1:
-                page_layout.addStretch(1)
-            self.stack.addWidget(page)
-            self._pages[type_name] = page
         self.stack.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
         header.addWidget(self.stack, 1)
         self._header_stack_index = header.count() - 1
@@ -945,7 +870,105 @@ class _RuleRowBase(QFrame):
         self.remove_button.clicked.connect(
             lambda: self.remove_requested.emit(self)
         )
-        self._apply_type()
+        # Страница типа создаётся лениво: при set_data(), data() или
+        # ручной смене комбобокса типа.
+
+    def showEvent(self, event) -> None:  # noqa: N802 (Qt API)
+        """Первый показ строки активирует страницу текущего типа."""
+        if not self._pages:
+            self._apply_type()
+        super().showEvent(event)
+
+    def _build_type_page(self, type_name: str) -> QWidget:
+        """Создаёт страницу одного типа правила по требованию."""
+        page = QWidget(self)
+        page_layout = QHBoxLayout(page)
+        page_layout.setContentsMargins(0, 0, 0, 0)
+        page_layout.setSpacing(6)
+        specs = self._field_specs.get(type_name, [])
+        if not specs:
+            hint = QLabel(
+                "Привязывается к текущему квесту автоматически", page
+            )
+            hint.setObjectName("mutedLabel")
+            page_layout.addWidget(hint)
+        for field_name, caption, kind, default in specs:
+            caption_label = QLabel(caption, page)
+            caption_label.setObjectName("fieldCaption")
+            caption_label.setSizePolicy(
+                QSizePolicy.Ignored, QSizePolicy.Preferred
+            )
+            caption_label.setToolTip(caption)
+            completion = FIELD_COMPLETION_CATEGORIES.get(
+                (type_name, field_name)
+            )
+            if kind == "quest":
+                default_value = str(default or "").strip()
+                if not default_value and type_name == "give_task":
+                    default_value = self._task_id
+                if type_name == "start_next_quest":
+                    placeholder = "Выберите следующий квест проекта..."
+                else:
+                    placeholder = "Квест проекта"
+                editor = QuestComboBox(
+                    self._workspace,
+                    page,
+                    value=default_value,
+                    placeholder=placeholder,
+                    current_value=(
+                        self._task_id if type_name == "give_task" else ""
+                    ),
+                    exclude_value=(
+                        self._task_id
+                        if type_name == "start_next_quest"
+                        else ""
+                    ),
+                    defer_population=True,
+                )
+            elif completion and kind == "text":
+                if len(completion) > 1:
+                    category = (
+                        "all_targets"
+                        if tuple(completion) == ALL_TARGET_CATEGORIES
+                        else "+".join(completion)
+                    )
+                else:
+                    category = completion[0]
+                editor = PaletteComboBox(
+                    category,
+                    self._workspace,
+                    page,
+                    value=str(default),
+                    placeholder=caption,
+                    defer_population=True,
+                )
+            else:
+                editor = self._make_editor(kind, default, page)
+            key = f"{type_name}.{field_name}"
+            self._editors[key] = editor
+            self._field_labels[key] = caption_label
+            self._kinds[key] = kind
+            if len(specs) == 1:
+                editor.setMaximumWidth(280)
+            page_layout.addWidget(caption_label)
+            page_layout.addWidget(editor, 1)
+        if not specs or len(specs) == 1:
+            page_layout.addStretch(1)
+        self._pages[type_name] = page
+        self.stack.addWidget(page)
+        if self._editors_connected:
+            self._connect_page_editors(page)
+        decorator = getattr(self, "_decorate_start_next_page", None)
+        if type_name == "start_next_quest" and decorator is not None:
+            decorator(page)
+        return self._pages[type_name]
+
+    def _ensure_type_page(self, type_name: str) -> QWidget:
+        """Возвращает страницу типа, создавая её один раз при первом показе."""
+        page = self._pages.get(type_name)
+        if page is None:
+            page = self._build_type_page(type_name)
+        return page
 
     def _default_link_role(self) -> str:
         """Роль связи по умолчанию зависит от места вызова действия."""
@@ -1010,12 +1033,11 @@ class _RuleRowBase(QFrame):
         return str(self.type_combo.currentData())
 
     def _apply_type(self) -> None:
-        """Показывает страницу полей, соответствующую типу."""
+        """Показывает страницу полей, создавая её только при первом показе."""
         type_name = self.current_type()
-        page = self._pages.get(type_name)
-        if page is not None:
-            self.stack.setCurrentWidget(page)
-            self._ensure_page_items(page)
+        page = self._ensure_type_page(type_name)
+        self.stack.setCurrentWidget(page)
+        self._ensure_page_items(page)
         enabled = bool(self._field_specs.get(type_name))
         self.stack.setVisible(enabled)
         stack_index = getattr(self, "_header_stack_index", -1)
@@ -1082,21 +1104,39 @@ class _RuleRowBase(QFrame):
                 if getattr(editor, "_items_ready", True):
                     editor.refresh_items(force=False)
 
+    def set_quests(self, *_args: Any) -> None:
+        """Совместимый сброс списков квестов/палитры после изменений."""
+        self.refresh_combos()
+
     def _connect_editors(self) -> None:
-        """Подключает сигналы всех редакторов к changed."""
+        """Подключает сигналы уже созданных редакторов к changed."""
+        self._editors_connected = True
         for editor in self._editors.values():
-            if isinstance(editor, QLineEdit):
-                editor.textChanged.connect(self._emit_changed)
-            elif isinstance(editor, QSpinBox):
-                editor.valueChanged.connect(self._emit_changed)
-            elif isinstance(editor, QCheckBox):
-                editor.toggled.connect(self._emit_changed)
-                editor.toggled.connect(self._refresh_dynamic_visibility)
-            elif isinstance(editor, QComboBox):
-                editor.currentTextChanged.connect(self._emit_changed)
-                editor.currentIndexChanged.connect(
-                    self._refresh_dynamic_visibility
-                )
+            self._connect_editor(editor)
+
+    def _connect_page_editors(self, page: QWidget) -> None:
+        """Подключает только редакторы, созданные вместе с новой страницей."""
+        for combo in page.findChildren(QWidget):
+            if combo in self._editors.values():
+                self._connect_editor(combo)
+
+    def _connect_editor(self, editor: QWidget) -> None:
+        """Подключает один редактор, не создавая дублей сигналов."""
+        if getattr(editor, "_rule_row_connected", False):
+            return
+        editor._rule_row_connected = True
+        if isinstance(editor, QLineEdit):
+            editor.textChanged.connect(self._emit_changed)
+        elif isinstance(editor, QSpinBox):
+            editor.valueChanged.connect(self._emit_changed)
+        elif isinstance(editor, QCheckBox):
+            editor.toggled.connect(self._emit_changed)
+            editor.toggled.connect(self._refresh_dynamic_visibility)
+        elif isinstance(editor, QComboBox):
+            editor.currentTextChanged.connect(self._emit_changed)
+            editor.currentIndexChanged.connect(
+                self._refresh_dynamic_visibility
+            )
 
     def _emit_changed(self, *_args: Any) -> None:
         if not self._loading:
@@ -1167,6 +1207,7 @@ class _RuleRowBase(QFrame):
                 self.type_combo.addItem(f"Тип: {type_name}", type_name)
                 index = self.type_combo.findData(type_name)
             self.type_combo.setCurrentIndex(max(0, index))
+            self._ensure_type_page(type_name)
             known = {"type"}
             for _label, candidate in self._types:
                 for field_name, _caption, _kind, _default in (
@@ -1187,6 +1228,8 @@ class _RuleRowBase(QFrame):
 
     def data(self) -> dict[str, Any]:
         """Возвращает словарь правила для компилятора."""
+        # Чтение тоже лениво создаёт/активирует страницу текущего типа.
+        self._apply_type()
         type_name = self.current_type()
         result: dict[str, Any] = dict(self._extra_data)
         result["type"] = type_name
@@ -1204,6 +1247,11 @@ class _RuleRowBase(QFrame):
             role = str(result.get("link_role") or "").strip()
             result["link_role"] = role or self._default_link_role()
         return result
+
+    #: Совместимые имена чтения/записи и обновления списков.
+    to_item = data
+    set_item = set_data
+    refresh_palette = refresh_combos
 
 
 class ConditionRuleRow(_RuleRowBase):
@@ -1241,11 +1289,9 @@ class ActionRuleRow(_RuleRowBase):
             workspace=workspace,
             task_id=task_id,
         )
-        self._build_bridge_layout()
         self._connect_editors()
-        self._apply_type()
 
-    def _build_bridge_layout(self) -> None:
+    def _decorate_start_next_page(self, old_page: QWidget) -> None:
         """Собирает ``start_next_quest`` в чистый вертикальный блок полей."""
         self._target_editor = self._editors[
             "start_next_quest.target_quest_id"
@@ -1287,7 +1333,6 @@ class ActionRuleRow(_RuleRowBase):
             descr_editor.setPlaceholderText("Описание задачи в КПК")
 
         # Заменяем «плоскую» страницу полей на вертикальный блок.
-        old_page = self._pages["start_next_quest"]
         stack_index = self.stack.indexOf(old_page)
         new_page = QWidget(self)
         new_page.setObjectName("startNextQuestPage")

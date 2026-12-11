@@ -1477,6 +1477,93 @@ class QtStudioWindowTests(unittest.TestCase):
             row.hide()
             row.deleteLater()
 
+    def test_rule_rows_create_type_pages_lazily(self) -> None:
+        """Страницы типов создаются только при первом обращении."""
+        from qt_studio.ui.widgets.rule_rows import (
+            ActionRuleRow,
+            ConditionRuleRow,
+        )
+
+        workspace = make_default_workspace("lazy_pages_mod")
+        workspace.quests[0].id = "quest_a"
+        second = workspace.add_quest("Второй квест")
+        second.id = "quest_b"
+
+        action = ActionRuleRow(workspace=workspace, task_id="quest_a")
+        try:
+            self.assertEqual(action.stack.count(), 0)
+            action.set_item(
+                {
+                    "type": "give_item",
+                    "item_alias": "itm_pda_common",
+                    "count": 2,
+                }
+            )
+            self.assertEqual(action.stack.count(), 1)
+            self.assertIn("give_item.item_alias", action._editors)
+            item = action.to_item()
+            self.assertEqual(item["type"], "give_item")
+            self.assertEqual(item["item_alias"], "itm_pda_common")
+
+            action.type_combo.setCurrentIndex(
+                action.type_combo.findData("start_next_quest")
+            )
+            self.assertEqual(action.stack.count(), 2)
+            self.assertIn(
+                "start_next_quest.target_quest_id", action._editors
+            )
+            self.assertEqual(action.to_item()["type"], "start_next_quest")
+
+            action.type_combo.setCurrentIndex(
+                action.type_combo.findData("spawn_squad")
+            )
+            self.assertEqual(action.stack.count(), 3)
+            action.set_item(
+                {
+                    "type": "spawn_squad",
+                    "squad_alias": "army_sim_squad_advanced",
+                    "smart_alias": "esc_smart_terrain_2_12",
+                    "mode": "warfare",
+                }
+            )
+            item = action.to_item()
+            self.assertEqual(item["type"], "spawn_squad")
+            self.assertEqual(
+                item["squad_alias"], "army_sim_squad_advanced"
+            )
+            self.assertEqual(
+                item["smart_alias"], "esc_smart_terrain_2_12"
+            )
+        finally:
+            action.deleteLater()
+
+        condition = ConditionRuleRow(workspace=workspace)
+        try:
+            self.assertEqual(condition.stack.count(), 0)
+            condition.set_item(
+                {"type": "has_info", "info": "lazy_pages_info"}
+            )
+            self.assertEqual(condition.stack.count(), 1)
+            self.assertEqual(
+                condition.to_item()["info"], "lazy_pages_info"
+            )
+            condition.type_combo.setCurrentIndex(
+                condition.type_combo.findData("has_item")
+            )
+            self.assertEqual(condition.stack.count(), 2)
+            condition.set_item(
+                {
+                    "type": "has_item",
+                    "item_alias": "itm_pda_common",
+                    "count": 1,
+                }
+            )
+            item = condition.to_item()
+            self.assertEqual(item["type"], "has_item")
+            self.assertEqual(item["item_alias"], "itm_pda_common")
+        finally:
+            condition.deleteLater()
+
     def test_import_py_uses_overlay_and_dirty_switch_warns(self) -> None:
         """Импорт .py идёт под BusyOverlay, смена проекта спрашивает правки."""
         from unittest.mock import patch
@@ -1879,6 +1966,7 @@ class RightPanelAndPersistenceTests(unittest.TestCase):
 
         row = ActionRuleRow(workspace=workspace, task_id="quest_a")
         try:
+            row.set_data({"type": "give_task"})
             editor = row._editors["give_task.task_id"]
             labels = [editor.itemText(i) for i in range(editor.count())]
             self.assertIn(
