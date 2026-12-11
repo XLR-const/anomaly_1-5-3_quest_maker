@@ -992,6 +992,71 @@ class QtStudioWindowTests(unittest.TestCase):
         self.assertEqual(len(dialog.phrases[0].children), 1)
         self.assertEqual(dialog.phrases[0].children[0].speaker, "npc")
 
+    def test_story_map_cards_visible_after_reopening_twice(self) -> None:
+        """Повторный клик по «Карте сюжета» не прячет карточки."""
+        from qt_studio.ui.app import MainWindow
+
+        window = MainWindow()
+        try:
+            window.resize(1280, 820)
+            window.show()
+            self.app.processEvents()
+            for _ in range(2):
+                window.mode_buttons["story"].click()
+                self.app.processEvents()
+                window.mode_buttons["quests"].click()
+                self.app.processEvents()
+            window.mode_buttons["story"].click()
+            self.app.processEvents()
+
+            story_map = window.story_map
+            self.assertGreaterEqual(story_map.card_count, 1)
+            for card in story_map.card_items:
+                self.assertTrue(card.isVisible(), card.quest.id)
+        finally:
+            window.is_dirty = False
+            window.close()
+
+    def test_phrase_tree_switches_phrases_with_many_actions(self) -> None:
+        """Переключение реплик с 6+ действиями создаёт все строки без ошибок."""
+        from qt_studio.ui.widgets.phrase_tree import PhraseTreeWidget
+
+        workspace = make_default_workspace("phrase_actions_mod")
+        actions = [
+            {"type": "give_info", "info": f"phrase_info_{index}"}
+            for index in range(8)
+        ]
+        first = PhraseNode(
+            id="p_many_0",
+            speaker="actor",
+            text_ru="Первая реплика",
+            actions=[dict(item) for item in actions],
+        )
+        second = PhraseNode(
+            id="p_many_1",
+            speaker="npc",
+            text_ru="Вторая реплика",
+            actions=[dict(item) for item in actions],
+        )
+        tree = PhraseTreeWidget(workspace=workspace)
+        try:
+            tree.set_phrases([first, second])
+            self.app.processEvents()
+            for row_index in (1, 0, 1):
+                tree.tree.setCurrentItem(
+                    tree.tree.topLevelItem(row_index)
+                )
+                self.app.processEvents()
+                self.assertEqual(tree.actions.row_count(), 8)
+                self.assertTrue(tree.actions.updatesEnabled())
+                self.assertTrue(tree.conditions.updatesEnabled())
+            self.assertEqual(
+                [row.data()["info"] for row in tree.actions._rows],
+                [f"phrase_info_{index}" for index in range(8)],
+            )
+        finally:
+            tree.deleteLater()
+
     def test_rule_rows_fit_center_scroll_without_hscrollbar(self) -> None:
         from qt_studio.ui.app import MainWindow
 

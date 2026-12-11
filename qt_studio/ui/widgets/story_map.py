@@ -396,6 +396,19 @@ class MapCanvas(QWidget):
             f"QWidget#storyMapCanvas {{ background: {_CANVAS_HEX}; }}"
         )
 
+    def add_card(self, card: QuestCard) -> None:
+        """Показывает карточку на уже видимом холсте и поднимает её над стрелками."""
+        card.setParent(self)
+        card.show()
+        card.raise_()
+
+    def clear_cards(self) -> None:
+        """Чисто убирает старые карточки перед пересборкой холста."""
+        for card in self.findChildren(QuestCard):
+            card.hide()
+            card.setParent(None)
+            card.deleteLater()
+
     def add_edge(
         self,
         parent: QuestCard,
@@ -1072,6 +1085,8 @@ class StoryMapWidget(QWidget):
         """Полностью пересобирает карту из текущей рабочей зоны."""
         old_canvas = self.scroll_area.takeWidget()
         if old_canvas is not None:
+            self.canvas.clear_cards()
+            old_canvas.setParent(None)
             old_canvas.deleteLater()
 
         self.card_items = []
@@ -1369,6 +1384,7 @@ class StoryMapWidget(QWidget):
                 card.subtree_direction = subtree_direction[index]
                 self.backbone_cards.append(card)
             card.setGeometry(x, y, CARD_W, CARD_H)
+            self.canvas.add_card(card)
 
         max_x = max(x + CARD_W for x, _y in positions.values())
         max_y = max(y + CARD_H for _x, y in positions.values())

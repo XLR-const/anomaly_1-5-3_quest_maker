@@ -285,24 +285,33 @@ class PhraseTreeWidget(QWidget):
         node = self.selected_node()
         self._selected = node
         self._loading = True
-        if node is None:
-            self.text_edit.clear()
-            self.text_en_field.set_value("")
-            self.conditions.set_items([])
-            self.actions.set_items([])
-            self.text_edit.setEnabled(False)
-            self.text_en_field.setEnabled(False)
-            self.conditions.setEnabled(False)
-            self.actions.setEnabled(False)
-        else:
-            self.text_edit.setEnabled(True)
-            self.text_en_field.setEnabled(True)
-            self.conditions.setEnabled(True)
-            self.actions.setEnabled(True)
-            self.text_edit.setPlainText(node.text_ru)
-            self.text_en_field.set_value(node.text_en)
-            self.conditions.set_items([dict(item) for item in node.conditions])
-            self.actions.set_items([dict(item) for item in node.actions])
+        panels = (self.conditions, self.actions)
+        for panel in panels:
+            panel.setUpdatesEnabled(False)
+        try:
+            if node is None:
+                self.text_edit.clear()
+                self.text_en_field.set_value("")
+                self.conditions.set_items([])
+                self.actions.set_items([])
+                self.text_edit.setEnabled(False)
+                self.text_en_field.setEnabled(False)
+                self.conditions.setEnabled(False)
+                self.actions.setEnabled(False)
+            else:
+                self.text_edit.setEnabled(True)
+                self.text_en_field.setEnabled(True)
+                self.conditions.setEnabled(True)
+                self.actions.setEnabled(True)
+                self.text_edit.setPlainText(node.text_ru)
+                self.text_en_field.set_value(node.text_en)
+                self.conditions.set_items(
+                    [dict(item) for item in node.conditions]
+                )
+                self.actions.set_items([dict(item) for item in node.actions])
+        finally:
+            for panel in panels:
+                panel.setUpdatesEnabled(True)
         self._loading = False
         self._apply_rule_sizing()
         self._update_selection_actions()

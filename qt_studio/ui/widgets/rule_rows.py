@@ -34,6 +34,119 @@ from qt_studio.ui.widgets.completion import get_completion_hub
 #: Категории, которые объединяет меню ``all_targets``.
 ALL_TARGET_CATEGORIES = ("smarts", "npcs", "squads")
 
+_PALETTE_ENTRIES_ATTR = "_qt_studio_palette_entries"
+_QUEST_ENTRIES_ATTR = "_qt_studio_quest_entries"
+
+
+def _entry_cache(workspace: WorkspaceProject | None, attr: str) -> dict:
+    """Кэш предвычисленных пунктов живёт прямо на рабочей зоне."""
+    if workspace is None:
+        return {}
+    cache = getattr(workspace, attr, None)
+    if not isinstance(cache, dict):
+        cache = {}
+        try:
+            setattr(workspace, attr, cache)
+        except Exception:  # noqa: BLE001 - не ломаем UI из-за кэша
+            return {}
+    return cache
+
+
+def _invalidate_entry_cache(
+    workspace: WorkspaceProject | None, attr: str
+) -> None:
+    """Сбрасывает кэш пунктов после изменения палитры или квестов."""
+    if workspace is None:
+        return
+    try:
+        setattr(workspace, attr, {})
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _palette_sources(category: str) -> tuple[str, ...]:
+    if category == "all_targets":
+        return ALL_TARGET_CATEGORIES
+    if "+" in category:
+        return tuple(part for part in category.split("+") if part)
+    return (category,)
+
+
+def _palette_entries(
+    workspace: WorkspaceProject, category: str
+) -> list[tuple[str, str, str]]:
+    """Пункты ``(текст, id, подсказка)`` для категории, считается один раз."""
+    cache = _entry_cache(workspace, _PALETTE_ENTRIES_ATTR)
+    cached = cache.get(category)
+    if cached is not None:
+        return cached
+    entries: list[tuple[str, str, str]] = []
+    seen: set[str] = set()
+    for source in _palette_sources(category):
+        if source == "info_portions":
+            for quest in workspace.quests or []:
+                info = str(quest.effective_complete_info() or "").strip()
+                if info and info not in seen:
+                    text = f"{info} [Квест]"
+                    entries.append((text, info, f"{text}\nID: {info}"))
+                    seen.add(info)
+            for name in list(workspace.info_portions or []):
+                text = str(name or "").strip()
+                if text and text not in seen:
+                    entries.append((text, text, f"{text}\nID: {text}"))
+                    seen.add(text)
+            continue
+        for record in (workspace.palette or {}).get(source, []):
+            item_id = str(record.get("id") or "").strip()
+            if not item_id or item_id in seen:
+                continue
+            label = str(record.get("label") or item_id).strip() or item_id
+            text = _entry_text(label, item_id)
+            entries.append((text, item_id, f"{text}\nID: {item_id}"))
+            seen.add(item_id)
+    cache[category] = entries
+    return entries
+
+
+def _quest_entry_data(
+    workspace: WorkspaceProject,
+) -> tuple[list[tuple[str, str, str]], dict[str, str]]:
+    """Базовые пункты квестов и карта ``id -> название``, считается один раз."""
+    cache = _entry_cache(workspace, _QUEST_ENTRIES_ATTR)
+    data = cache.get("data")
+    if data is None:
+        entries: list[tuple[str, str, str]] = []
+        titles: dict[str, str] = {}
+        for quest in workspace.quests:
+            quest_id = str(getattr(quest, "id", "") or "").strip()
+            if not quest_id:
+                continue
+            title = str(getattr(quest, "title_ru", "") or "").strip()
+            titles[quest_id] = title or quest_id
+            text = _entry_text(title or quest_id, quest_id)
+            entries.append((text, quest_id, f"{text}\nID: {quest_id}"))
+        data = (entries, titles)
+        cache["data"] = data
+    return data
+
+
+def _ensure_combo_completer(combo: QComboBox) -> QCompleter:
+    """Создаёт тяжёлый ``QCompleter`` только при первом фокусе/клике."""
+    completer = getattr(combo, "_completer", None)
+    if completer is not None:
+        return completer
+    completer = QCompleter(combo)
+    completer.setCaseSensitivity(Qt.CaseInsensitive)
+    completer.setCompletionMode(QCompleter.PopupCompletion)
+    try:
+        completer.setFilterMode(Qt.MatchContains)
+    except (AttributeError, TypeError):
+        pass
+    completer.setModel(combo.model())
+    combo.setCompleter(completer)
+    combo._completer = completer
+    return completer
+
 
 def _clean_id(text: str) -> str:
     """Извлекает чистый ID из строки вида ``Название (id)``."""
@@ -102,38 +215,40 @@ class PaletteComboBox(QComboBox):
         if placeholder and self.lineEdit() is not None:
             self.lineEdit().setPlaceholderText(placeholder)
 
-        self._completer = QCompleter(self)
-        self._completer.setCaseSensitivity(Qt.CaseInsensitive)
-        self._completer.setCompletionMode(QCompleter.PopupCompletion)
-        try:
-            self._completer.setFilterMode(Qt.MatchContains)
-        except (AttributeError, TypeError):
-            pass
-        self._completer.setModel(self.model())
-        self.setCompleter(self._completer)
+        self._completer: QCompleter | None = None
 
         if self.lineEdit() is not None:
             # Клик по полю ввода должен сразу раскрывать список значений.
             self.lineEdit().installEventFilter(self)
 
         self._hub = get_completion_hub()
-        self._hub.updated.connect(self.refresh_items)
+        self._hub.updated.connect(self._on_hub_updated)
         self._popup_pending = False
         self.currentTextChanged.connect(self._sync_tooltip)
         self.activated.connect(lambda *_: _show_text_start(self))
-        self.refresh_items(keep_value=value)
+        self.refresh_items(keep_value=value, initial=True)
 
     def showPopup(self) -> None:  # noqa: N802 (Qt API)
         """Открывает широкое меню, не обрезая читаемые названия."""
+        _ensure_combo_completer(self)
         self.view().setMinimumWidth(
             min(max(self.width(), 540), 680)
         )
         super().showPopup()
 
+    def focusInEvent(self, event) -> None:  # noqa: N802 (Qt API)
+        """Лениво создаёт completer только при первом фокусе."""
+        _ensure_combo_completer(self)
+        super().focusInEvent(event)
+
     def focusOutEvent(self, event) -> None:  # noqa: N802 (Qt API)
         """При потере фокуса оставляет в поле видимым начало строки."""
         super().focusOutEvent(event)
         _show_text_start(self)
+
+    def _on_hub_updated(self, *_args: Any) -> None:
+        """Палитра обновилась — сбрасываем кэш и перечитываем пункты."""
+        self.refresh_items(force=True)
 
     def _sync_tooltip(self, *_args: Any) -> None:
         """Показывает полное значение и ID в подсказке закрытого поля."""
@@ -171,6 +286,7 @@ class PaletteComboBox(QComboBox):
     def mousePressEvent(self, event) -> None:  # noqa: N802 (Qt API)
         """Раскрывает список по левому клику в любом месте комбобокса."""
         if event.button() == Qt.LeftButton:
+            _ensure_combo_completer(self)
             self._schedule_popup()
             if self.lineEdit() is not None:
                 self.lineEdit().setFocus(Qt.MouseFocusReason)
@@ -184,48 +300,25 @@ class PaletteComboBox(QComboBox):
         return self._category
 
     def _sources(self) -> tuple[str, ...]:
-        if self._category == "all_targets":
-            return ALL_TARGET_CATEGORIES
-        if "+" in self._category:
-            return tuple(
-                part for part in self._category.split("+") if part
-            )
-        return (self._category,)
+        return _palette_sources(self._category)
 
-    def _entries(self) -> list[tuple[str, str]]:
-        """Возвращает пары ``(подпись, чистый id)`` без дублей."""
+    def _entries(self) -> list[tuple[str, str, str]]:
+        """Возвращает ``(подпись, id, подсказка)`` из общего кэша."""
         if self._workspace is None:
             return []
-        entries: list[tuple[str, str]] = []
-        seen: set[str] = set()
-        for category in self._sources():
-            if category == "info_portions":
-                # Поршни завершения квестов доступны без ручного ввода.
-                for quest in self._workspace.quests or []:
-                    info = str(
-                        quest.effective_complete_info() or ""
-                    ).strip()
-                    if info and info not in seen:
-                        entries.append((f"{info} [Квест]", info))
-                        seen.add(info)
-                values = list(self._workspace.info_portions or [])
-                for name in values:
-                    text = str(name or "").strip()
-                    if text and text not in seen:
-                        entries.append((text, text))
-                        seen.add(text)
-                continue
-            for record in (self._workspace.palette or {}).get(category, []):
-                item_id = str(record.get("id") or "").strip()
-                if not item_id or item_id in seen:
-                    continue
-                label = str(record.get("label") or item_id).strip() or item_id
-                entries.append((_entry_text(label, item_id), item_id))
-                seen.add(item_id)
-        return entries
+        return _palette_entries(self._workspace, self._category)
 
-    def refresh_items(self, keep_value: str | None = None) -> None:
+    def refresh_items(
+        self,
+        keep_value: str | None = None,
+        force: bool = True,
+        initial: bool = False,
+    ) -> None:
         """Перечитывает палитру, сохраняя текущее значение."""
+        if force and not initial:
+            _invalidate_entry_cache(
+                self._workspace, _PALETTE_ENTRIES_ATTR
+            )
         if keep_value is None:
             current_data = self.currentData()
             target = (
@@ -238,12 +331,10 @@ class PaletteComboBox(QComboBox):
         blocker = QSignalBlocker(self)
         try:
             self.clear()
-            for text, item_id in self._entries():
+            for text, item_id, tooltip in self._entries():
                 self.addItem(text, item_id)
                 self.setItemData(
-                    self.count() - 1,
-                    f"{text}\nID: {item_id}",
-                    Qt.ToolTipRole,
+                    self.count() - 1, tooltip, Qt.ToolTipRole
                 )
             index = self.findData(target) if target else -1
             if index >= 0:
@@ -269,8 +360,9 @@ class PaletteComboBox(QComboBox):
 
     def set_workspace(self, workspace: WorkspaceProject | None) -> None:
         """Подключает новую рабочую зону и перечитывает палитру."""
+        _invalidate_entry_cache(self._workspace, _PALETTE_ENTRIES_ATTR)
         self._workspace = workspace
-        self.refresh_items()
+        self.refresh_items(force=True)
 
     def set_value(self, value: str) -> None:
         """Выбирает элемент по ID или вводит значение вручную."""
@@ -313,25 +405,23 @@ class QuestComboBox(QComboBox):
         if placeholder and self.lineEdit() is not None:
             self.lineEdit().setPlaceholderText(placeholder)
 
-        self._completer = QCompleter(self)
-        self._completer.setCaseSensitivity(Qt.CaseInsensitive)
-        self._completer.setCompletionMode(QCompleter.PopupCompletion)
-        try:
-            self._completer.setFilterMode(Qt.MatchContains)
-        except (AttributeError, TypeError):
-            pass
-        self._completer.setModel(self.model())
-        self.setCompleter(self._completer)
+        self._completer: QCompleter | None = None
         self.currentTextChanged.connect(self._sync_tooltip)
         self.activated.connect(lambda *_: _show_text_start(self))
-        self.refresh_items(keep_value=value)
+        self.refresh_items(keep_value=value, initial=True)
 
     def showPopup(self) -> None:  # noqa: N802 (Qt API)
         """Открывает широкое меню, не обрезая названия квестов."""
+        _ensure_combo_completer(self)
         self.view().setMinimumWidth(
             min(max(self.width(), 540), 680)
         )
         super().showPopup()
+
+    def focusInEvent(self, event) -> None:  # noqa: N802 (Qt API)
+        """Лениво создаёт completer только при первом фокусе."""
+        _ensure_combo_completer(self)
+        super().focusInEvent(event)
 
     def focusOutEvent(self, event) -> None:  # noqa: N802 (Qt API)
         """При потере фокуса оставляет в поле видимым начало строки."""
@@ -348,47 +438,43 @@ class QuestComboBox(QComboBox):
         if not _editor_focused(self):
             _show_text_start(self)
 
-    def _entries(self) -> list[tuple[str, str]]:
-        """Возвращает пары ``(подпись, quest_id)`` без дублей."""
+    def _entries(self) -> list[tuple[str, str, str]]:
+        """Возвращает ``(подпись, quest_id, подсказка)`` из общего кэша."""
         if self._workspace is None:
             return []
-        entries: list[tuple[str, str]] = []
+        base, titles = _quest_entry_data(self._workspace)
+        entries: list[tuple[str, str, str]] = []
         seen: set[str] = set()
         if self._current_value:
-            current_title = self._current_value
-            for quest in self._workspace.quests:
-                if str(getattr(quest, "id", "") or "") == self._current_value:
-                    current_title = (
-                        str(getattr(quest, "title_ru", "") or "").strip()
-                        or self._current_value
-                    )
-                    break
+            current_title = titles.get(
+                self._current_value, self._current_value
+            )
+            text = _entry_text(
+                f"Текущий квест: {current_title}",
+                self._current_value,
+            )
             entries.append(
-                (
-                    _entry_text(
-                        f"Текущий квест: {current_title}",
-                        self._current_value,
-                    ),
-                    self._current_value,
-                )
+                (text, self._current_value, f"{text}\nID: {self._current_value}")
             )
             seen.add(self._current_value)
-        for quest in self._workspace.quests:
-            quest_id = str(getattr(quest, "id", "") or "").strip()
-            if (
-                not quest_id
-                or quest_id in seen
-                or quest_id == self._exclude_value
-            ):
+        for text, quest_id, tooltip in base:
+            if quest_id in seen or quest_id == self._exclude_value:
                 continue
-            title = str(getattr(quest, "title_ru", "") or "").strip()
-            label = title or quest_id
-            entries.append((_entry_text(label, quest_id), quest_id))
+            entries.append((text, quest_id, tooltip))
             seen.add(quest_id)
         return entries
 
-    def refresh_items(self, keep_value: str | None = None) -> None:
+    def refresh_items(
+        self,
+        keep_value: str | None = None,
+        force: bool = True,
+        initial: bool = False,
+    ) -> None:
         """Перечитывает список квестов, сохраняя текущее значение."""
+        if force and not initial:
+            _invalidate_entry_cache(
+                self._workspace, _QUEST_ENTRIES_ATTR
+            )
         if keep_value is None:
             current_data = self.currentData()
             target = (
@@ -401,12 +487,10 @@ class QuestComboBox(QComboBox):
         blocker = QSignalBlocker(self)
         try:
             self.clear()
-            for text, quest_id in self._entries():
+            for text, quest_id, tooltip in self._entries():
                 self.addItem(text, quest_id)
                 self.setItemData(
-                    self.count() - 1,
-                    f"{text}\nID: {quest_id}",
-                    Qt.ToolTipRole,
+                    self.count() - 1, tooltip, Qt.ToolTipRole
                 )
             index = self.findData(target) if target else -1
             if index >= 0:
@@ -434,8 +518,9 @@ class QuestComboBox(QComboBox):
 
     def set_workspace(self, workspace: WorkspaceProject | None) -> None:
         """Подключает новую рабочую зону и перечитывает квесты."""
+        _invalidate_entry_cache(self._workspace, _QUEST_ENTRIES_ATTR)
         self._workspace = workspace
-        self.refresh_items()
+        self.refresh_items(force=True)
 
     def set_value(self, value: str) -> None:
         """Выбирает квест по ID или вводит значение вручную."""
@@ -860,11 +945,18 @@ class _RuleRowBase(QFrame):
             if isinstance(editor, (PaletteComboBox, QuestComboBox)):
                 editor.set_workspace(workspace)
 
-    def refresh_combos(self) -> None:
+    def refresh_combos(self, invalidate: bool = True) -> None:
         """Перечитывает значения палитры и квестов, сохраняя выбранные ID."""
+        if invalidate:
+            _invalidate_entry_cache(
+                self._workspace, _PALETTE_ENTRIES_ATTR
+            )
+            _invalidate_entry_cache(
+                self._workspace, _QUEST_ENTRIES_ATTR
+            )
         for editor in self._editors.values():
             if isinstance(editor, (PaletteComboBox, QuestComboBox)):
-                editor.refresh_items()
+                editor.refresh_items(force=False)
 
     def _connect_editors(self) -> None:
         """Подключает сигналы всех редакторов к changed."""
@@ -1226,8 +1318,14 @@ class _RuleListBase(QWidget):
 
     def refresh_combos(self) -> None:
         """Перечитывает палитру во всех строках списка."""
+        _invalidate_entry_cache(
+            self._workspace, _PALETTE_ENTRIES_ATTR
+        )
+        _invalidate_entry_cache(
+            self._workspace, _QUEST_ENTRIES_ATTR
+        )
         for row in self._rows:
-            row.refresh_combos()
+            row.refresh_combos(invalidate=False)
 
     def _clear_rows(self) -> None:
         for row in self._rows:
