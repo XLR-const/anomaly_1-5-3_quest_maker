@@ -10,12 +10,18 @@
 from __future__ import annotations
 
 import copy
+import re
+import sqlite3
+import sys
 import textwrap
 from collections import deque
+from functools import lru_cache
+from pathlib import Path
 from typing import Any, Iterable
 
 from aqm import (
     ClearSmart,
+    get_default_db_path,
     CompleteTask,
     CustomNpc,
     CustomSquad,
@@ -56,6 +62,56 @@ from qt_studio.core.models import (
     make_default_quest,
     make_identifier,
 )
+
+# ---------------------------------------------------------------------------
+# Логи студии и сообщения валидатора
+# ---------------------------------------------------------------------------
+
+
+def studio_log_path() -> Path:
+    """Возвращает путь ``qt_studio/logs/studio.log`` и создаёт папку."""
+    if getattr(sys, "frozen", False):
+        base = Path(sys.executable).resolve().parent / "qt_studio"
+    else:
+        base = Path(__file__).resolve().parents[1]
+    path = base / "logs" / "studio.log"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+_STAGE_MESSAGE_RE = re.compile(
+    r"(?P<lead>(?:в\s+квесте|квест)\s+['\"](?P<quest>[^'\"]+)['\"][^,]*,\s*)"
+    r"этап\s+(?P<index>\d+)"
+    r"(?P<tail>\s*\((?:on_start_actions|on_complete_actions)\))"
+)
+
+
+def format_validation_message(
+    workspace: WorkspaceProject, message: str
+) -> str:
+    """Переводит внутренний 0-based этап aqm в пользовательский номер и название."""
+    text = str(message)
+
+    def replace(match: re.Match[str]) -> str:
+        quest_id = match.group("quest")
+        try:
+            index = int(match.group("index"))
+        except (TypeError, ValueError):
+            return match.group(0)
+        quest = next(
+            (item for item in workspace.quests if _text(item.id) == quest_id),
+            None,
+        )
+        title = ""
+        if quest is not None and 0 <= index < len(quest.stages):
+            title = _text(quest.stages[index].title_ru)
+        label = f"этап {index + 1}"
+        if title:
+            label += f" «{title}»"
+        return f"{match.group('lead')}{label}{match.group('tail')}"
+
+    return _STAGE_MESSAGE_RE.sub(replace, text)
+
 
 # ---------------------------------------------------------------------------
 # Нормализация значений
@@ -1075,6 +1131,97 @@ def _custom_squads(workspace: WorkspaceProject) -> dict[str, CustomSquad]:
     return result
 
 
+def _iter_squad_aliases(draft: QuestDraft):
+    """Перебирает ID отрядов, на которые ссылаются действия и цели квеста."""
+    for actions in _iter_action_lists(draft):
+        for raw in actions:
+            if not isinstance(raw, dict):
+                continue
+            kind = _text(raw.get("type"))
+            if kind in {"spawn_squad", "remove_squad", "set_target"}:
+                alias = _text(raw.get("squad_alias"))
+            elif kind == "spawn_npc_item":
+                alias = _text(raw.get("target_alias"))
+            else:
+                alias = ""
+            if alias:
+                yield alias
+    for stage in draft.stages:
+        alias = _text(getattr(stage, "target_squad_id", ""))
+        if alias:
+            yield alias
+        for raw in getattr(stage, "transition_conditions", []) or []:
+            if isinstance(raw, dict) and _text(raw.get("type")) == "squad_dead":
+                alias = _text(raw.get("squad_id"))
+                if alias:
+                    yield alias
+        capture = getattr(stage, "warfare_capture", None)
+        if isinstance(capture, dict):
+            for key in ("enemy_squad_alias", "ally_squad_alias"):
+                alias = _text(capture.get(key))
+                if alias:
+                    yield alias
+
+
+@lru_cache(maxsize=1)
+def _default_squad_factions() -> dict[str, str]:
+    """Читает штатные отряды из встроенной ``anomaly_db.sqlite``."""
+    try:
+        path = Path(get_default_db_path())
+        if not path.is_file():
+            return {}
+        with sqlite3.connect(path) as conn:
+            rows = conn.execute("SELECT id, faction FROM squads").fetchall()
+        return {
+            _text(row[0]): _text(row[1]) or "stalker"
+            for row in rows
+            if _text(row[0])
+        }
+    except Exception:  # noqa: BLE001 - без БД проект всё равно собирается
+        return {}
+
+
+def _standard_squad_faction(
+    workspace: WorkspaceProject, squad_id: str
+) -> str | None:
+    """Возвращает фракцию штатного отряда из БД или палитры."""
+    for record in workspace.palette.get("squads", []) or []:
+        if _text(record.get("id")) == squad_id:
+            return _text(record.get("faction")) or _faction_for_squad(squad_id)
+    return _default_squad_factions().get(squad_id)
+
+
+def _register_standard_squads(
+    workspace: WorkspaceProject,
+    drafts: list[QuestDraft],
+    squads: dict[str, CustomSquad],
+) -> None:
+    """Добавляет штатные отряды-ссылки, чтобы валидатор не считал их чужими."""
+    for draft in drafts:
+        for alias in _iter_squad_aliases(draft):
+            if not alias or alias in squads:
+                continue
+            faction = _standard_squad_faction(workspace, alias)
+            if faction is None:
+                continue
+            squad = CustomSquad(
+                id=alias, faction=faction, template_squad_id=alias
+            )
+            object.__setattr__(squad, "_standard_db_squad", True)
+            squads[alias] = squad
+
+
+def strip_standard_squads(project: ModProject) -> ModProject:
+    """Убирает штатные отряды-ссылки перед сборкой, не перезаписывая LTX игры."""
+    for squad_id in [
+        squad_id
+        for squad_id, squad in project.squads.items()
+        if getattr(squad, "_standard_db_squad", False)
+    ]:
+        project.squads.pop(squad_id, None)
+    return project
+
+
 def build_mod_project(workspace: WorkspaceProject) -> ModProject:
     """Детерминированно собирает реальный ``ModProject`` из черновика."""
     quests: dict[str, Quest] = {}
@@ -1203,6 +1350,8 @@ def build_mod_project(workspace: WorkspaceProject) -> ModProject:
             quests[task_id] = _build_side_task_quest(
                 draft, task_id, dialog.id, mode
             )
+
+    _register_standard_squads(workspace, source_quests, squads)
 
     return ModProject(
         name=_text(workspace.workspace_name) or "Qt Studio Project",
@@ -1638,7 +1787,7 @@ def _collect_imports(project: ModProject) -> set[str]:
 
 def generate_python_code(workspace: WorkspaceProject) -> str:
     """Генерирует автономный читаемый скрипт, возвращающий ``ModProject``."""
-    project = build_mod_project(workspace)
+    project = strip_standard_squads(build_mod_project(workspace))
     imports = sorted(_collect_imports(project))
 
     lines = [

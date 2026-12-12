@@ -940,11 +940,12 @@ class QtStudioWindowTests(unittest.TestCase):
                 ("story", "Карта сюжета"),
                 ("free_dialogs", "Свободные диалоги"),
                 ("code", "Код (.py)"),
+                ("build", "Сборка"),
             ):
                 self.assertIn(mode, window.mode_buttons)
                 self.assertEqual(window.mode_buttons[mode].text(), text)
                 self.assertNotIn(text, tab_texts)
-            self.assertEqual(len(window.mode_buttons), 4)
+            self.assertEqual(len(window.mode_buttons), 5)
             self.assertNotIn("merge", window.mode_buttons)
             self.assertFalse(
                 any(
@@ -960,6 +961,13 @@ class QtStudioWindowTests(unittest.TestCase):
             self.assertIn("def create_project", code)
             self.assertIn("ModProject(", code)
             self.assertTrue(window.code_page.editor.isReadOnly())
+
+            window.mode_buttons["build"].click()
+            self.assertIs(window.stack.currentWidget(), window.build_page)
+            self.assertTrue(window.mode_buttons["build"].isChecked())
+            self.assertIs(window.build_page.workspace, window.workspace)
+            self.assertIs(window.build_page, window.build_panel)
+
             window.tabs.tabBarClicked.emit(0)
             self.assertIs(window.stack.currentWidget(), window.quest_editor(0))
             self.assertTrue(window.mode_buttons["quests"].isChecked())
@@ -2001,12 +2009,21 @@ class RightPanelAndPersistenceTests(unittest.TestCase):
         finally:
             panel.close_databases()
 
-    def test_right_panel_mode_switch_three_tabs(self) -> None:
+    def test_right_panel_has_only_database_and_palette_tabs(self) -> None:
         from qt_studio.ui.widgets.right_panel import RightStudioPanel
 
         workspace = make_default_workspace("right_mod")
         panel = RightStudioPanel(workspace)
         try:
+            self.assertEqual(panel.stack.count(), 2)
+            self.assertEqual(
+                [panel.db_button.text(), panel.palette_button.text()],
+                ["База данных", "Палитра"],
+            )
+            self.assertFalse(hasattr(panel, "build_button"))
+            self.assertFalse(hasattr(panel, "build_page"))
+            self.assertFalse(hasattr(panel, "build_panel"))
+
             self.assertEqual(panel.current_mode, panel.MODE_DB)
             self.assertIs(panel.stack.currentWidget(), panel.db_page)
             self.assertTrue(panel.db_button.isChecked())
@@ -2017,24 +2034,18 @@ class RightPanelAndPersistenceTests(unittest.TestCase):
             self.assertTrue(panel.palette_button.isChecked())
             self.assertFalse(panel.db_button.isChecked())
 
-            panel.build_button.click()
-            self.assertEqual(panel.current_mode, panel.MODE_BUILD)
-            self.assertIs(panel.stack.currentWidget(), panel.build_page)
-            self.assertTrue(panel.build_button.isChecked())
-            self.assertFalse(panel.palette_button.isChecked())
-
             panel.db_button.click()
             self.assertEqual(panel.current_mode, panel.MODE_DB)
             self.assertIs(panel.stack.currentWidget(), panel.db_page)
 
             panel.show_resources()
-            panel.build_panel.build_started.emit()
-            self.assertEqual(panel.current_mode, panel.MODE_BUILD)
+            self.assertEqual(panel.current_mode, panel.MODE_DB)
         finally:
             panel.close_databases()
 
-    def test_main_window_has_build_mode_action(self) -> None:
+    def test_main_window_build_mode_opens_fullscreen_panel(self) -> None:
         from qt_studio.ui.app import MainWindow
+        from qt_studio.ui.widgets.build_panel import BuildPanel
 
         window = MainWindow()
         try:
@@ -2044,10 +2055,16 @@ class RightPanelAndPersistenceTests(unittest.TestCase):
                 for action in (menu.menu().actions() if menu.menu() else [])
             ]
             self.assertIn("Сборка и проверка", actions)
+            self.assertIn("build", window.mode_buttons)
+            self.assertEqual(window.mode_buttons["build"].text(), "Сборка")
+
             window.show_build_panel()
-            self.assertEqual(
-                window.right_panel.current_mode,
-                window.right_panel.MODE_BUILD,
+            self.assertIs(window.stack.currentWidget(), window.build_page)
+            self.assertIsInstance(window.build_page, BuildPanel)
+            self.assertTrue(window.mode_buttons["build"].isChecked())
+            self.assertIs(window.build_page.workspace, window.workspace)
+            self.assertIs(
+                window.build_page.project_path, window.current_project_path
             )
         finally:
             window.close()
@@ -2488,8 +2505,8 @@ class RightPanelAndPersistenceTests(unittest.TestCase):
             self.assertEqual(panel.clear_log_button.text(), "Очистить лог")
             panel.clear_log_button.click()
             self.assertEqual(panel.log.toPlainText(), "")
-            self.assertIn(
-                "Используются встроенные конфиги Anomaly 1.5.3",
+            self.assertEqual(
+                "По умолчанию: встроенные конфиги Anomaly 1.5.3",
                 panel.vanilla_edit.placeholderText(),
             )
 
@@ -2537,6 +2554,116 @@ class RightPanelAndPersistenceTests(unittest.TestCase):
                     (panel.last_gamedata_dir / relative).is_file(),
                     f"Не создан файл gamedata/{relative}",
                 )
+
+    def test_build_logs_go_to_studio_log_not_root_app_log(self) -> None:
+        import logging
+        import time
+
+        from qt_studio.core.compiler import studio_log_path
+        from qt_studio.ui.widgets.build_panel import BuildPanel
+
+        marker = f"studio-log-marker-{time.time_ns()}"
+        panel = BuildPanel(make_default_workspace("studio_log_mod"))
+        try:
+            with panel.capture_logs():
+                logging.getLogger("aqm.studio_test").info(marker)
+            path = studio_log_path()
+            self.assertTrue(path.is_file())
+            self.assertIn(marker, path.read_text(encoding="utf-8"))
+            app_log = PROJECT_ROOT / "logs" / "app.log"
+            if app_log.exists():
+                self.assertNotIn(
+                    marker,
+                    app_log.read_text(encoding="utf-8", errors="ignore"),
+                )
+        finally:
+            panel.deleteLater()
+
+    def test_stage_validation_error_uses_user_stage_number(self) -> None:
+        from qt_studio.ui.widgets.build_panel import BuildPanel
+
+        workspace = make_default_workspace("stage_validation_mod")
+        quest = workspace.quests[0]
+        quest.add_stage("Второй этап")
+        quest.stages[1].start_actions.append(
+            {"type": "remove_squad", "squad_alias": "missing_squad"}
+        )
+        panel = BuildPanel(workspace)
+        try:
+            self.assertFalse(panel.run_validation())
+            log = panel.log.toPlainText()
+            self.assertIn("этап 2", log)
+            self.assertIn("Второй этап", log)
+            self.assertIn(
+                "Подробности в qt_studio/logs/studio.log", log
+            )
+        finally:
+            panel.deleteLater()
+
+    def test_standard_squad_from_database_validates_without_false_error(
+        self,
+    ) -> None:
+        from qt_studio.ui.widgets.build_panel import BuildPanel
+
+        workspace = make_default_workspace("standard_squad_mod")
+        workspace.add_to_palette(
+            "squads", "stalker_sim_squad_advanced", "Штатный отряд"
+        )
+        stage = workspace.quests[0].stages[0]
+        stage.start_actions.extend(
+            [
+                {
+                    "type": "spawn_squad",
+                    "squad_alias": "stalker_sim_squad_advanced",
+                    "smart_alias": "zat_b7",
+                },
+                {
+                    "type": "remove_squad",
+                    "squad_alias": "stalker_sim_squad_advanced",
+                },
+            ]
+        )
+        panel = BuildPanel(workspace)
+        try:
+            self.assertTrue(panel.run_validation())
+            log = panel.log.toPlainText()
+            self.assertNotIn("отсутствующий отряд", log)
+            self.assertIn("[OK] Ошибок не обнаружено", log)
+        finally:
+            panel.deleteLater()
+
+    def test_build_page_buttons_validate_and_build_via_directory(self) -> None:
+        from unittest.mock import patch
+
+        from qt_studio.ui.widgets.build_panel import BuildPanel
+
+        panel = BuildPanel(make_default_workspace("button_build_mod"))
+        try:
+            panel.validate_button.click()
+            self.assertIn(
+                "[OK] Ошибок не обнаружено", panel.log.toPlainText()
+            )
+
+            with tempfile.TemporaryDirectory() as tmp:
+                output = Path(tmp) / "chosen"
+                with patch(
+                    "qt_studio.ui.widgets.build_panel.QFileDialog"
+                    ".getExistingDirectory",
+                    return_value=str(output),
+                ) as dialog:
+                    panel.build_button.click()
+                    dialog.assert_called_once()
+                    self.assertIn(
+                        "[OK] Сборка завершена", panel.log.toPlainText()
+                    )
+                    self.assertIsNotNone(panel.last_gamedata_dir)
+                    self.assertTrue(panel.last_gamedata_dir.is_dir())
+                    self.assertEqual(panel._last_export_dir, output)
+
+            panel.clear_log_button.click()
+            self.assertEqual(panel.log.toPlainText(), "")
+        finally:
+            panel.deleteLater()
 
     def test_build_uses_export_dialog_and_remembers_last_dir(self) -> None:
         from unittest.mock import patch
@@ -2708,7 +2835,7 @@ class FileAndViewMenuTests(unittest.TestCase):
                 "Экспортировать текущий квест (.py)...",
                 "Экспортировать весь проект (.py)...",
                 "Левая панель (Скелет квеста)",
-                "Правая панель (Ресурсы и Сборка)",
+                "Правая панель (БД и Палитра)",
                 "Показать БД",
                 "Показать Палитру",
                 "Показать Сборку",
@@ -2728,10 +2855,8 @@ class FileAndViewMenuTests(unittest.TestCase):
                 window.right_panel.MODE_PALETTE,
             )
             window.show_build_action.trigger()
-            self.assertEqual(
-                window.right_panel.current_mode,
-                window.right_panel.MODE_BUILD,
-            )
+            self.assertIs(window.stack.currentWidget(), window.build_page)
+            self.assertTrue(window.mode_buttons["build"].isChecked())
             window.reset_columns_action.trigger()
             self.assertTrue(all(size > 0 for size in editor.splitter.sizes()))
         finally:
@@ -4717,9 +4842,15 @@ class BuildPanelBlock4ATests(unittest.TestCase):
         finally:
             window.close()
 
-    def test_build_panel_has_no_single_build_and_no_overlap(self) -> None:
-        from PySide6.QtCore import QPoint
-        from PySide6.QtWidgets import QLabel, QPushButton, QScrollArea
+    def test_build_panel_has_two_columns_and_no_single_build(self) -> None:
+        from PySide6.QtGui import QTextOption
+        from PySide6.QtWidgets import (
+            QLabel,
+            QPlainTextEdit,
+            QPushButton,
+            QScrollArea,
+            QSplitter,
+        )
 
         from qt_studio.ui.widgets.build_panel import BuildPanel
 
@@ -4739,40 +4870,51 @@ class BuildPanelBlock4ATests(unittest.TestCase):
                 button.text() for button in panel.findChildren(QPushButton)
             ]
             self.assertNotIn("Собрать выбранное", button_texts)
+            self.assertIn("Проверить проект", button_texts)
+            self.assertIn("Собрать весь проект", button_texts)
+
+            splitter = panel.findChild(QSplitter, "buildSplitter")
+            self.assertIsNotNone(splitter)
+            assert splitter is not None
+            self.assertEqual(splitter.count(), 2)
 
             scroll = panel.findChild(QScrollArea, "buildScroll")
             self.assertIsNotNone(scroll)
             assert scroll is not None
             self.assertTrue(scroll.widgetResizable())
+            self.assertGreaterEqual(scroll.minimumWidth(), 440)
             self.assertGreaterEqual(panel.log.minimumHeight(), 180)
+            self.assertEqual(
+                panel.log.lineWrapMode(), QPlainTextEdit.WidgetWidth
+            )
+            self.assertEqual(
+                panel.log.wordWrapMode(),
+                QTextOption.WrapAtWordBoundaryOrAnywhere,
+            )
             self.assertGreaterEqual(
-                panel.merge_panel.files_list.minimumHeight(), 88
+                panel.merge_panel.files_list.minimumHeight(), 56
+            )
+            self.assertLessEqual(
+                panel.merge_panel.files_list.maximumHeight(), 68
+            )
+            self.assertTrue(
+                all(
+                    label.wordWrap()
+                    for label in panel.content.findChildren(QLabel)
+                )
             )
 
-            panel.resize(480, 620)
+            panel.resize(1440, 900)
             panel.show()
             self.app.processEvents()
-
-            def top(widget) -> int:
-                return widget.mapTo(panel.content, QPoint(0, 0)).y()
-
-            def bottom(widget) -> int:
-                return top(widget) + widget.height()
-
-            ordered = [
-                panel.merge_panel.files_list,
-                panel.merge_panel.auto_prefix_check,
-                panel.merge_panel.add_file_button,
-                panel.merge_panel.check_button,
-                panel.log,
-            ]
-            for previous, following in zip(ordered, ordered[1:]):
-                self.assertGreaterEqual(
-                    top(following),
-                    bottom(previous),
-                    f"{following.__class__.__name__} наезжает на "
-                    f"{previous.__class__.__name__}",
-                )
+            self.assertIs(splitter.widget(0), scroll)
+            self.assertIs(splitter.widget(1), panel.log.parentWidget())
+            self.assertGreater(panel.log.width(), 0)
+            self.assertGreater(panel.log.height(), 0)
+            sizes = splitter.sizes()
+            total = sum(sizes)
+            self.assertAlmostEqual(sizes[0] / total, 0.45, delta=0.03)
+            self.assertAlmostEqual(sizes[1] / total, 0.55, delta=0.03)
         finally:
             panel.isVisible() and panel.hide()
             panel.deleteLater()
@@ -4922,11 +5064,12 @@ class FullUiRegressionTests(unittest.TestCase):
                     ("story", "Карта сюжета"),
                     ("free_dialogs", "Свободные диалоги"),
                     ("code", "Код (.py)"),
+                    ("build", "Сборка"),
                 ):
                     self.assertNotIn(text, tab_texts)
                     self.assertIn(mode, window.mode_buttons)
                     self.assertEqual(window.mode_buttons[mode].text(), text)
-                self.assertEqual(len(window.mode_buttons), 4)
+                self.assertEqual(len(window.mode_buttons), 5)
                 self.assertNotIn("merge", window.mode_buttons)
                 window._switch_mode("story")
                 self.app.processEvents()
@@ -4943,12 +5086,10 @@ class FullUiRegressionTests(unittest.TestCase):
                     window.free_dialogs_page.right_panel.isHidden()
                 )
                 window.show_build_panel()
-                self.assertEqual(
-                    window.right_panel.current_mode,
-                    window.right_panel.MODE_BUILD,
-                )
+                self.assertIs(window.stack.currentWidget(), window.build_page)
+                self.assertTrue(window.mode_buttons["build"].isChecked())
                 self.assertTrue(
-                    hasattr(window.right_panel.build_panel, "merge_panel")
+                    hasattr(window.build_page, "merge_panel")
                 )
                 window._switch_mode("code")
                 self.assertIs(window.stack.currentWidget(), window.code_page)

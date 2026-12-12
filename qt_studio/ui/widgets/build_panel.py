@@ -12,8 +12,14 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Iterator
 
-from PySide6.QtCore import Signal
-from PySide6.QtGui import QColor, QFont, QTextCharFormat, QTextCursor
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtGui import (
+    QColor,
+    QFont,
+    QTextCharFormat,
+    QTextCursor,
+    QTextOption,
+)
 from PySide6.QtWidgets import (
     QFileDialog,
     QFrame,
@@ -24,11 +30,17 @@ from PySide6.QtWidgets import (
     QPushButton,
     QScrollArea,
     QSizePolicy,
+    QSplitter,
     QVBoxLayout,
     QWidget,
 )
 
-from qt_studio.core.compiler import build_mod_project
+from qt_studio.core.compiler import (
+    build_mod_project,
+    format_validation_message,
+    strip_standard_squads,
+    studio_log_path,
+)
 from qt_studio.core.models import WorkspaceProject
 from qt_studio.ui.widgets.merge_panel import MergePanel
 
@@ -100,20 +112,32 @@ class BuildPanel(QWidget):
     ) -> None:
         super().__init__(parent)
         self.workspace = workspace
+        self.project_path: Path | None = None
         self.last_build_dir: Path | None = None
         self.last_gamedata_dir: Path | None = None
         self.last_files: list[Path] = []
         self._last_export_dir: Path = Path.home()
 
-        outer = QVBoxLayout(self)
-        outer.setContentsMargins(0, 0, 0, 0)
+        outer = QHBoxLayout(self)
+        outer.setContentsMargins(10, 10, 10, 10)
         outer.setSpacing(0)
 
-        self.scroll = QScrollArea(self)
+        self.splitter = QSplitter(Qt.Horizontal, self)
+        self.splitter.setObjectName("buildSplitter")
+        self.splitter.setChildrenCollapsible(False)
+        outer.addWidget(self.splitter, 1)
+
+        # ------------------------------------------------------------------
+        # Левая колонка: настройки сборки и слияние.
+        # ------------------------------------------------------------------
+        self.scroll = QScrollArea(self.splitter)
         self.scroll.setObjectName("buildScroll")
         self.scroll.setWidgetResizable(True)
         self.scroll.setFrameShape(QFrame.NoFrame)
-        outer.addWidget(self.scroll, 1)
+        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+        self.scroll.setMinimumWidth(450)
+        self.splitter.addWidget(self.scroll)
 
         content = QWidget(self.scroll)
         content.setObjectName("buildContent")
@@ -121,72 +145,121 @@ class BuildPanel(QWidget):
         self.scroll.setWidget(content)
 
         layout = QVBoxLayout(content)
-        layout.setContentsMargins(10, 10, 10, 10)
+        layout.setContentsMargins(4, 4, 10, 4)
         layout.setSpacing(10)
 
-        title = QLabel("Сборка мода", content)
+        build_card = QFrame(content)
+        build_card.setObjectName("buildCard")
+        build_card.setFrameShape(QFrame.StyledPanel)
+        build_layout = QVBoxLayout(build_card)
+        build_layout.setContentsMargins(10, 8, 10, 8)
+        build_layout.setSpacing(6)
+
+        title = QLabel("Сборка мода (gamedata)", build_card)
         title.setObjectName("cardTitle")
-        layout.addWidget(title)
+        build_layout.addWidget(title)
         hint = QLabel(
-            "Сначала проверьте проект, затем соберите его в папку gamedata. "
-            "Сборка выполняется ядром aqm.",
-            content,
+            "Кнопка «Проверить проект» прогоняет все квесты через "
+            "валидатор aqm и показывает ошибки в терминале справа. "
+            "Кнопка «Собрать весь проект» просит папку через "
+            "«Сохранить как...», собирает туда мод и создаёт "
+            "подпапку gamedata. Готовую папку gamedata скопируйте в "
+            "корень Anomaly 1.5.3.",
+            build_card,
         )
         hint.setObjectName("mutedLabel")
         hint.setWordWrap(True)
-        layout.addWidget(hint)
+        build_layout.addWidget(hint)
 
-        whole_caption = QLabel("Сборка всего проекта", content)
-        whole_caption.setObjectName("fieldCaption")
-        layout.addWidget(whole_caption)
-
-        layout.addWidget(QLabel("Свои конфиги (необязательно):", content))
+        config_caption = QLabel(
+            "Свои конфиги (необязательно):", build_card
+        )
+        config_caption.setObjectName("fieldCaption")
+        config_tooltip = (
+            "Необязательно. По умолчанию студия использует встроенные "
+            "шаблоны конфигов Anomaly 1.5.3. Укажите путь к распакованной "
+            "папке configs только если используете собственные "
+            "модифицированные базовые конфиги"
+        )
+        config_caption.setToolTip(config_tooltip)
+        build_layout.addWidget(config_caption)
         vanilla_row = QHBoxLayout()
         vanilla_row.setSpacing(6)
-        self.vanilla_edit = QLineEdit(content)
+        self.vanilla_edit = QLineEdit(build_card)
         self.vanilla_edit.setPlaceholderText(
-            "Используются встроенные конфиги Anomaly 1.5.3 "
-            "(свой путь — только для GAMMA/EFP/модпаков)"
+            "По умолчанию: встроенные конфиги Anomaly 1.5.3"
         )
         self.vanilla_edit.setText("")
-        self.vanilla_browse_button = QPushButton("Обзор...", content)
-        self.vanilla_browse_button.setToolTip(
-            "Выбрать папку распакованных конфигов"
-        )
+        self.vanilla_edit.setToolTip(config_tooltip)
+        self.vanilla_browse_button = QPushButton("Обзор...", build_card)
+        self.vanilla_browse_button.setToolTip(config_tooltip)
         self.vanilla_browse_button.setSizePolicy(
             QSizePolicy.Preferred, QSizePolicy.Fixed
         )
         vanilla_row.addWidget(self.vanilla_edit, 1)
         vanilla_row.addWidget(self.vanilla_browse_button)
-        layout.addLayout(vanilla_row)
+        build_layout.addLayout(vanilla_row)
         self.vanilla_root_edit = self.vanilla_edit
         self.vanilla_root_button = self.vanilla_browse_button
 
         buttons = QHBoxLayout()
         buttons.setSpacing(6)
-        self.validate_button = QPushButton("Проверить", content)
-        self.build_button = QPushButton("Собрать весь проект", content)
+        self.validate_button = QPushButton("Проверить проект", build_card)
+        self.build_button = QPushButton("Собрать весь проект", build_card)
         for button in (self.validate_button, self.build_button):
+            button.setMinimumHeight(38)
             button.setSizePolicy(
                 QSizePolicy.MinimumExpanding, QSizePolicy.Fixed
             )
             buttons.addWidget(button, 1)
-        layout.addLayout(buttons)
+        build_layout.addLayout(buttons)
+        layout.addWidget(build_card)
+
+        merge_card = QFrame(content)
+        merge_card.setObjectName("buildCard")
+        merge_card.setFrameShape(QFrame.StyledPanel)
+        merge_layout = QVBoxLayout(merge_card)
+        merge_layout.setContentsMargins(10, 8, 10, 8)
+        merge_layout.setSpacing(6)
 
         merge_caption = QLabel(
-            "Слияние с внешними проектами (Merge)", content
+            "Слияние с внешними проектами (Merge)", merge_card
         )
-        merge_caption.setObjectName("fieldCaption")
-        layout.addWidget(merge_caption)
-        self.merge_panel = MergePanel(workspace, content, compact=True)
+        merge_caption.setObjectName("cardTitle")
+        merge_layout.addWidget(merge_caption)
+        merge_hint = QLabel(
+            "Добавьте .json рабочей зоны или готовый .py-скрипт, "
+            "проверьте конфликты ID и объедините проекты в текущую "
+            "рабочую зону. Подробности выводятся в терминал справа.",
+            merge_card,
+        )
+        merge_hint.setObjectName("mutedLabel")
+        merge_hint.setWordWrap(True)
+        merge_layout.addWidget(merge_hint)
+        self.merge_panel = MergePanel(workspace, merge_card, compact=True)
         self.merge_panel.set_log_sink(self._append_merge_log)
-        layout.addWidget(self.merge_panel)
+        merge_layout.addWidget(self.merge_panel)
+        layout.addWidget(merge_card)
+        layout.addStretch(1)
+
+        # Пояснения не должны распирать карточку вправо.
+        for label in content.findChildren(QLabel):
+            label.setWordWrap(True)
+
+        # ------------------------------------------------------------------
+        # Правая колонка: просторный терминал проверки и сборки.
+        # ------------------------------------------------------------------
+        terminal = QWidget(self.splitter)
+        terminal.setObjectName("buildTerminal")
+        terminal_layout = QVBoxLayout(terminal)
+        terminal_layout.setContentsMargins(12, 4, 4, 4)
+        terminal_layout.setSpacing(8)
 
         log_header = QHBoxLayout()
-        log_header.setSpacing(6)
-        log_caption = QLabel("Журнал сборки", content)
-        log_caption.setObjectName("fieldCaption")
-        self.clear_log_button = QPushButton("Очистить лог", content)
+        log_header.setSpacing(8)
+        log_caption = QLabel("Терминал проверки и сборки", terminal)
+        log_caption.setObjectName("cardTitle")
+        self.clear_log_button = QPushButton("Очистить лог", terminal)
         self.clear_log_button.setObjectName("secondaryButton")
         self.clear_log_button.setSizePolicy(
             QSizePolicy.Preferred, QSizePolicy.Fixed
@@ -194,17 +267,21 @@ class BuildPanel(QWidget):
         log_header.addWidget(log_caption)
         log_header.addStretch(1)
         log_header.addWidget(self.clear_log_button)
-        layout.addLayout(log_header)
+        terminal_layout.addLayout(log_header)
 
-        self.log = QPlainTextEdit(content)
+        self.log = QPlainTextEdit(terminal)
         self.log.setReadOnly(True)
         self.log.setObjectName("buildLog")
-        self.log.setPlaceholderText("Журнал проверки и сборки...")
-        self.log.setMinimumHeight(180)
+        self.log.setPlaceholderText(
+            "Здесь появятся отчёт валидации и список собранных файлов..."
+        )
+        self.log.setMinimumHeight(320)
+        self.log.setLineWrapMode(QPlainTextEdit.WidgetWidth)
+        self.log.setWordWrapMode(QTextOption.WrapAtWordBoundaryOrAnywhere)
         self.log.setSizePolicy(
             QSizePolicy.Expanding, QSizePolicy.Expanding
         )
-        log_font = QFont("Consolas", 10)
+        log_font = QFont("Consolas", 11)
         log_font.setFamilies(
             ["Cascadia Code", "Consolas", "Courier New", "monospace"]
         )
@@ -214,7 +291,11 @@ class BuildPanel(QWidget):
         self._log_font = log_font
         self.log_edit = self.log
         self.log_view = self.log
-        layout.addWidget(self.log, 1)
+        terminal_layout.addWidget(self.log, 1)
+        self.splitter.addWidget(terminal)
+        self.splitter.setStretchFactor(0, 45)
+        self.splitter.setStretchFactor(1, 55)
+        self._apply_splitter_ratio()
 
         self.validate_button.clicked.connect(self.run_validation)
         self.build_button.clicked.connect(
@@ -226,8 +307,25 @@ class BuildPanel(QWidget):
         self.merge_panel.merged.connect(self._on_merge_changed)
 
     # ------------------------------------------------------------------
-    # Пути и журнал
+    # Пропорции и пути
     # ------------------------------------------------------------------
+
+    def _apply_splitter_ratio(self) -> None:
+        """Держит левую и правую колонки в пропорции 45:55."""
+        if not hasattr(self, "splitter"):
+            return
+        total = max(self.splitter.width(), self.width(), 1)
+        left = max(450, int(total * 0.45))
+        left = min(left, total)
+        self.splitter.setSizes([left, max(0, total - left)])
+
+    def showEvent(self, event) -> None:  # noqa: N802 (Qt API)
+        super().showEvent(event)
+        self._apply_splitter_ratio()
+
+    def resizeEvent(self, event) -> None:  # noqa: N802 (Qt API)
+        super().resizeEvent(event)
+        self._apply_splitter_ratio()
 
     def default_output_path(self) -> str:
         """Нейтральная стартовая папка для диалога «Сохранить как...»."""
@@ -249,10 +347,23 @@ class BuildPanel(QWidget):
         """После слияния сообщает окну о новом состоянии проекта."""
         self.workspace_changed.emit()
 
-    def set_workspace(self, workspace: WorkspaceProject) -> None:
-        """Переключает панель на новую рабочую зону."""
+    def set_workspace(
+        self,
+        workspace: WorkspaceProject,
+        project_path: str | Path | None = None,
+    ) -> None:
+        """Переключает панель на новую рабочую зону и путь проекта."""
         self.workspace = workspace
+        self.project_path = (
+            Path(project_path) if project_path is not None else None
+        )
         self.merge_panel.set_workspace(workspace)
+
+    def set_project_path(self, project_path: str | Path | None) -> None:
+        """Запоминает актуальный путь проекта для страницы сборки."""
+        self.project_path = (
+            Path(project_path) if project_path is not None else None
+        )
 
     def choose_export_dir(self) -> Path | None:
         """Диалог «Сохранить как...»; ``None`` при отмене пользователем."""
@@ -276,7 +387,7 @@ class BuildPanel(QWidget):
 
     @contextmanager
     def capture_logs(self) -> Iterator[None]:
-        """Ловит ``INFO``/``WARNING``/``ERROR`` корневого логгера в журнал."""
+        """Пишет логи студии в ``qt_studio/logs/studio.log`` и в терминал."""
         handler = _BuildLogHandler(self)
         root = logging.getLogger()
         aqm_logger = logging.getLogger("aqm")
@@ -286,11 +397,36 @@ class BuildPanel(QWidget):
             root.setLevel(logging.INFO)
         if aqm_logger.level == logging.NOTSET or aqm_logger.level > logging.INFO:
             aqm_logger.setLevel(logging.INFO)
+
+        file_handler = logging.FileHandler(
+            studio_log_path(), encoding="utf-8"
+        )
+        file_handler.setLevel(logging.INFO)
+        file_handler.setFormatter(
+            logging.Formatter(
+                "%(asctime)s %(levelname)s %(name)s: %(message)s"
+            )
+        )
+        detached: list[tuple[logging.Logger, logging.Handler]] = []
+        for logger in (root, aqm_logger):
+            for existing in list(logger.handlers):
+                if not isinstance(existing, logging.FileHandler):
+                    continue
+                if Path(existing.baseFilename).name != "app.log":
+                    continue
+                logger.removeHandler(existing)
+                detached.append((logger, existing))
+
         root.addHandler(handler)
+        root.addHandler(file_handler)
         try:
             yield
         finally:
+            root.removeHandler(file_handler)
+            file_handler.close()
             root.removeHandler(handler)
+            for logger, existing in detached:
+                logger.addHandler(existing)
             root.setLevel(old_root_level)
             aqm_logger.setLevel(old_aqm_level)
             handler.close()
@@ -312,7 +448,7 @@ class BuildPanel(QWidget):
         level: str | None = None,
     ) -> None:
         """Дописывает plain-text строку в журнал в стиле терминала VS Code."""
-        raw = str(text)
+        raw = format_validation_message(self.workspace, str(text))
         if level is None:
             for token, name in self._LEVEL_TOKENS:
                 if raw.startswith(token):
@@ -392,7 +528,7 @@ class BuildPanel(QWidget):
                 else:
                     self._append(
                         "[ERROR] Валидатор нашёл ошибки. "
-                        "Подробности в logs/app.log.",
+                        "Подробности в qt_studio/logs/studio.log.",
                         "#ff7b86",
                     )
                 return result
@@ -459,6 +595,7 @@ class BuildPanel(QWidget):
 
     def _compile_project(self, project) -> bool:
         """Выполняет сборку готового ``ModProject`` в ``gamedata``."""
+        project = strip_standard_squads(project)
         output_dir = self._target_dir()
         output_root = output_dir.parent
         vanilla_text = self.vanilla_edit.text().strip()

@@ -1,8 +1,9 @@
-"""Правая колонка редактора: БД, палитра и сборка мода.
+"""Правая колонка редактора: база данных и палитра.
 
-``RightStudioPanel`` переключает три полноразмерные страницы
-(``MODE_DB``, ``MODE_PALETTE``, ``MODE_BUILD``) и синхронизирует палитру
-между поиском по БД, кастомными сущностями и сборкой.
+``RightStudioPanel`` переключает две полноразмерные страницы
+(``MODE_DB`` и ``MODE_PALETTE``) и синхронизирует палитру между поиском
+по БД и кастомными сущностями. Сборка мода вынесена в отдельный раздел
+главного окна.
 """
 
 from __future__ import annotations
@@ -19,21 +20,19 @@ from PySide6.QtWidgets import (
 )
 
 from qt_studio.core.models import WorkspaceProject
-from qt_studio.ui.widgets.build_panel import BuildPanel
 from qt_studio.ui.widgets.completion import CompletionHub, get_completion_hub
 from qt_studio.ui.widgets.db_search import DatabaseSearchWidget
 from qt_studio.ui.widgets.palette_panel import PalettePanel
 
 
 class RightStudioPanel(QWidget):
-    """Три полноразмерные вкладки: поиск по БД, палитра и сборка."""
+    """Две полноразмерные вкладки: база данных и палитра."""
 
     palette_changed = Signal()
     mode_changed = Signal(str)
 
     MODE_DB = "db"
     MODE_PALETTE = "palette"
-    MODE_BUILD = "build"
     #: Совместимый псевдоним прежнего режима «Ресурсы».
     MODE_RESOURCES = MODE_DB
 
@@ -55,18 +54,15 @@ class RightStudioPanel(QWidget):
 
         switch = QHBoxLayout()
         switch.setSpacing(6)
-        self.db_button = QPushButton("БД", self)
+        self.db_button = QPushButton("База данных", self)
         self.db_button.setToolTip("Поиск по базе Anomaly")
         self.palette_button = QPushButton("Палитра", self)
         self.palette_button.setToolTip("Палитра и инфопоршни проекта")
-        self.build_button = QPushButton("Сборка", self)
-        self.build_button.setToolTip("Проверка и сборка мода")
         self.mode_group = QButtonGroup(self)
         self.mode_group.setExclusive(True)
         for button, mode in (
             (self.db_button, self.MODE_DB),
             (self.palette_button, self.MODE_PALETTE),
-            (self.build_button, self.MODE_BUILD),
         ):
             button.setCheckable(True)
             button.setSizePolicy(
@@ -103,32 +99,20 @@ class RightStudioPanel(QWidget):
         self.palette_panel.refresh()
         palette_layout.addWidget(self.palette_panel, 1)
 
-        self.build_page = QWidget(self.stack)
-        build_layout = QVBoxLayout(self.build_page)
-        build_layout.setContentsMargins(0, 0, 0, 0)
-        build_layout.setSpacing(0)
-        self.build_panel = BuildPanel(workspace, self.build_page)
-        build_layout.addWidget(self.build_panel, 1)
-
         self.stack.addWidget(self.db_page)
         self.stack.addWidget(self.palette_page)
-        self.stack.addWidget(self.build_page)
 
         # Псевдонимы, удобные для тестов и внешних интеграций.
         self.resources_page = self.db_page
         self.db_tab = self.db_search
         self.palette_tab = self.palette_panel
-        self.build_tab = self.build_panel
         self.resources_mode_button = self.db_button
         self.resources_button = self.db_button
         self.db_mode_button = self.db_button
         self.palette_mode_button = self.palette_button
-        self.build_mode_button = self.build_button
 
         self.db_button.clicked.connect(self.show_db)
         self.palette_button.clicked.connect(self.show_palette)
-        self.build_button.clicked.connect(self.show_build)
-        self.build_panel.build_started.connect(self.show_build)
         self.db_search.palette_changed.connect(self._on_palette_changed)
         self.palette_panel.changed.connect(self._on_palette_changed)
         self.palette_panel.palette_changed.connect(
@@ -142,17 +126,13 @@ class RightStudioPanel(QWidget):
 
     @property
     def current_mode(self) -> str:
-        """Текущий режим: ``db``, ``palette`` или ``build``."""
+        """Текущий режим: ``db`` или ``palette``."""
         return self._mode
 
     def _set_mode(self, mode: str, page: QWidget, button: QPushButton) -> None:
         self._mode = mode
         self.stack.setCurrentWidget(page)
-        for candidate in (
-            self.db_button,
-            self.palette_button,
-            self.build_button,
-        ):
+        for candidate in (self.db_button, self.palette_button):
             candidate.setChecked(candidate is button)
         self.mode_changed.emit(mode)
 
@@ -164,10 +144,6 @@ class RightStudioPanel(QWidget):
         """Показывает палитру и инфопоршни на всю высоту."""
         self._set_mode(self.MODE_PALETTE, self.palette_page, self.palette_button)
 
-    def show_build(self) -> None:
-        """Показывает валидацию, сборку и большой лог."""
-        self._set_mode(self.MODE_BUILD, self.build_page, self.build_button)
-
     def show_resources(self) -> None:
         """Совместимый псевдоним: открывает вкладку поиска по БД."""
         self.show_db()
@@ -175,9 +151,7 @@ class RightStudioPanel(QWidget):
     def set_mode(self, mode: str) -> None:
         """Переключает режим по строковому имени."""
         normalized = str(mode or "").strip().casefold()
-        if normalized == self.MODE_BUILD:
-            self.show_build()
-        elif normalized == self.MODE_PALETTE:
+        if normalized == self.MODE_PALETTE:
             self.show_palette()
         else:
             self.show_db()
@@ -209,7 +183,6 @@ class RightStudioPanel(QWidget):
         self.workspace = workspace
         self.db_search.workspace = workspace
         self.palette_panel.workspace = workspace
-        self.build_panel.set_workspace(workspace)
         self.workspace.sync_custom_palette()
         self._compact_custom_labels()
         self.palette_panel.refresh()

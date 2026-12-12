@@ -56,6 +56,7 @@ from qt_studio.core.models import (
 from qt_studio.core.quest_deletion import execute_cascade_delete
 from qt_studio.ui.styles import BUSY_OVERLAY_STYLESHEET
 from qt_studio.ui.theme import install_wheel_guard
+from qt_studio.ui.widgets.build_panel import BuildPanel
 from qt_studio.ui.widgets.completion import (
     CompletionHub,
     get_completion_hub,
@@ -605,6 +606,7 @@ class MainWindow(QMainWindow):
             ("story", "Карта сюжета"),
             ("free_dialogs", "Свободные диалоги"),
             ("code", "Код (.py)"),
+            ("build", "Сборка"),
         ):
             button = QPushButton(text, top)
             button.setObjectName("modeButton")
@@ -650,6 +652,9 @@ class MainWindow(QMainWindow):
         self.code_page = CodePage(self)
         self.story_page = StoryMapWidget(self.workspace, self)
         self.free_dialogs_page = FreeDialogsWidget(self.workspace, self)
+        self.build_page = BuildPanel(self.workspace, self)
+        self.build_panel = self.build_page
+        self.build_page.workspace_changed.connect(self._on_merge_changed)
         self.story_map = self.story_page
         self.free_dialogs = self.free_dialogs_page
         self.story_page.quest_open_requested.connect(self._open_quest_by_index)
@@ -772,7 +777,7 @@ class MainWindow(QMainWindow):
         self.left_panel_action.setCheckable(True)
         self.left_panel_action.setChecked(True)
         self.right_panel_action = view_menu.addAction(
-            "Правая панель (Ресурсы и Сборка)"
+            "Правая панель (БД и Палитра)"
         )
         self.right_panel_action.setCheckable(True)
         self.right_panel_action.setChecked(True)
@@ -899,11 +904,8 @@ class MainWindow(QMainWindow):
         self.show_db_panel()
 
     def show_build_panel(self) -> None:
-        """Переключает правую колонку в режим сборки и проверки."""
-        panel = self.right_panel
-        if panel is not None:
-            self.right_panel_action.setChecked(True)
-            panel.show_build()
+        """Открывает полноэкранный раздел «Сборка»."""
+        self._switch_mode("build")
 
     def reset_columns(self) -> None:
         """Сбрасывает пропорции колонок во всех редакторах."""
@@ -952,6 +954,7 @@ class MainWindow(QMainWindow):
         )
         self.set_workspace(workspace)
         self.current_project_path = None
+        self.build_page.set_project_path(None)
         self.is_dirty = False
         self.ensure_workspace_active()
         self.update_window_title()
@@ -1021,6 +1024,7 @@ class MainWindow(QMainWindow):
             QMessageBox.critical(self, "Сохранение", str(exc))
             return False
         self.current_project_path = Path(target)
+        self.build_page.set_project_path(self.current_project_path)
         self.is_dirty = False
         self.update_window_title()
         record_recent_project(target)
@@ -1052,6 +1056,7 @@ class MainWindow(QMainWindow):
             QMessageBox.critical(self, "Открытие проекта", str(exc))
             return False
         self.current_project_path = Path(path)
+        self.build_page.set_project_path(self.current_project_path)
         self.is_dirty = False
         self.ensure_workspace_active()
         self.update_window_title()
@@ -1085,6 +1090,7 @@ class MainWindow(QMainWindow):
             QMessageBox.critical(self, "Импорт", str(exc))
             return False
         self.current_project_path = None
+        self.build_page.set_project_path(None)
         self.is_dirty = True
         self.ensure_workspace_active()
         self.update_window_title()
@@ -1187,6 +1193,7 @@ class MainWindow(QMainWindow):
                 self.story_page,
                 self.free_dialogs_page,
                 self.code_page,
+                self.build_page,
                 self.empty_page,
             ):
                 self.stack.removeWidget(page)
@@ -1198,6 +1205,9 @@ class MainWindow(QMainWindow):
             self.completion_hub.set_workspace(workspace)
             self.story_page.set_workspace(workspace)
             self.free_dialogs_page.set_workspace(workspace)
+            self.build_page.set_workspace(
+                workspace, self.current_project_path
+            )
             free_panel = getattr(self.free_dialogs_page, "right_panel", None)
             if free_panel is not None:
                 free_panel.set_workspace(workspace)
@@ -1211,6 +1221,7 @@ class MainWindow(QMainWindow):
                 self.story_page,
                 self.free_dialogs_page,
                 self.code_page,
+                self.build_page,
                 self.empty_page,
             ):
                 self.stack.addWidget(page)
@@ -1259,6 +1270,7 @@ class MainWindow(QMainWindow):
             self.story_page,
             self.free_dialogs_page,
             self.code_page,
+            self.build_page,
             self.empty_page,
         ):
             self.stack.addWidget(page)
@@ -1439,6 +1451,11 @@ class MainWindow(QMainWindow):
         """Индекс страницы ``Код (.py)`` в стеке."""
         return self.quest_count + 2
 
+    @property
+    def build_index(self) -> int:
+        """Индекс страницы ``Сборка`` в стеке."""
+        return self.quest_count + 3
+
     def _sync_mode_buttons(self) -> None:
         """Подсвечивает системную кнопку активного режима."""
         button = self.mode_buttons.get(self._mode)
@@ -1482,6 +1499,12 @@ class MainWindow(QMainWindow):
             self._mode = "code"
             self.stack.setCurrentWidget(self.code_page)
             self.refresh_code()
+        elif mode == "build":
+            self._mode = "build"
+            self.build_page.set_workspace(
+                self.workspace, self.current_project_path
+            )
+            self.stack.setCurrentWidget(self.build_page)
         self._sync_mode_buttons()
 
     # ------------------------------------------------------------------

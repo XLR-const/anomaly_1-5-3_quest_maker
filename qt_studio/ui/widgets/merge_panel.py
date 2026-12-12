@@ -101,8 +101,8 @@ class MergePanel(QWidget):
         else:
             self.files_list = QListWidget(self)
             self.files_list.setObjectName("mergeFilesList")
-            self.files_list.setMinimumHeight(88)
-            self.files_list.setMaximumHeight(132)
+            self.files_list.setMinimumHeight(56)
+            self.files_list.setMaximumHeight(68)
             root.addWidget(self.files_list)
             self._build_file_controls(root)
             self._build_action_controls(root)
@@ -124,7 +124,8 @@ class MergePanel(QWidget):
     def _build_file_controls(self, layout) -> None:
         """Список файлов, авто-префикс и кнопки добавления/удаления."""
         self.files_list.setObjectName("mergeFilesList")
-        self.files_list.setMinimumHeight(88)
+        self.files_list.setMinimumHeight(56)
+        self.files_list.setMaximumHeight(68)
 
         self.auto_prefix_check = QCheckBox(
             "Авто-префикс при конфликте ID", self
