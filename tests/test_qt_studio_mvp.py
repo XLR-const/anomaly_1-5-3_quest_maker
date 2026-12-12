@@ -1407,7 +1407,7 @@ class QtStudioWindowTests(unittest.TestCase):
             editor = row._editors["start_next_quest.target_quest_id"]
             self.assertIsInstance(editor, QuestComboBox)
             self.assertIn(
-                "Выберите следующий квест проекта...",
+                "Выберите следующий квест проекта",
                 editor.lineEdit().placeholderText(),
             )
             labels = [
@@ -1476,6 +1476,234 @@ class QtStudioWindowTests(unittest.TestCase):
         finally:
             row.hide()
             row.deleteLater()
+
+    def test_clear_smart_page_has_readable_vertical_layout(self) -> None:
+        """Тип действия не обрезан, поля clear_smart идут строками и подписаны."""
+        from PySide6.QtCore import QPoint
+        from PySide6.QtWidgets import (
+            QCheckBox,
+            QComboBox,
+            QLabel,
+            QLineEdit,
+            QWidget,
+        )
+
+        from qt_studio.ui.widgets.rule_rows import (
+            ActionRuleRow,
+            PaletteComboBox,
+        )
+
+        workspace = make_default_workspace("clear_smart_layout_mod")
+        workspace.quests[0].id = "quest_a"
+        row = ActionRuleRow(workspace=workspace, task_id="quest_a")
+        try:
+            row.set_data(
+                {
+                    "type": "clear_smart",
+                    "smart_alias": "esc_smart_terrain_2_12",
+                    "faction": "",
+                }
+            )
+            row.resize(1000, 220)
+            row.show()
+            self.app.processEvents()
+
+            self.assertGreaterEqual(row.type_combo.width(), 220)
+            self.assertGreaterEqual(
+                row.type_combo.view().minimumWidth(), 340
+            )
+
+            page = row._pages["clear_smart"]
+            smart = row._editors["clear_smart.smart_alias"]
+            faction = row._editors["clear_smart.faction"]
+            story_ids = row._editors["clear_smart.keep_story_ids"]
+            giver = row._editors["clear_smart.allow_giver_smart"]
+
+            self.assertIsInstance(smart, PaletteComboBox)
+            self.assertGreaterEqual(smart.width(), 220)
+            self.assertGreaterEqual(smart.height(), 30)
+
+            self.assertIsInstance(faction, PaletteComboBox)
+            self.assertGreaterEqual(faction.width(), 220)
+            self.assertIn(
+                "Все отряды", faction.lineEdit().placeholderText()
+            )
+            self.assertIn("bandit", faction.lineEdit().placeholderText())
+            self.assertIn("все отряды", faction.toolTip())
+
+            self.assertIsInstance(story_ids, QLineEdit)
+            self.assertGreaterEqual(story_ids.width(), 220)
+            self.assertIn(
+                "esc_2_12_stalker_wolf", story_ids.placeholderText()
+            )
+            self.assertIn("нельзя удалять", story_ids.toolTip())
+
+            self.assertIsInstance(giver, QCheckBox)
+            self.assertIn(
+                "домашнего смарта квестодателя", giver.text()
+            )
+            self.assertIn("защищает", giver.toolTip())
+            self.assertGreaterEqual(
+                giver.width(), giver.sizeHint().width()
+            )
+
+            smart_pos = smart.mapTo(page, QPoint(0, 0))
+            faction_pos = faction.mapTo(page, QPoint(0, 0))
+            story_pos = story_ids.mapTo(page, QPoint(0, 0))
+            giver_pos = giver.mapTo(page, QPoint(0, 0))
+            self.assertGreater(faction_pos.y(), smart_pos.y())
+            self.assertGreater(story_pos.y(), faction_pos.y())
+            self.assertGreater(giver_pos.y(), story_pos.y())
+
+            for widget in page.findChildren(QWidget):
+                if not widget.isVisible():
+                    continue
+                if isinstance(widget, QLineEdit) and isinstance(
+                    widget.parentWidget(), QComboBox
+                ):
+                    continue  # внутренний редактор комбобокса
+                self.assertGreaterEqual(widget.width(), 40, widget)
+                if isinstance(widget, QLabel):
+                    self.assertTrue(widget.text().strip(), widget)
+        finally:
+            row.hide()
+            row.deleteLater()
+
+    def test_multiparam_pages_have_tooltips_and_stay_readable(self) -> None:
+        """Многопараметровые правила: тултипы у подписей/полей и ширина >=45."""
+        from PySide6.QtWidgets import (
+            QAbstractSpinBox,
+            QCheckBox,
+            QComboBox,
+            QLabel,
+            QLineEdit,
+            QSpinBox,
+            QWidget,
+        )
+
+        from qt_studio.ui.widgets.rule_rows import (
+            ActionRuleRow,
+            ConditionRuleRow,
+        )
+
+        workspace = make_default_workspace("multiparam_layout_mod")
+        workspace.quests[0].id = "quest_a"
+        cases = (
+            (ActionRuleRow, "clear_smart"),
+            (ActionRuleRow, "spawn_squad"),
+            (ActionRuleRow, "spawn_npc_item"),
+            (ActionRuleRow, "start_next_quest"),
+            (ConditionRuleRow, "warfare_capture"),
+        )
+        for row_class, type_name in cases:
+            row = row_class(workspace=workspace, task_id="quest_a")
+            try:
+                row.set_data({"type": type_name})
+                row.resize(1000, 320)
+                row.show()
+                self.app.processEvents()
+                page = row._pages[type_name]
+                visible = [
+                    widget
+                    for widget in page.findChildren(QWidget)
+                    if widget.isVisible()
+                ]
+                labels = [
+                    widget for widget in visible if isinstance(widget, QLabel)
+                ]
+                self.assertTrue(labels, type_name)
+                for label in labels:
+                    self.assertTrue(label.text().strip(), type_name)
+                    self.assertTrue(label.toolTip().strip(), type_name)
+                for widget in visible:
+                    if isinstance(widget, QLineEdit) and isinstance(
+                        widget.parentWidget(), (QComboBox, QAbstractSpinBox)
+                    ):
+                        continue  # внутренний редактор комбобокса/спинбокса
+                    self.assertGreaterEqual(
+                        widget.width(), 45, (type_name, widget)
+                    )
+                    if isinstance(
+                        widget,
+                        (QLineEdit, QSpinBox, QCheckBox, QComboBox),
+                    ):
+                        self.assertTrue(
+                            widget.toolTip().strip(),
+                            (type_name, widget),
+                        )
+            finally:
+                row.hide()
+                row.deleteLater()
+
+    def test_actions_compact_cards_and_no_take_item_duplicate(self) -> None:
+        """Нет дубля «Отнять предмет», set_target вертикален, карточки компактны."""
+        from PySide6.QtCore import QPoint
+
+        from qt_studio.ui.widgets.rule_rows import ActionRuleRow
+
+        workspace = make_default_workspace("compact_cards_mod")
+        workspace.quests[0].id = "quest_a"
+        row = ActionRuleRow(workspace=workspace, task_id="quest_a")
+        try:
+            labels = [
+                row.type_combo.itemText(index)
+                for index in range(row.type_combo.count())
+            ]
+            self.assertIn("Забрать предмет", labels)
+            self.assertNotIn("Отнять предмет", labels)
+            self.assertEqual(
+                [row.type_combo.itemData(index) for index in range(row.type_combo.count())]
+                .count("remove_item"),
+                1,
+            )
+            self.assertNotIn(
+                "take_item",
+                [
+                    row.type_combo.itemData(index)
+                    for index in range(row.type_combo.count())
+                ],
+            )
+
+            row.set_data(
+                {
+                    "type": "take_item",
+                    "item_alias": "itm_pda_common",
+                    "count": 1,
+                }
+            )
+            # Старый ключ по-прежнему загружается и сохраняется без потерь.
+            self.assertEqual(row.to_item()["type"], "take_item")
+
+            row.set_data({"type": "set_target"})
+            row.resize(900, 240)
+            row.show()
+            self.app.processEvents()
+            squad = row._editors["set_target.squad_alias"]
+            smart = row._editors["set_target.smart_alias"]
+            squad_pos = squad.mapTo(row, QPoint(0, 0))
+            smart_pos = smart.mapTo(row, QPoint(0, 0))
+            self.assertGreater(smart_pos.y(), squad_pos.y())
+        finally:
+            row.hide()
+            row.deleteLater()
+
+        heights = {}
+        for type_name in ("give_money", "give_info", "clear_smart"):
+            single = ActionRuleRow(workspace=workspace, task_id="quest_a")
+            try:
+                single.set_data({"type": type_name})
+                single.resize(900, 320)
+                single.show()
+                self.app.processEvents()
+                heights[type_name] = single.sizeHint().height()
+            finally:
+                single.hide()
+                single.deleteLater()
+        self.assertLess(heights["give_money"], heights["clear_smart"])
+        self.assertLess(heights["give_info"], heights["clear_smart"])
+        self.assertGreater(
+            heights["clear_smart"] - heights["give_money"], 60
+        )
 
     def test_rule_rows_create_type_pages_lazily(self) -> None:
         """Страницы типов создаются только при первом обращении."""
@@ -2021,6 +2249,36 @@ class RightPanelAndPersistenceTests(unittest.TestCase):
         finally:
             combo.hide()
             combo.deleteLater()
+
+    def test_first_show_popup_stays_open(self) -> None:
+        """Первый showPopup() не закрывается сам после инициализации модели."""
+        from qt_studio.ui.widgets.rule_rows import (
+            PaletteComboBox,
+            QuestComboBox,
+        )
+
+        workspace = make_default_workspace("first_popup_mod")
+        workspace.add_to_palette("npcs", "esc_2_12_stalker_wolf", "Волк")
+        combos = (
+            PaletteComboBox("npcs", workspace),
+            QuestComboBox(workspace),
+        )
+        for combo in combos:
+            try:
+                combo.resize(240, 30)
+                combo.show()
+                self.app.processEvents()
+                combo.showPopup()
+                self.app.processEvents()
+                self.assertTrue(combo.view().isVisible())
+                self.app.processEvents()
+                self.assertTrue(
+                    combo.view().isVisible(), type(combo).__name__
+                )
+            finally:
+                combo.hidePopup()
+                combo.hide()
+                combo.deleteLater()
 
     def test_palette_combo_compact_items_popup_filter_and_manual_id(self) -> None:
         from PySide6.QtCore import Qt

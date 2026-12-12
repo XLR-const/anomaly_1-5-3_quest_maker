@@ -16,7 +16,6 @@ from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
     QCompleter,
-    QFormLayout,
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -287,6 +286,8 @@ class PaletteComboBox(QComboBox):
 
     def showPopup(self) -> None:  # noqa: N802 (Qt API)
         """Открывает широкое меню, не обрезая читаемые названия."""
+        # Модель и completer готовятся до открытия попапа, иначе
+        # setModel()/setCompleter() на лету закрывают только что открытый список.
         self._ensure_items()
         _ensure_combo_completer(self)
         self.view().setMinimumWidth(
@@ -295,9 +296,9 @@ class PaletteComboBox(QComboBox):
         super().showPopup()
 
     def focusInEvent(self, event) -> None:  # noqa: N802 (Qt API)
-        """Лениво создаёт completer только при первом фокусе."""
-        self._ensure_items()
-        _ensure_combo_completer(self)
+        """Готовит пункты заранее, не трогая открытый попап."""
+        if not self.view().isVisible():
+            self._ensure_items()
         super().focusInEvent(event)
 
     def focusOutEvent(self, event) -> None:  # noqa: N802 (Qt API)
@@ -313,7 +314,15 @@ class PaletteComboBox(QComboBox):
         """Показывает полное значение и ID в подсказке закрытого поля."""
         value = self.get_value()
         text = str(self.currentText() or "").strip()
-        self.setToolTip(f"{text}\nID: {value}" if value else text)
+        lines = []
+        base = str(getattr(self, "_param_tooltip", "") or "")
+        if base:
+            lines.append(base)
+        if text:
+            lines.append(f"Выбрано: {text}")
+        if value and value != text:
+            lines.append(f"ID: {value}")
+        self.setToolTip("\n".join(lines))
         # Во время ручного набора курсор не трогаем: иначе буквы
         # печатаются задом наперёд (курсор прыгает в начало).
         if not _editor_focused(self):
@@ -329,7 +338,9 @@ class PaletteComboBox(QComboBox):
     def _open_popup_deferred(self) -> None:
         """Отложенный показ списка (первый клик срабатывает стабильно)."""
         self._popup_pending = False
-        if self.isVisible() and not self.view().isVisible():
+        if self.view().isVisible():
+            return
+        if self.isVisible():
             self.showPopup()
 
     def eventFilter(self, watched, event) -> bool:  # noqa: N802 (Qt API)
@@ -339,6 +350,9 @@ class PaletteComboBox(QComboBox):
             and event.type() == QEvent.MouseButtonPress
             and event.button() == Qt.LeftButton
         ):
+            # Готовим модель/completer до отложенного открытия попапа.
+            self._ensure_items()
+            _ensure_combo_completer(self)
             self._schedule_popup()
         return super().eventFilter(watched, event)
 
@@ -513,9 +527,9 @@ class QuestComboBox(QComboBox):
         super().showPopup()
 
     def focusInEvent(self, event) -> None:  # noqa: N802 (Qt API)
-        """Лениво создаёт completer только при первом фокусе."""
-        self._ensure_items()
-        _ensure_combo_completer(self)
+        """Готовит пункты заранее, не трогая открытый попап."""
+        if not self.view().isVisible():
+            self._ensure_items()
         super().focusInEvent(event)
 
     def focusOutEvent(self, event) -> None:  # noqa: N802 (Qt API)
@@ -527,7 +541,15 @@ class QuestComboBox(QComboBox):
         """Показывает полное значение и ID в подсказке закрытого поля."""
         value = self.get_value()
         text = str(self.currentText() or "").strip()
-        self.setToolTip(f"{text}\nID: {value}" if value else text)
+        lines = []
+        base = str(getattr(self, "_param_tooltip", "") or "")
+        if base:
+            lines.append(base)
+        if text:
+            lines.append(f"Выбрано: {text}")
+        if value and value != text:
+            lines.append(f"ID: {value}")
+        self.setToolTip("\n".join(lines))
         # Во время ручного набора курсор не трогаем: иначе буквы
         # печатаются задом наперёд (курсор прыгает в начало).
         if not _editor_focused(self):
@@ -671,7 +693,6 @@ ACTION_TYPES: list[tuple[str, str]] = [
     ("Убрать поршень", "remove_info"),
     ("Выдать предмет", "give_item"),
     ("Забрать предмет", "remove_item"),
-    ("Отнять предмет", "take_item"),
     ("Выдать деньги", "give_money"),
     ("Забрать деньги", "take_money"),
     ("Заспавнить отряд", "spawn_squad"),
@@ -797,6 +818,115 @@ FIELD_COMPLETION_CATEGORIES: dict[tuple[str, str], tuple[str, ...]] = {
     ("remove_squad", "squad_alias"): ("squads",),
 }
 
+#: Понятные подсказки параметров (тип правила, поле).
+PARAM_TOOLTIPS: dict[tuple[str, str], str] = {
+    ("has_info", "info"): "Имя инфопоршня, наличие которого проверяется у игрока",
+    ("dont_has_info", "info"): "Имя инфопоршня, которого не должно быть у игрока",
+    ("has_item", "item_alias"): "ID предмета, который должен быть у игрока",
+    ("has_item", "count"): "Минимальное количество предметов в инвентаре",
+    ("has_money", "amount"): "Сумма денег в рублях, которая должна быть у игрока",
+    ("smart_owner", "smart_alias"): "ID смарта, владельца которого нужно проверить",
+    ("smart_owner", "faction"): "ID фракции, которой должен принадлежать смарт",
+    ("squad_dead", "squad_id"): "ID отряда, гибель которого отслеживается",
+    ("squad_dead", "death_info"): "Инфопоршень, выдаваемый при гибели отряда",
+    ("warfare_capture", "smart_alias"): "ID смарта, который участвует в захвате",
+    ("warfare_capture", "enemy_squad_alias"): "ID вражеского отряда на смарте",
+    ("warfare_capture", "ally_squad_alias"): "ID союзного отряда на смарте",
+    ("warfare_capture", "ally_count"): "Сколько союзников должно быть на смарте",
+    ("give_task", "task_id"): "Квест проекта, который будет выдан игроку",
+    ("start_next_quest", "target_quest_id"): "Следующий квест цепочки",
+    ("start_next_quest", "link_role"): "Как связать следующий квест на карте сюжета",
+    ("start_next_quest", "add_bridge_stage"): "Добавить промежуточный этап-связку в КПК",
+    ("start_next_quest", "bridge_title"): "Заголовок промежуточного этапа в КПК",
+    ("start_next_quest", "bridge_descr"): "Описание промежуточного этапа в КПК",
+    ("start_next_quest", "bridge_target_alias"): "Метка на карте для этапа-связки",
+    ("give_info", "info"): "Имя инфопоршня, который будет выдан игроку",
+    ("remove_info", "info"): "Имя инфопоршня, который будет убран у игрока",
+    ("give_item", "item_alias"): "ID предмета, который получит игрок",
+    ("give_item", "count"): "Сколько предметов выдать",
+    ("remove_item", "item_alias"): "ID предмета, который нужно убрать из инвентаря",
+    ("remove_item", "count"): "Сколько предметов убрать",
+    ("take_item", "item_alias"): "ID предмета, который заберут у игрока",
+    ("take_item", "count"): "Сколько предметов забрать",
+    ("give_money", "amount"): "Сумма денег в рублях, которую получит игрок",
+    ("take_money", "amount"): "Сумма денег в рублях, которую заберут у игрока",
+    ("spawn_squad", "squad_alias"): "ID отряда, который нужно заспавнить",
+    ("spawn_squad", "smart_alias"): "ID смарта, где появится отряд",
+    ("spawn_squad", "mode"): "Story или Warfare — режим спавна отряда",
+    ("clear_smart", "smart_alias"): "Смарт, с которого удаляются отряды",
+    ("clear_smart", "faction"): "ID группировки для выборочной зачистки",
+    ("clear_smart", "keep_story_ids"): "story_id NPC, которых нельзя удалять",
+    ("clear_smart", "allow_giver_smart"): "Разрешить зачистку домашнего смарта квестодателя",
+    ("spawn_npc_item", "item_alias"): "ID предмета, который появится у цели",
+    ("spawn_npc_item", "target_alias"): "ID отряда или NPC, у которого появится предмет",
+    ("spawn_npc_item", "count"): "Сколько предметов заспавнить",
+    ("set_target", "squad_alias"): "ID отряда, которому задаётся цель",
+    ("set_target", "smart_alias"): "ID смарта, к которому пойдёт отряд",
+    ("remove_squad", "squad_alias"): "ID отряда, который нужно удалить",
+}
+
+#: Короткие плейсхолдеры без обрезания многоточием.
+PARAM_PLACEHOLDERS: dict[tuple[str, str], str] = {
+    ("has_info", "info"): "Например: bandits_dead",
+    ("dont_has_info", "info"): "Например: bandits_dead",
+    ("has_item", "item_alias"): "Например: itm_pda_common",
+    ("smart_owner", "smart_alias"): "Например: esc_smart_terrain_2_12",
+    ("smart_owner", "faction"): "Например: bandit",
+    ("squad_dead", "squad_id"): "Например: esc_squad_1",
+    ("squad_dead", "death_info"): "Например: squad_dead_info",
+    ("warfare_capture", "smart_alias"): "Например: esc_smart_terrain_2_12",
+    ("warfare_capture", "enemy_squad_alias"): "Например: esc_enemy_squad",
+    ("warfare_capture", "ally_squad_alias"): "Например: esc_ally_squad",
+    ("start_next_quest", "bridge_title"): "Заголовок задачи в КПК",
+    ("start_next_quest", "bridge_descr"): "Описание задачи в КПК",
+    ("start_next_quest", "bridge_target_alias"): "ID метки на карте",
+    ("give_info", "info"): "Например: bandits_dead",
+    ("remove_info", "info"): "Например: bandits_dead",
+    ("give_item", "item_alias"): "Например: itm_pda_common",
+    ("remove_item", "item_alias"): "Например: itm_pda_common",
+    ("take_item", "item_alias"): "Например: itm_pda_common",
+    ("spawn_squad", "squad_alias"): "Например: esc_squad_1",
+    ("spawn_squad", "smart_alias"): "Например: esc_smart_terrain_2_12",
+    ("spawn_npc_item", "item_alias"): "Например: itm_pda_common",
+    ("spawn_npc_item", "target_alias"): "Например: esc_squad_1",
+    ("set_target", "squad_alias"): "Например: esc_squad_1",
+    ("set_target", "smart_alias"): "Например: esc_smart_terrain_2_12",
+    ("remove_squad", "squad_alias"): "Например: esc_squad_1",
+}
+
+
+def _apply_param_tooltip(
+    widget: QWidget, description: str, label: QLabel | None = None
+) -> None:
+    """Ставит описание параметра на подпись и сам виджет ввода."""
+    text = str(description or "").strip()
+    if not text:
+        return
+    if label is not None:
+        label.setToolTip(text)
+    setattr(widget, "_param_tooltip", text)
+    sync = getattr(widget, "_sync_tooltip", None)
+    if callable(sync):
+        sync()
+    else:
+        widget.setToolTip(text)
+
+
+class _CurrentPageStack(QStackedWidget):
+    """Стек, чей sizeHint равен высоте только активной страницы."""
+
+    def sizeHint(self):  # noqa: N802 (Qt API)
+        current = self.currentWidget()
+        if current is not None:
+            return current.sizeHint()
+        return super().sizeHint()
+
+    def minimumSizeHint(self):  # noqa: N802 (Qt API)
+        current = self.currentWidget()
+        if current is not None:
+            return current.minimumSizeHint()
+        return super().minimumSizeHint()
+
 
 class _RuleRowBase(QFrame):
     """Общая строка: выбор типа, поля выбранного типа и кнопка удаления."""
@@ -836,8 +966,10 @@ class _RuleRowBase(QFrame):
         header.setSpacing(6)
         self._header = header
         self.type_combo = QComboBox(self)
-        self.type_combo.setMinimumWidth(200)
-        self.type_combo.setMaximumWidth(250)
+        self.type_combo.setMinimumWidth(220)
+        self.type_combo.setMaximumWidth(420)
+        self.type_combo.view().setMinimumWidth(340)
+        self.type_combo.view().setTextElideMode(Qt.ElideRight)
         self.type_combo.setSizeAdjustPolicy(
             QComboBox.AdjustToMinimumContentsLengthWithIcon
         )
@@ -856,8 +988,11 @@ class _RuleRowBase(QFrame):
         )
         root.addLayout(header)
 
-        self.stack = QStackedWidget(self)
+        self.stack = _CurrentPageStack(self)
         self.stack.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+        self.stack.currentChanged.connect(
+            lambda *_: self.stack.updateGeometry()
+        )
         header.addWidget(self.stack, 1)
         self._header_stack_index = header.count() - 1
         self._header_spacer_index = header.count()
@@ -882,10 +1017,18 @@ class _RuleRowBase(QFrame):
     def _build_type_page(self, type_name: str) -> QWidget:
         """Создаёт страницу одного типа правила по требованию."""
         page = QWidget(self)
-        page_layout = QHBoxLayout(page)
-        page_layout.setContentsMargins(0, 0, 0, 0)
-        page_layout.setSpacing(6)
         specs = self._field_specs.get(type_name, [])
+        vertical = len(specs) >= 3 or type_name == "set_target"
+        if type_name in {"start_next_quest", "clear_smart"}:
+            vertical = False
+        if vertical:
+            page_layout: Any = QVBoxLayout(page)
+            page_layout.setContentsMargins(4, 6, 4, 6)
+            page_layout.setSpacing(6 if type_name == "set_target" else 8)
+        else:
+            page_layout = QHBoxLayout(page)
+            page_layout.setContentsMargins(0, 0, 0, 0)
+            page_layout.setSpacing(6)
         if not specs:
             hint = QLabel(
                 "Привязывается к текущему квесту автоматически", page
@@ -895,19 +1038,29 @@ class _RuleRowBase(QFrame):
         for field_name, caption, kind, default in specs:
             caption_label = QLabel(caption, page)
             caption_label.setObjectName("fieldCaption")
-            caption_label.setSizePolicy(
-                QSizePolicy.Ignored, QSizePolicy.Preferred
-            )
-            caption_label.setToolTip(caption)
+            if vertical:
+                caption_label.setSizePolicy(
+                    QSizePolicy.Preferred, QSizePolicy.Preferred
+                )
+                caption_label.setMinimumWidth(
+                    caption_label.sizeHint().width()
+                )
+            else:
+                caption_label.setSizePolicy(
+                    QSizePolicy.Ignored, QSizePolicy.Preferred
+                )
             completion = FIELD_COMPLETION_CATEGORIES.get(
                 (type_name, field_name)
+            )
+            placeholder = PARAM_PLACEHOLDERS.get(
+                (type_name, field_name), ""
             )
             if kind == "quest":
                 default_value = str(default or "").strip()
                 if not default_value and type_name == "give_task":
                     default_value = self._task_id
                 if type_name == "start_next_quest":
-                    placeholder = "Выберите следующий квест проекта..."
+                    placeholder = "Выберите следующий квест проекта"
                 else:
                     placeholder = "Квест проекта"
                 editor = QuestComboBox(
@@ -939,27 +1092,51 @@ class _RuleRowBase(QFrame):
                     self._workspace,
                     page,
                     value=str(default),
-                    placeholder=caption,
+                    placeholder=placeholder or caption,
                     defer_population=True,
                 )
             else:
                 editor = self._make_editor(kind, default, page)
+                setter = getattr(editor, "setPlaceholderText", None)
+                if placeholder and callable(setter):
+                    setter(placeholder)
             key = f"{type_name}.{field_name}"
             self._editors[key] = editor
             self._field_labels[key] = caption_label
             self._kinds[key] = kind
-            if len(specs) == 1:
-                editor.setMaximumWidth(280)
-            page_layout.addWidget(caption_label)
-            page_layout.addWidget(editor, 1)
-        if not specs or len(specs) == 1:
+            _apply_param_tooltip(
+                editor,
+                PARAM_TOOLTIPS.get((type_name, field_name), caption),
+                caption_label,
+            )
+            if vertical:
+                editor.setMinimumWidth(220)
+                editor.setMinimumHeight(30)
+                editor.setMaximumWidth(16777215)
+                policy = (
+                    QSizePolicy.Minimum
+                    if isinstance(editor, QCheckBox)
+                    else QSizePolicy.Expanding
+                )
+                editor.setSizePolicy(policy, QSizePolicy.Fixed)
+                field_layout = QVBoxLayout()
+                field_layout.setSpacing(3)
+                field_layout.addWidget(caption_label)
+                field_layout.addWidget(editor)
+                page_layout.addLayout(field_layout)
+            else:
+                if len(specs) == 1:
+                    editor.setMaximumWidth(280)
+                page_layout.addWidget(caption_label)
+                page_layout.addWidget(editor, 1)
+        if not specs or len(specs) == 1 or vertical:
             page_layout.addStretch(1)
         self._pages[type_name] = page
         self.stack.addWidget(page)
         if self._editors_connected:
             self._connect_page_editors(page)
-        decorator = getattr(self, "_decorate_start_next_page", None)
-        if type_name == "start_next_quest" and decorator is not None:
+        decorator = getattr(self, f"_decorate_{type_name}_page", None)
+        if decorator is not None:
             decorator(page)
         return self._pages[type_name]
 
@@ -1046,6 +1223,8 @@ class _RuleRowBase(QFrame):
             self._header.setStretch(stack_index, 1 if enabled else 0)
             self._header.setStretch(spacer_index, 0 if enabled else 1)
         self._refresh_dynamic_visibility()
+        self.stack.updateGeometry()
+        self.updateGeometry()
 
     def _ensure_page_items(self, page: QWidget) -> None:
         """Лениво заполняет комбобоксы только видимой страницы типа."""
@@ -1073,6 +1252,8 @@ class _RuleRowBase(QFrame):
                 label.setVisible(bridge_enabled)
             if editor is not None:
                 editor.setVisible(bridge_enabled)
+        self.stack.updateGeometry()
+        self.updateGeometry()
 
     def _on_type_changed(self, _index: int) -> None:
         self._apply_type()
@@ -1291,7 +1472,7 @@ class ActionRuleRow(_RuleRowBase):
         )
         self._connect_editors()
 
-    def _decorate_start_next_page(self, old_page: QWidget) -> None:
+    def _decorate_start_next_quest_page(self, old_page: QWidget) -> None:
         """Собирает ``start_next_quest`` в чистый вертикальный блок полей."""
         self._target_editor = self._editors[
             "start_next_quest.target_quest_id"
@@ -1356,13 +1537,30 @@ class ActionRuleRow(_RuleRowBase):
                 label.deleteLater()
 
         outer = QVBoxLayout(new_page)
-        outer.setContentsMargins(0, 4, 0, 0)
-        outer.setSpacing(6)
+        outer.setContentsMargins(4, 6, 4, 6)
+        outer.setSpacing(8)
 
         # Строка 1: цель перехода на всю доступную ширину.
+        target_caption = QLabel("Целевой квест:", new_page)
+        target_caption.setObjectName("fieldCaption")
+        outer.addWidget(target_caption)
+        _apply_param_tooltip(
+            self._target_editor,
+            "Следующий квест цепочки",
+            target_caption,
+        )
         outer.addWidget(self._target_editor)
 
         # Строка 2: роль связи.
+        if self._link_role_editor is not None:
+            role_caption = QLabel("Роль связи на карте:", new_page)
+            role_caption.setObjectName("fieldCaption")
+            outer.addWidget(role_caption)
+            _apply_param_tooltip(
+                self._link_role_editor,
+                "Как связать следующий квест на карте сюжета",
+                role_caption,
+            )
         second_row = QHBoxLayout()
         second_row.setSpacing(10)
         if self._link_role_editor is not None:
@@ -1373,13 +1571,12 @@ class ActionRuleRow(_RuleRowBase):
         # Строка 3: чекбокс этапа-связки отдельно, чтобы не обрезался.
         outer.addWidget(self._bridge_check, 0, Qt.AlignLeft)
 
-        # Строки 3–5: поля этапа-связки друг под другом.
+        # Строки 3–5: поля этапа-связки друг под другом с подписями сверху.
         panel = QFrame(new_page)
         panel.setObjectName("bridgePanel")
-        form = QFormLayout(panel)
-        form.setContentsMargins(0, 2, 0, 0)
-        form.setSpacing(6)
-        form.setFieldGrowthPolicy(QFormLayout.AllNonFixedFieldsGrow)
+        panel_layout = QVBoxLayout(panel)
+        panel_layout.setContentsMargins(0, 2, 0, 0)
+        panel_layout.setSpacing(8)
         for field_name in (
             "bridge_title",
             "bridge_descr",
@@ -1387,14 +1584,19 @@ class ActionRuleRow(_RuleRowBase):
         ):
             key = f"start_next_quest.{field_name}"
             label = self._field_labels.get(key)
+            editor = self._editors.get(key)
             if label is not None:
                 label.setSizePolicy(
                     QSizePolicy.Preferred, QSizePolicy.Preferred
                 )
                 label.setMinimumWidth(label.sizeHint().width())
-            editor = self._editors.get(key)
-            if editor is not None:
-                form.addRow(label, editor)
+            if label is None or editor is None:
+                continue
+            column = QVBoxLayout()
+            column.setSpacing(3)
+            column.addWidget(label)
+            column.addWidget(editor)
+            panel_layout.addLayout(column)
         panel.setVisible(False)
         outer.addWidget(panel)
         self._bridge_panel = panel
@@ -1403,6 +1605,123 @@ class ActionRuleRow(_RuleRowBase):
         self.stack.removeWidget(old_page)
         old_page.deleteLater()
         self._pages["start_next_quest"] = new_page
+
+    def _decorate_clear_smart_page(self, old_page: QWidget) -> None:
+        """Очистка смарта: смарт отдельно, параметры — подписанными полями."""
+        key = "clear_smart."
+        smart = self._editors[f"{key}smart_alias"]
+        faction = self._editors[f"{key}faction"]
+        story_ids = self._editors[f"{key}keep_story_ids"]
+        giver = self._editors[f"{key}allow_giver_smart"]
+
+        old_labels = []
+        for field_name in (
+            "smart_alias",
+            "faction",
+            "keep_story_ids",
+            "allow_giver_smart",
+        ):
+            label = self._field_labels.pop(f"{key}{field_name}", None)
+            if label is not None:
+                old_labels.append(label)
+
+        stack_index = self.stack.indexOf(old_page)
+        new_page = QWidget(self)
+        new_page.setObjectName("clearSmartPage")
+        old_layout = old_page.layout()
+        if old_layout is not None:
+            while old_layout.count():
+                item = old_layout.takeAt(0)
+                widget = item.widget()
+                if widget is not None:
+                    widget.setParent(new_page)
+        for label in old_labels:
+            label.setParent(None)
+            label.deleteLater()
+
+        outer = QVBoxLayout(new_page)
+        outer.setContentsMargins(4, 6, 4, 6)
+        outer.setSpacing(8)
+
+        def add_field(caption_text: str, editor: QWidget) -> QLabel:
+            """Подпись и поле с компактным отступом 3px."""
+            column = QVBoxLayout()
+            column.setSpacing(3)
+            caption = QLabel(caption_text, new_page)
+            caption.setObjectName("fieldCaption")
+            editor.setMinimumWidth(220)
+            editor.setMaximumWidth(16777215)
+            editor.setSizePolicy(
+                QSizePolicy.Expanding, QSizePolicy.Fixed
+            )
+            column.addWidget(caption)
+            column.addWidget(editor)
+            outer.addLayout(column)
+            return caption
+
+        # Параметры друг под другом на всю ширину карточки.
+        smart.setMinimumHeight(30)
+        smart_caption = add_field("Целевой смарт для зачистки:", smart)
+        _apply_param_tooltip(
+            smart, "Смарт, с которого удаляются отряды", smart_caption
+        )
+
+        faction.setMinimumHeight(30)
+        if (
+            isinstance(faction, PaletteComboBox)
+            and faction.lineEdit() is not None
+        ):
+            faction.lineEdit().setPlaceholderText(
+                "Все отряды (или bandit, army, monolith...)"
+            )
+        faction_description = (
+            "Если оставить пустым — удалятся все отряды на смарте. "
+            "Укажите ID группировки, чтобы убрать только её бойцов"
+        )
+        faction_caption = add_field(
+            "Группировка для удаления (необязательно):", faction
+        )
+        _apply_param_tooltip(faction, faction_description, faction_caption)
+
+        story_ids.setMinimumHeight(30)
+        story_ids.setPlaceholderText("Например: esc_2_12_stalker_wolf")
+        story_description = (
+            "Укажите через запятую story_id сюжетных NPC или торговцев, "
+            "которых нельзя удалять при очистке смарта"
+        )
+        story_caption = add_field(
+            "Кого не удалять (исключения по story_id):", story_ids
+        )
+        _apply_param_tooltip(story_ids, story_description, story_caption)
+
+        giver_check = QCheckBox(
+            "Разрешить зачистку домашнего смарта квестодателя", new_page
+        )
+        giver_description = (
+            "По умолчанию движок защищает отряды на смарте самого "
+            "квестодателя от случайного удаления. Включите, если "
+            "зачистить нужно именно его базу"
+        )
+        giver_check.setChecked(
+            giver.isChecked()
+            if isinstance(giver, QCheckBox)
+            else bool(giver.currentData())
+        )
+        giver_check.setMinimumWidth(giver_check.sizeHint().width())
+        giver_check.setSizePolicy(
+            QSizePolicy.Minimum, QSizePolicy.Fixed
+        )
+        giver.setParent(None)
+        giver.deleteLater()
+        self._editors[f"{key}allow_giver_smart"] = giver_check
+        self._kinds[f"{key}allow_giver_smart"] = "check"
+        _apply_param_tooltip(giver_check, giver_description)
+        outer.addWidget(giver_check, 0, Qt.AlignLeft)
+
+        self.stack.insertWidget(stack_index, new_page)
+        self.stack.removeWidget(old_page)
+        old_page.deleteLater()
+        self._pages["clear_smart"] = new_page
 
     def _apply_type(self) -> None:
         super()._apply_type()
@@ -1417,6 +1736,8 @@ class ActionRuleRow(_RuleRowBase):
                     and check.isChecked()
                 )
             )
+        self.stack.updateGeometry()
+        self.updateGeometry()
 
     def _refresh_dynamic_visibility(self, *_args: Any) -> None:
         super()._refresh_dynamic_visibility(*_args)
@@ -1427,6 +1748,8 @@ class ActionRuleRow(_RuleRowBase):
             and self.current_type() == "start_next_quest"
         ):
             panel.setVisible(bool(check is not None and check.isChecked()))
+        self.stack.updateGeometry()
+        self.updateGeometry()
 
 
 class _RuleListBase(QWidget):

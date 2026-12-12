@@ -299,7 +299,7 @@
 
 У перехода `StartNextQuest(dolg_pered_derevney)`:
 
-- роль — **«Следующий основной квест»**;
+- роль — **«Продолжение магистрали»**;
 - включите **«Этап-связка в КПК»**;
 - название — `Найти связного Фаната`;
 - описание — `Фанат ждёт в деревне новичков`;
@@ -317,9 +317,9 @@
 
 | Реплика | Условия | Действия |
 |---|---|---|
-| Корень | `DontHasInfo(loner_fanat_taken)`, `DontHasInfo(loner_fanat_done)` | — |
-| «Есть работёнка?» | — | — |
-| «Есть. Возьмёшься?» | — | — |
+| Корень | — | — |
+| «Меня прислал связной Волка помочь тебе» | `DontHasInfo(loner_fanat_taken)`, `DontHasInfo(loner_fanat_done)` | — |
+| «Смотри для начала нужно принести мне аптечку и бинт. Возьмешься?» | — | — |
 | «Да» | — | `GiveInfo(loner_fanat_taken)`, `GiveTask(dolg_pered_derevney)` |
 | «Нет» | — | — |
 
@@ -331,7 +331,7 @@
 |---|---|---|
 | Корень диалога | `HasInfo(loner_fanat_taken)`, `DontHasInfo(fanat_supplies_reported)` | — |
 | Игрок «Держи» | `HasItem(medkit, 1)`, `HasItem(bandage, 1)` | — |
-| Фанат | — | `TakeItem(medkit, 1)`, `TakeItem(bandage, 1)`, `GiveInfo(fanat_supplies_reported)` |
+| Фанат  "Спасибо. Есть еще задача. Нужно отбить АТП от бандитов. Выдвигайся с нашим отрядом" | — | `TakeItem(medkit, 1)`, `TakeItem(bandage, 1)`, `GiveInfo(fanat_supplies_reported)` |
 
 Условие перехода — `HasInfo(fanat_supplies_reported)`. Не ставьте здесь `CompleteTask`, иначе квест закончится на первом этапе.
 
