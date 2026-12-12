@@ -134,8 +134,8 @@
     }
   ],
   "vanilla_root": "",
-  "active_quest_index": 0,
-  "active_step_index": 0,
+  "active_quest_index": 1,
+  "active_step_index": 3,
   "quests": [
     {
       "id": "starter_quest",
@@ -477,7 +477,7 @@
           "start_actions": [
             {
               "type": "spawn_squad",
-              "squad_alias": "stalker_sim_squad_advanced",
+              "squad_alias": "custom_loners_help",
               "smart_alias": "esc_smart_terrain_2_12",
               "mode": "story"
             },

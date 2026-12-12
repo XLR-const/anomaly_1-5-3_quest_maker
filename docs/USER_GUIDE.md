@@ -207,7 +207,7 @@
 В этом практикуме будет две главы, два своих NPC и два своих отряда.
 
 - **Глава 1 — «Снабжение Волка».** Связной Волк просит бинт и аптечку. После сдачи даёт 5000 и отправляет к связному Фанату.
-- **Глава 2 — «Долг перед деревней».** Фанат просит бинт и аптечку, затем отправляет на АТП с союзным отрядом. Нужно убить бандитов, забрать КПК лидера и получить деньги и РПГ-7.
+- **Глава 2 — «Долг перед деревней».** Фанат просит бинт и аптечку, затем отправляет на АТП с союзным отрядом. Нужно убить вражеский отряд, забрать КПК лидера и получить деньги и РПГ-7.
 - **Побочный квест — «Граната для Волка».** Волк просит гранату Ф-1.
 
 АТП в базе игры — смарт `esc_smart_terrain_7_11` на Кордоне, поэтому союзники идут к нему в пределах локации.
@@ -223,7 +223,7 @@
 | NPC | `esc_2_12_stalker_wolf` | Волк |
 | NPC | `esc_2_12_stalker_fanat` | Фанат |
 | Отряд | `stalker_sim_squad_advanced` | Шаблон одиночек |
-| Отряд | `bandit_sim_squad_advanced` | Шаблон бандитов |
+| Отряд | `killer_sim_squad_alpha` | Шаблон наёмников |
 | Предмет | `bandage` | Бинт |
 | Предмет | `medkit` | Аптечка первой помощи |
 | Предмет | `grenade_f1` | Граната Ф-1 |
@@ -238,7 +238,7 @@
 - `loner_fanat_taken` — квест Фаната взят;
 - `loner_fanat_done` — квест Фаната завершён;
 - `fanat_supplies_reported` — Фанат получил бинт и аптечку;
-- `atp_bandits_dead` — бандиты на АТП уничтожены.
+- `atp_mercs_dead` — наёмники на АТП уничтожены.
 
 Служебные инфопоршни связки, побочного диалога и защиты от повторного взятия программа создаёт сама.
 
@@ -257,17 +257,17 @@
 | Стартовый предмет | нет | нет |
 | `story_id` | `custom_wolf_liaison` | `custom_fanat_liaison` |
 
-**Свои отряды.** Союзники появляются в деревне и идут на АТП. Враги появляются прямо на АТП.
+**Свои отряды.** Союзники появляются в деревне и идут на АТП. Наёмники появляются прямо на АТП.
 
-| Параметр | Союзные одиночки | Враги на АТП |
+| Параметр | Союзные одиночки | Наёмники на АТП |
 |---|---|---|
-| ID | `custom_loners_help` | `custom_atp_bandits` |
-| Фракция | `stalker` | `bandit` |
-| Шаблон отряда | `stalker_sim_squad_advanced` | `bandit_sim_squad_advanced` |
+| ID | `custom_loners_help` | `mymercs` |
+| Фракция | `stalker` | `killer` |
+| Шаблон отряда | `stalker_sim_squad_advanced` | `killer_sim_squad_alpha` |
 | Целевой смарт | `esc_smart_terrain_7_11` | `esc_smart_terrain_7_11` |
-| Количество бойцов | `3` | `4` |
-| `death_infos` | нет | `atp_bandits_dead` |
-| `story_id` | `custom_loners_help` | `custom_atp_bandits` |
+| Количество бойцов | `3` | `6` |
+| `death_infos` | нет | `atp_mercs_dead` |
+| `story_id` | `custom_loners_help` | `mymercs` |
 
 У отрядов не меняйте `story_id` после первого появления. По нему программа находит командира и кладёт ему предмет.
 
@@ -281,7 +281,7 @@
 
 | Реплика | Кто | Условия | Действия |
 |---|---|---|---|
-| «Связной Волк, нужна помощь?» | Игрок | `DontHasInfo(loner_wolf_taken)`, `DontHasInfo(loner_wolf_done)` | — |
+| «Связной Волка, нужна помощь?» | Игрок | `DontHasInfo(loner_wolf_taken)`, `DontHasInfo(loner_wolf_done)` | — |
 | «Нужны бинт и аптечка» | NPC | — | — |
 | «Да, берусь» | Игрок | — | `GiveInfo(loner_wolf_taken)`, `GiveTask(starter_quest)` |
 | «Жду» | NPC | — | — |
@@ -293,9 +293,8 @@
 
 | Реплика | Условия | Действия |
 |---|---|---|
-| Корень диалога | `DontHasInfo(wolf_supplies_reported)` | — |
-| Игрок «Держи, принёс» | `HasItem(medkit, 1)`, `HasItem(bandage, 1)` | — |
-| Волк «Хорошая работа» | — | `TakeItem(medkit, 1)`, `TakeItem(bandage, 1)`, `GiveMoney(5000)`, `GiveInfo(wolf_supplies_reported)`, `CompleteTask(starter_quest)`, `StartNextQuest(dolg_pered_derevney)` |
+| Игрок «Держи принес тебе аптечку и бинт» | `DontHasInfo(wolf_supplies_reported)`, `HasItem(medkit, 1)`, `HasItem(bandage, 1)` | — |
+| Волк «Хорошая работа, сталкер. Теперь помоги моему товарищу связному Фанату» | — | `TakeItem(medkit, 1)`, `TakeItem(bandage, 1)`, `GiveMoney(5000)`, `GiveInfo(wolf_supplies_reported)`, `CompleteTask(starter_quest)`, `StartNextQuest(dolg_pered_derevney)` |
 
 У перехода `StartNextQuest(dolg_pered_derevney)`:
 
@@ -317,39 +316,37 @@
 
 | Реплика | Условия | Действия |
 |---|---|---|
-| Корень | — | — |
 | «Меня прислал связной Волка помочь тебе» | `DontHasInfo(loner_fanat_taken)`, `DontHasInfo(loner_fanat_done)` | — |
 | «Смотри для начала нужно принести мне аптечку и бинт. Возьмешься?» | — | — |
 | «Да» | — | `GiveInfo(loner_fanat_taken)`, `GiveTask(dolg_pered_derevney)` |
 | «Нет» | — | — |
 
-Корень также получит `HasInfo(starter_quest_bridge_ready)` от связки, а в реплику «Да» программа добавит `CompleteTask(starter_quest)`. При взятии второй главы первая закроется.
+На первую реплику программа также добавит `HasInfo(starter_quest_bridge_ready)` от связки, а в реплику «Да» — `CompleteTask(starter_quest)`. При взятии второй главы первая закроется.
 
 **Этап 1 — принести бинт и аптечку.** Метка — на связном Фанате.
 
 | Реплика | Условия | Действия |
 |---|---|---|
-| Корень диалога | `HasInfo(loner_fanat_taken)`, `DontHasInfo(fanat_supplies_reported)` | — |
-| Игрок «Держи» | `HasItem(medkit, 1)`, `HasItem(bandage, 1)` | — |
-| Фанат  "Спасибо. Есть еще задача. Нужно отбить АТП от бандитов. Выдвигайся с нашим отрядом" | — | `TakeItem(medkit, 1)`, `TakeItem(bandage, 1)`, `GiveInfo(fanat_supplies_reported)` |
+| Игрок «Держи» | `HasInfo(loner_fanat_taken)`, `DontHasInfo(fanat_supplies_reported)`, `HasItem(medkit, 1)`, `HasItem(bandage, 1)` | — |
+| Фанат «Спасибо. Есть еще задача. Нужно отбить АТП от бандитов. Выдвигайся с нашим отрядом» | — | `TakeItem(medkit, 1)`, `TakeItem(bandage, 1)`, `GiveInfo(fanat_supplies_reported)` |
 
 Условие перехода — `HasInfo(fanat_supplies_reported)`. Не ставьте здесь `CompleteTask`, иначе квест закончится на первом этапе.
 
 **Этап 2 — зачистить АТП и забрать КПК.** Метка — `esc_smart_terrain_7_11`. Действия при старте этапа строго по порядку:
 
 1. `SpawnSquad(custom_loners_help, esc_smart_terrain_2_12, story)` — союзники появляются в деревне и идут на АТП;
-2. `ClearSmart(esc_smart_terrain_7_11, bandit)` — убирает ванильных бандитов на АТП;
-3. `SpawnSquad(custom_atp_bandits, esc_smart_terrain_7_11, story)` — создаёт вражеский отряд;
-4. `SpawnNpcItem(zat_b40_sarge_pda, custom_atp_bandits, 1)` — кладёт КПК лидера командиру.
+2. `ClearSmart(esc_smart_terrain_7_11)` — убирает ванильный отряд на АТП без фильтра по фракции;
+3. `SpawnSquad(mymercs, esc_smart_terrain_7_11, story)` — создаёт вражеский отряд наёмников;
+4. `SpawnNpcItem(zat_b40_sarge_pda, mymercs, 1)` — кладёт КПК лидера командиру.
 
-`ClearSmart` обязан идти до создания врагов. Условие перехода — одновременно `HasInfo(atp_bandits_dead)` и `HasItem(zat_b40_sarge_pda, 1)`.
+`ClearSmart` обязан идти до создания врагов. Первый отряд — союзные одиночки `custom_loners_help`; `mymercs` создаётся только на АТП как противник. Условие перехода — одновременно `HasInfo(atp_mercs_dead)` и `HasItem(zat_b40_sarge_pda, 1)`.
 
 **Этап 3 — вернуться к Фанату.** Метка — на связном Фанате.
 
 | Реплика | Условия | Действия |
 |---|---|---|
-| Корень диалога | `HasInfo(loner_fanat_taken)`, `HasInfo(atp_bandits_dead)`, `DontHasInfo(loner_fanat_done)` | — |
-| Игрок «Держи КПК» | `HasItem(zat_b40_sarge_pda, 1)` | `TakeItem(zat_b40_sarge_pda, 1)`, `CompleteTask(dolg_pered_derevney)` |
+| Игрок «Держи КПК» | `HasInfo(loner_fanat_taken)`, `HasInfo(atp_mercs_dead)`, `DontHasInfo(loner_fanat_done)`, `HasItem(zat_b40_sarge_pda, 1)` | `TakeItem(zat_b40_sarge_pda, 1)` |
+| Фанат «Спасибо за помощь. Держи награду» | — | `GiveInfo(loner_fanat_done)`, `CompleteTask(dolg_pered_derevney)` |
 
 Деньги 4000 и РПГ-7 выдадутся из настроек квеста один раз. Не добавляйте их в ту же реплику вручную.
 
@@ -401,7 +398,7 @@
 - [ ] У Фаната работают ответы «Да» и «Нет», первая глава закрывается при взятии второй.
 - [ ] Фанат принимает бинт и аптечку.
 - [ ] Союзные одиночки появляются в деревне и идут на АТП.
-- [ ] Ванильные бандиты на АТП исчезают, появляется вражеский отряд.
+- [ ] Ванильный отряд на АТП исчезает, появляется отряд наёмников.
 - [ ] КПК лидера отряда лежит у командира.
 - [ ] После зачистки и подбора КПК открывается возврат к Фанату.
 - [ ] При сдаче КПК забирается, деньги и РПГ-7 выдаются один раз.
