@@ -53,6 +53,7 @@ from aqm import (
     WarfareCapture,
 )
 
+from qt_studio.core.io_project import normalize_dialog_rules_to_actor
 from qt_studio.core.models import (
     DialogDraft,
     PhraseNode,
@@ -1548,6 +1549,10 @@ def build_mod_project(workspace: WorkspaceProject) -> ModProject:
     )
     for draft in source_quests:
         _apply_entity_aliases_to_draft(draft, entity_aliases)
+        normalize_dialog_rules_to_actor(draft.take_dialog.phrases)
+        for stage in draft.stages:
+            for dialog in stage.dialogs:
+                normalize_dialog_rules_to_actor(dialog.phrases)
     final_quest_ids: list[str] = []
     for index, draft in enumerate(source_quests, start=1):
         final_quest_ids.append(
@@ -1641,6 +1646,7 @@ def build_mod_project(workspace: WorkspaceProject) -> ModProject:
 
     for index, source in enumerate(workspace.free_dialogs or [], start=1):
         draft = copy.deepcopy(source)
+        normalize_dialog_rules_to_actor(draft.phrases)
         if draft.npc_id and entity_aliases:
             draft.npc_id = entity_aliases.get(draft.npc_id, draft.npc_id)
         for root in draft.phrases:

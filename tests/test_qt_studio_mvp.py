@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import shutil
@@ -32,6 +33,7 @@ from qt_studio.core.compiler import build_mod_project, generate_python_code  # n
 from qt_studio.core.io_project import (  # noqa: E402
     load_workspace_json,
     save_workspace_json,
+    workspace_from_dict,
 )
 from qt_studio.core.models import (  # noqa: E402
     DialogDraft,
@@ -1056,38 +1058,120 @@ class WorkspaceModelTests(unittest.TestCase):
             )
         )
 
-    def test_npc_phrase_items_reference_db_actor(self) -> None:
-        """TakeItem/HasItem на нечётной реплике NPC работают с db.actor."""
+    def test_dialog_lua_never_uses_actor_neq_db_actor_hack(self) -> None:
+        """В Lua нет запрещённого сравнения actor ~= db.actor (краш Luabind)."""
         from aqm.compiler.lua_gen import LuaGenerator
 
-        path = (
-            PROJECT_ROOT
-            / "qt_studio"
-            / "projects"
-            / "story_mod_for_guide.json"
+        workspace = make_default_workspace("no_neq_mod")
+        npc_node = workspace.quests[0].take_dialog.phrases[0].children[0]
+        npc_node.actions.append(
+            {"type": "give_money", "amount": 5000}
         )
-        project = build_mod_project(load_workspace_json(path))
+        project = build_mod_project(workspace)
         script = LuaGenerator().generate_quests_script(
             project,
-            script_name="npc_items_mod",
-            mod_prefix="npc_items_mod",
+            script_name="no_neq_mod",
+            mod_prefix="no_neq_mod",
         )
 
-        self.assertIn(
-            "actor_item_count(spec.item, db.actor)", script
-        )
-        self.assertIn(
-            "take_item(spec.item, spec.count, db.actor)", script
-        )
-        self.assertIn("local obj = db.actor or actor", script)
+        self.assertNotIn("actor ~= db.actor", script)
+        self.assertNotIn("npc_obj", script)
+        self.assertIn("run_actions(", script)
+        self.assertIn("actor or db.actor, npc", script)
 
-        marker = "dolg_pered_derevney_turnin_phrase_1_action(actor, npc, p)"
-        start = script.index(marker)
-        block = script[start : script.index("\nend\n", start)]
-        self.assertIn("local player = db.actor or actor", block)
-        self.assertIn("local npc_obj = (actor ~= db.actor) and actor or npc", block)
-        self.assertIn('kind = "take_item"', block)
-        self.assertIn("run_actions(", block)
+    def test_load_workspace_json_moves_npc_rules_to_actor_parent(self) -> None:
+        """Загрузка JSON переносит правила NPC на ближайшего родителя-игрока."""
+        workspace = make_default_workspace("migrate_json_mod")
+        root = workspace.quests[0].take_dialog.phrases[0]
+        npc = PhraseNode(
+            id="p10",
+            speaker="npc",
+            text_ru="Ответ NPC",
+            conditions=[{"type": "has_item", "item_alias": "medkit", "count": 1}],
+            actions=[{"type": "take_item", "item_alias": "medkit", "count": 1}],
+        )
+        root.children.append(npc)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "migrate.json"
+            save_workspace_json(workspace, path)
+            loaded = load_workspace_json(path)
+
+        loaded_root = loaded.quests[0].take_dialog.phrases[0]
+        loaded_npc = loaded_root.children[-1]
+        self.assertEqual(loaded_npc.speaker, "npc")
+        self.assertEqual(loaded_npc.conditions, [])
+        self.assertEqual(loaded_npc.actions, [])
+        self.assertIn(
+            {"type": "has_item", "item_alias": "medkit", "count": 1},
+            loaded_root.conditions,
+        )
+        self.assertIn(
+            {"type": "take_item", "item_alias": "medkit", "count": 1},
+            loaded_root.actions,
+        )
+
+    def test_build_mod_project_moves_npc_rules_to_actor_parent(self) -> None:
+        """Сборка переносит правила NPC на родительскую реплику игрока."""
+        from aqm import HasItem, TakeItem
+
+        workspace = make_default_workspace("migrate_build_mod")
+        root = workspace.quests[0].take_dialog.phrases[0]
+        root.children.append(
+            PhraseNode(
+                id="p11",
+                speaker="npc",
+                text_ru="Спасибо, держи",
+                conditions=[
+                    {"type": "has_item", "item_alias": "medkit", "count": 1}
+                ],
+                actions=[
+                    {"type": "take_item", "item_alias": "medkit", "count": 1}
+                ],
+            )
+        )
+
+        project = build_mod_project(workspace)
+        dialog = project.dialogs["starter_quest_take"]
+        by_text = {phrase.text_ru: phrase for phrase in dialog.phrases.values()}
+        npc_phrase = by_text["Спасибо, держи"]
+        actor_phrase = by_text[root.text_ru]
+        self.assertFalse(npc_phrase.preconditions)
+        self.assertFalse(npc_phrase.actions)
+        self.assertTrue(
+            any(isinstance(item, HasItem) for item in actor_phrase.preconditions)
+        )
+        self.assertTrue(
+            any(isinstance(item, TakeItem) for item in actor_phrase.actions)
+        )
+
+    def test_project_json_files_have_no_rules_on_npc_phrases(self) -> None:
+        """Все файлы qt_studio/projects/*.json лежат в каноне actor-only."""
+        projects_dir = PROJECT_ROOT / "qt_studio" / "projects"
+        files = sorted(projects_dir.glob("*.json"))
+        self.assertTrue(files)
+        for path in files:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            workspace = workspace_from_dict(data)
+
+            def assert_dialog(dialog) -> None:
+                for phrase in dialog.phrases:
+                    for node in phrase.walk():
+                        if node.speaker == "npc":
+                            self.assertEqual(
+                                node.conditions, [], f"{path.name}: {node.id}"
+                            )
+                            self.assertEqual(
+                                node.actions, [], f"{path.name}: {node.id}"
+                            )
+
+            for quest in workspace.quests:
+                assert_dialog(quest.take_dialog)
+                for stage in quest.stages:
+                    for dialog in stage.dialogs:
+                        assert_dialog(dialog)
+            for dialog in workspace.free_dialogs:
+                assert_dialog(dialog)
 
     def test_stage_dialog_requires_parent_quest_started(self) -> None:
         """Промежуточный диалог этапа скрыт до взятия родительского квеста."""
@@ -1438,6 +1522,78 @@ class QtStudioWindowTests(unittest.TestCase):
         self.assertIsNotNone(branch)
         self.assertEqual(len(dialog.phrases[0].children), 1)
         self.assertEqual(dialog.phrases[0].children[0].speaker, "npc")
+
+    def test_phrase_tree_hides_rules_for_npc_and_shows_for_actor(self) -> None:
+        """Блоки условий/действий видны только на реплике игрока."""
+        from qt_studio.ui.widgets.phrase_tree import PhraseTreeWidget
+
+        workspace = make_default_workspace("rules_visibility_mod")
+        actor = PhraseNode(
+            id="p_actor",
+            speaker="actor",
+            text_ru="Реплика игрока",
+            conditions=[{"type": "has_info", "info": "actor_rule"}],
+            actions=[{"type": "give_info", "info": "actor_rule"}],
+        )
+        npc = PhraseNode(id="p_npc", speaker="npc", text_ru="Ответ NPC")
+        tree = PhraseTreeWidget(workspace=workspace)
+        try:
+            tree.set_phrases([actor, npc])
+            tree.tree.setCurrentItem(tree.tree.topLevelItem(0))
+            self.app.processEvents()
+            self.assertFalse(tree.conditions_section.isHidden())
+            self.assertFalse(tree.actions_section.isHidden())
+            self.assertTrue(tree.npc_rules_hint.isHidden())
+
+            tree.tree.setCurrentItem(tree.tree.topLevelItem(1))
+            self.app.processEvents()
+            self.assertTrue(tree.conditions_section.isHidden())
+            self.assertTrue(tree.actions_section.isHidden())
+            self.assertFalse(tree.npc_rules_hint.isHidden())
+            self.assertIn("репликах игрока", tree.npc_rules_hint.text())
+        finally:
+            tree.deleteLater()
+
+    def test_phrase_tree_moves_rules_when_speaker_switches_to_npc(
+        self,
+    ) -> None:
+        """Смена speaker actor→npc переносит правила на родителя-игрока."""
+        from qt_studio.ui.widgets.phrase_tree import PhraseTreeWidget
+
+        workspace = make_default_workspace("speaker_switch_mod")
+        child = PhraseNode(
+            id="p_child",
+            speaker="actor",
+            text_ru="Станет ответом NPC",
+            conditions=[{"type": "has_info", "info": "child_rule"}],
+            actions=[{"type": "give_info", "info": "child_rule"}],
+        )
+        root = PhraseNode(
+            id="p_root",
+            speaker="actor",
+            text_ru="Корень игрока",
+            children=[child],
+        )
+        tree = PhraseTreeWidget(workspace=workspace)
+        try:
+            tree.set_phrases([root])
+            tree.tree.setCurrentItem(tree.tree.topLevelItem(0).child(0))
+            self.app.processEvents()
+            self.assertTrue(tree.set_speaker("npc"))
+
+            self.assertEqual(child.speaker, "npc")
+            self.assertEqual(child.conditions, [])
+            self.assertEqual(child.actions, [])
+            self.assertIn(
+                {"type": "has_info", "info": "child_rule"}, root.conditions
+            )
+            self.assertIn(
+                {"type": "give_info", "info": "child_rule"}, root.actions
+            )
+            self.assertTrue(tree.conditions_section.isHidden())
+            self.assertTrue(tree.actions_section.isHidden())
+        finally:
+            tree.deleteLater()
 
     def test_story_map_cards_visible_after_reopening_twice(self) -> None:
         """Повторный клик по «Карте сюжета» не прячет карточки."""

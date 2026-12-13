@@ -253,8 +253,11 @@ AQM Core & Builders (aqm/)
 
 Публичные сигнатуры:
 - `save_workspace_json(workspace: WorkspaceProject, path: str | Path) -> Path` — создаёт родительские каталоги, пишет `json.dumps(..., ensure_ascii=False, indent=2)` в UTF-8, возвращает `Path`.
-- `load_workspace_json(path: str | Path) -> WorkspaceProject` — читает UTF-8, требует JSON-объект, иначе `ValueError`.
+- `load_workspace_json(path: str | Path) -> WorkspaceProject` — читает UTF-8, требует JSON-объект, иначе `ValueError`; после разбора применяет канон реплик `actor` (см. ниже).
+- `normalize_dialog_rules_to_actor(phrases: list[PhraseNode]) -> bool` — рекурсивно переносит `conditions`/`actions` с узла `npc` в конец списков ближайшего родительского узла `actor` (без дублей) и очищает узел NPC; если родителя-игрока нет, правила удаляются. Возвращает `True`, если дерево изменилось.
 - `workspace_to_dict(workspace) -> dict[str, Any]`, `workspace_from_dict(data) -> WorkspaceProject`.
+
+`load_workspace_json` вызывает `_normalize_workspace_dialog_rules`, поэтому канон применяется ко всем диалогам рабочей зоны: `take_dialog`, диалогам этапов и `free_dialogs`. В X-Ray условия показа и действия выбора задаются только на репликах игрока (`actor`); реплика NPC содержит лишь текст ответа. При загрузке старых JSON правила NPC автоматически мигрируют на ближайшую родительскую реплику `actor`.
 
 Обратная совместимость реализована дефолтами и `DialogDraft.__post_init__`, а не отдельной таблицей миграций: `one_time`/`side_task_once` → `max_completions = 1`; отсутствующие поля получают дефолты; `version` только записывается.
 
@@ -269,6 +272,8 @@ AQM Core & Builders (aqm/)
 Поддерживаемые действия (`_action_from_dict`): `give_task` (task_id по умолчанию `quest_id`), `complete_task` (аналогично), `start_next_quest` (см. bridge), `give_info`, `remove_info`, `give_item`/`remove_item`/`take_item`, `give_money`/`take_money`, `spawn_squad` (mode только `story`/`warfare`), `clear_smart` (строковый `keep_story_ids` режется по запятым), `spawn_npc_item`, `set_target`, `remove_squad`. Неизвестные поля сохраняются через `**_extras(...)` для Pydantic `extra="allow"`.
 
 #### Компиляция диалогов
+
+Канон X-Ray: условия и действия задаются только на репликах `actor`. `build_mod_project` перед обработкой bridge-цепочек вызывает `normalize_dialog_rules_to_actor` для `take_dialog`, диалогов всех этапов и каждого свободного диалога (после `deepcopy`, поэтому исходная рабочая зона не меняется). Правила с узлов `npc` дописываются в конец списков ближайшего родительского `actor`, дубликаты не создаются, сами узлы NPC очищаются. Благодаря этому старые проекты и импортированные `.py` компилируются в канонический вид без ручной правки.
 
 `_walk_bfs(roots)` обходит лес в ширину, пропуская повторные объекты по `id(node)`; `Phrase.id` — порядковый номер BFS (с нуля), `next_phrases` — номера детей.
 
@@ -594,9 +599,11 @@ AQM Core & Builders (aqm/)
 
 #### `phrase_tree.py`
 
-`PhraseTreeWidget` (`changed = Signal()`): кнопки `+ Игрок`, `+ NPC`, `+ Ветка`, `Удалить`; `QTreeWidget` (`phraseTree`, indentation 22); карточка редактора: `text_edit` (RUS), `EngTextField` (multiline), `ConditionListWidget`, `ActionListWidget`.
+`PhraseTreeWidget` (`changed = Signal()`): кнопки `+ Игрок`, `+ NPC`, `+ Ветка`, `Удалить`; `QTreeWidget` (`phraseTree`, indentation 22); карточка редактора: `speaker_combo` («Игрок (actor)» / «NPC»), `text_edit` (RUS), `EngTextField` (multiline), `ConditionListWidget`, `ActionListWidget`, информационная подсказка `npc_rules_hint`.
 
-Методы: `set_dialog(dialog)`, `set_phrases(list)`, `set_workspace`, `set_task_id`, `refresh_combos`, `selected_node()` (данные из `Qt.UserRole`), `_next_id()` (первый свободный `pN`), `_rebuild(select)` (рекурсивно строит элементы, `expandAll`, выбирает узел), `_load_selected()` (заполняет поля, включает/выключает редакторы), `_on_text_changed/_on_eng_changed/_on_conditions_changed/_on_actions_changed`, `add_player_phrase`, `add_npc_phrase`, `add_branch` (спикер меняется на противоположный), `delete_selected` (удаляет узел с поддеревом). `_loading` подавляет сигналы при программной загрузке; `_apply_rule_sizing` фиксирует высоту строк правил. `_load_selected()` целиком обёрнут в `setUpdatesEnabled(False/True)` (`try/finally`), поэтому на выбранную реплику приходится один перерасчёт компоновки; простой просмотр реплики не эмитит `changed` — сигнал отправляется только при реальном редактировании текста, условий или действий.
+Методы: `set_dialog(dialog)`, `set_phrases(list)`, `set_workspace`, `set_task_id`, `refresh_combos`, `selected_node()` (данные из `Qt.UserRole`), `_next_id()` (первый свободный `pN`), `_rebuild(select)` (рекурсивно строит элементы, `expandAll`, выбирает узел), `_load_selected()` (заполняет поля, включает/выключает редакторы), `set_speaker(speaker)` (меняет говорящего; при `actor → npc` переносит условия и действия на ближайшего родителя `actor` или очищает их), `_on_text_changed/_on_eng_changed/_on_conditions_changed/_on_actions_changed`, `add_player_phrase`, `add_npc_phrase`, `add_branch` (спикер меняется на противоположный), `delete_selected` (удаляет узел с поддеревом).
+
+Канон UI: при `speaker == "actor"` секции «Условия показа» и «Действия при выборе» видимы; при `speaker == "npc"` они скрываются (`setVisible(False)`), а вместо них показывается подсказка «В движке X-Ray условия и действия задаются на репликах игрока (при выборе варианта ответа)». `_loading` подавляет сигналы при программной загрузке; `_apply_rule_sizing` фиксирует высоту строк правил. `_load_selected()` целиком обёрнут в `setUpdatesEnabled(False/True)` (`try/finally`), поэтому на выбранную реплику приходится один перерасчёт компоновки; простой просмотр реплики не эмитит `changed` — сигнал отправляется только при реальном редактировании текста, условий, действий или смене говорящего.
 
 #### `rule_rows.py`
 

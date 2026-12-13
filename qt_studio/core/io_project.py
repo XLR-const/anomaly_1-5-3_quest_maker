@@ -184,6 +184,60 @@ def _phrase_from_dict(data: dict[str, Any]) -> PhraseNode:
     )
 
 
+def normalize_dialog_rules_to_actor(phrases: list[PhraseNode]) -> bool:
+    """Переносит условия и действия с реплик NPC на ближайшую реплику игрока.
+
+    Канон X-Ray: условия показа и действия выбора задаются только на
+    репликах ``actor``; реплика ``npc`` содержит лишь текст ответа. Функция
+    рекурсивно обходит лес ``phrases``, дописывает правила узла ``npc`` в
+    конец списков ближайшего родительского узла ``actor`` (без дублей) и
+    очищает сам узел NPC. Если родителя-игрока нет, правила удаляются.
+
+    Args:
+        phrases (list[PhraseNode]): Корневые реплики диалога.
+
+    Returns:
+        bool: True, если хотя бы один узел был изменён.
+    """
+    changed = False
+
+    def walk(nodes: list[PhraseNode], actor_parent: PhraseNode | None) -> None:
+        nonlocal changed
+        for node in nodes:
+            if node.speaker == "actor":
+                parent = node
+            else:
+                parent = actor_parent
+            if node.speaker != "actor" and (node.conditions or node.actions):
+                if parent is not None:
+                    for condition in node.conditions:
+                        item = dict(condition)
+                        if item not in parent.conditions:
+                            parent.conditions.append(item)
+                    for action in node.actions:
+                        item = dict(action)
+                        if item not in parent.actions:
+                            parent.actions.append(item)
+                node.conditions = []
+                node.actions = []
+                changed = True
+            walk(node.children, parent)
+
+    walk(phrases, None)
+    return changed
+
+
+def _normalize_workspace_dialog_rules(workspace: WorkspaceProject) -> None:
+    """Применяет канон реплик ``actor`` ко всем диалогам рабочей зоны."""
+    for quest in workspace.quests:
+        normalize_dialog_rules_to_actor(quest.take_dialog.phrases)
+        for stage in quest.stages:
+            for dialog in stage.dialogs:
+                normalize_dialog_rules_to_actor(dialog.phrases)
+    for dialog in workspace.free_dialogs:
+        normalize_dialog_rules_to_actor(dialog.phrases)
+
+
 def _dialog_from_dict(data: dict[str, Any]) -> DialogDraft:
     """Восстанавливает черновик диалога."""
     phrases = [
@@ -397,18 +451,25 @@ def save_workspace_json(workspace: WorkspaceProject, path: str | Path) -> Path:
 
 
 def load_workspace_json(path: str | Path) -> WorkspaceProject:
-    """Загружает рабочую зону из JSON, созданного :func:`save_workspace_json`."""
+    """Загружает рабочую зону из JSON, созданного :func:`save_workspace_json`.
+
+    После разбора применяется канон X-Ray: условия и действия с реплик
+    ``npc`` переносятся на ближайшую родительскую реплику ``actor``.
+    """
     source = Path(path)
     data = json.loads(source.read_text(encoding="utf-8"))
     if not isinstance(data, dict):
         raise ValueError("Файл проекта должен содержать JSON-объект.")
-    return workspace_from_dict(data)
+    workspace = workspace_from_dict(data)
+    _normalize_workspace_dialog_rules(workspace)
+    return workspace
 
 
 __all__ = [
     "WORKSPACE_FORMAT_VERSION",
     "get_default_projects_dir",
     "load_workspace_json",
+    "normalize_dialog_rules_to_actor",
     "save_workspace_json",
     "workspace_from_dict",
     "workspace_to_dict",

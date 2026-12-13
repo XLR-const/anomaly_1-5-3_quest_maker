@@ -135,7 +135,7 @@
   ],
   "vanilla_root": "",
   "active_quest_index": 1,
-  "active_step_index": 3,
+  "active_step_index": 4,
   "quests": [
     {
       "id": "starter_quest",
@@ -237,7 +237,38 @@
                       "count": 1
                     }
                   ],
-                  "actions": [],
+                  "actions": [
+                    {
+                      "type": "remove_item",
+                      "item_alias": "medkit",
+                      "count": 1
+                    },
+                    {
+                      "type": "remove_item",
+                      "item_alias": "bandage",
+                      "count": 1
+                    },
+                    {
+                      "type": "give_money",
+                      "amount": 5000
+                    },
+                    {
+                      "type": "give_info",
+                      "info": "wolf_supplies_reported"
+                    },
+                    {
+                      "type": "complete_task"
+                    },
+                    {
+                      "type": "start_next_quest",
+                      "target_quest_id": "dolg_pered_derevney",
+                      "link_role": "main_next",
+                      "add_bridge_stage": true,
+                      "bridge_title": "Найти связного Фаната",
+                      "bridge_descr": "Фанат ждёт в деревне новичков",
+                      "bridge_target_alias": "custom_fanat_liaison"
+                    }
+                  ],
                   "children": [
                     {
                       "id": "p1",
@@ -245,38 +276,7 @@
                       "text_ru": "Хорошая работа, сталкер. Теперь помоги моему товарищу связному Фанату",
                       "text_en": "",
                       "conditions": [],
-                      "actions": [
-                        {
-                          "type": "remove_item",
-                          "item_alias": "medkit",
-                          "count": 1
-                        },
-                        {
-                          "type": "remove_item",
-                          "item_alias": "bandage",
-                          "count": 1
-                        },
-                        {
-                          "type": "give_money",
-                          "amount": 5000
-                        },
-                        {
-                          "type": "give_info",
-                          "info": "wolf_supplies_reported"
-                        },
-                        {
-                          "type": "complete_task"
-                        },
-                        {
-                          "type": "start_next_quest",
-                          "target_quest_id": "dolg_pered_derevney",
-                          "link_role": "main_next",
-                          "add_bridge_stage": true,
-                          "bridge_title": "Найти связного Фаната",
-                          "bridge_descr": "Фанат ждёт в деревне новичков",
-                          "bridge_target_alias": "custom_fanat_liaison"
-                        }
-                      ],
+                      "actions": [],
                       "children": []
                     }
                   ]
@@ -421,7 +421,22 @@
                       "count": 1
                     }
                   ],
-                  "actions": [],
+                  "actions": [
+                    {
+                      "type": "remove_item",
+                      "item_alias": "bandage",
+                      "count": 1
+                    },
+                    {
+                      "type": "remove_item",
+                      "item_alias": "medkit",
+                      "count": 1
+                    },
+                    {
+                      "type": "give_info",
+                      "info": "fanat_supplies_reported"
+                    }
+                  ],
                   "children": [
                     {
                       "id": "p1",
@@ -429,18 +444,7 @@
                       "text_ru": "Спасибо. Есть еще задача. Нужно отбить АТП от бандитов. Выдвигайся с нашим отрядом",
                       "text_en": "",
                       "conditions": [],
-                      "actions": [
-                        {
-                          "type": "remove_item",
-                          "item_alias": "bandage",
-                          "count": 1
-                        },
-                        {
-                          "type": "remove_item",
-                          "item_alias": "medkit",
-                          "count": 1
-                        }
-                      ],
+                      "actions": [],
                       "children": []
                     }
                   ]
@@ -559,7 +563,20 @@
                       "count": 1
                     }
                   ],
-                  "actions": [],
+                  "actions": [
+                    {
+                      "type": "give_info",
+                      "info": "loner_fanat_done"
+                    },
+                    {
+                      "type": "remove_item",
+                      "item_alias": "zat_b40_sarge_pda",
+                      "count": 1
+                    },
+                    {
+                      "type": "complete_task"
+                    }
+                  ],
                   "children": [
                     {
                       "id": "p1",
@@ -567,15 +584,7 @@
                       "text_ru": "Спасибо за помощь. Держи награду",
                       "text_en": "",
                       "conditions": [],
-                      "actions": [
-                        {
-                          "type": "give_info",
-                          "info": "loner_fanat_done"
-                        },
-                        {
-                          "type": "complete_task"
-                        }
-                      ],
+                      "actions": [],
                       "children": []
                     }
                   ]

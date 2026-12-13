@@ -10,6 +10,7 @@ from typing import Iterable
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
+    QComboBox,
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -105,6 +106,20 @@ class PhraseTreeWidget(QWidget):
         )
         self.editor_card = editor_card
 
+        speaker_row = QHBoxLayout()
+        speaker_row.setSpacing(6)
+        speaker_caption = QLabel("Говорящий:", editor_card)
+        speaker_caption.setObjectName("fieldCaption")
+        self.speaker_combo = QComboBox(editor_card)
+        self.speaker_combo.addItem("Игрок (actor)", "actor")
+        self.speaker_combo.addItem("NPC", "npc")
+        self.speaker_combo.setToolTip(
+            "В X-Ray условия и действия задаются только на репликах игрока."
+        )
+        speaker_row.addWidget(speaker_caption)
+        speaker_row.addWidget(self.speaker_combo, 1)
+        editor_layout.addLayout(speaker_row)
+
         caption = QLabel("Текст реплики (RUS)", editor_card)
         caption.setObjectName("fieldCaption")
         editor_layout.addWidget(caption)
@@ -140,8 +155,19 @@ class PhraseTreeWidget(QWidget):
             )
             rules.add_button.setMinimumHeight(28)
             rules.changed.connect(self._apply_rule_sizing)
-        editor_layout.addWidget(self._section("Условия показа", self.conditions))
-        editor_layout.addWidget(self._section("Действия при выборе", self.actions))
+        self.conditions_section = self._section("Условия показа", self.conditions)
+        self.actions_section = self._section("Действия при выборе", self.actions)
+        editor_layout.addWidget(self.conditions_section)
+        editor_layout.addWidget(self.actions_section)
+        self.npc_rules_hint = QLabel(
+            "В движке X-Ray условия и действия задаются на репликах "
+            "игрока (при выборе варианта ответа)",
+            editor_card,
+        )
+        self.npc_rules_hint.setObjectName("fieldCaption")
+        self.npc_rules_hint.setWordWrap(True)
+        self.npc_rules_hint.setVisible(False)
+        editor_layout.addWidget(self.npc_rules_hint)
 
         # Внешний скролл находится в FreeDialogsWidget: карточка редактора
         # растёт по вертикали вместе со строками условий и действий.
@@ -157,6 +183,9 @@ class PhraseTreeWidget(QWidget):
         self.text_en_field.changed.connect(self._on_eng_changed)
         self.conditions.changed.connect(self._on_conditions_changed)
         self.actions.changed.connect(self._on_actions_changed)
+        self.speaker_combo.currentIndexChanged.connect(
+            self._on_speaker_changed
+        )
         self._load_selected()
 
     @staticmethod
@@ -291,6 +320,12 @@ class PhraseTreeWidget(QWidget):
         for panel in panels:
             panel.setUpdatesEnabled(False)
         try:
+            self.speaker_combo.setEnabled(node is not None)
+            speaker = node.speaker if node is not None else "actor"
+            combo_index = self.speaker_combo.findData(speaker)
+            if combo_index >= 0:
+                self.speaker_combo.setCurrentIndex(combo_index)
+            self._update_rules_visibility(node)
             if node is None:
                 self.text_edit.clear()
                 self.text_en_field.set_value("")
@@ -327,6 +362,67 @@ class PhraseTreeWidget(QWidget):
         has_selection = self.selected_node() is not None
         self.branch_button.setEnabled(has_selection)
         self.delete_button.setEnabled(has_selection)
+
+    def _update_rules_visibility(self, node: PhraseNode | None) -> None:
+        """Показывает правила только у реплики игрока, у NPC — подсказку."""
+        is_npc = node is not None and node.speaker == "npc"
+        self.conditions_section.setVisible(not is_npc)
+        self.actions_section.setVisible(not is_npc)
+        self.npc_rules_hint.setVisible(is_npc)
+
+    def _nearest_actor_parent(
+        self, target: PhraseNode
+    ) -> PhraseNode | None:
+        """Возвращает ближайшего родителя-игрока для выбранной реплики."""
+
+        def search(
+            nodes: Iterable[PhraseNode], ancestor: PhraseNode | None
+        ) -> PhraseNode | None:
+            for node in nodes:
+                if node is target:
+                    return ancestor
+                actor = node if node.speaker == "actor" else ancestor
+                found = search(node.children, actor)
+                if found is not None:
+                    return found
+            return None
+
+        return search(self._phrases, None)
+
+    def set_speaker(self, speaker: str) -> bool:
+        """Меняет говорящего и переносит правила NPC на родителя-игрока."""
+        node = self.selected_node()
+        if node is None:
+            return False
+        normalized = (
+            "npc" if str(speaker).strip().lower() == "npc" else "actor"
+        )
+        if node.speaker == normalized:
+            return True
+        if normalized == "npc" and (node.conditions or node.actions):
+            parent = self._nearest_actor_parent(node)
+            if parent is not None:
+                for condition in node.conditions:
+                    item = dict(condition)
+                    if item not in parent.conditions:
+                        parent.conditions.append(item)
+                for action in node.actions:
+                    item = dict(action)
+                    if item not in parent.actions:
+                        parent.actions.append(item)
+            node.conditions = []
+            node.actions = []
+        node.speaker = normalized
+        self._rebuild(select=node)
+        self.changed.emit()
+        return True
+
+    def _on_speaker_changed(self, *_args) -> None:
+        if self._loading:
+            return
+        selected = self.speaker_combo.currentData()
+        if selected:
+            self.set_speaker(str(selected))
 
     def _on_selection_changed(self, *_args) -> None:
         if self._loading:

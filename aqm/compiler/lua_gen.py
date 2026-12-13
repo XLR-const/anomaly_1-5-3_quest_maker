@@ -2707,19 +2707,10 @@ end"""
                     [self._action_spec(action) for action in lua_actions],
                     indent=1,
                 )
-                if is_npc_phrase and phrase_item_action:
-                    action_body = (
-                        "\tlocal player = db.actor or actor\n"
-                        "\tlocal npc_obj = "
-                        "(actor ~= db.actor) and actor or npc\n"
-                        f"\trun_actions({specs}, player, npc_obj, "
-                        f"{linked}{extra_arg})\n"
-                    )
-                else:
-                    action_body = (
-                        f"\trun_actions({specs}, actor or db.actor, npc, "
-                        f"{linked}{extra_arg})\n"
-                    )
+                action_body = (
+                    f"\trun_actions({specs}, actor or db.actor, npc, "
+                    f"{linked}{extra_arg})\n"
+                )
                 blocks.append(
                     f"""\
 -- Phrase {phrase_id} action: merged actions of the phrase.
