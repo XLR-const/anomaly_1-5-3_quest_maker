@@ -280,6 +280,15 @@
                     },
                     {
                       "type": "complete_task"
+                    },
+                    {
+                      "type": "start_next_quest",
+                      "target_quest_id": "dolg_pered_derevney",
+                      "link_role": "main_next",
+                      "add_bridge_stage": true,
+                      "bridge_title": "Найти связного Фаната",
+                      "bridge_descr": "Фанат ждёт в деревне новичков",
+                      "bridge_target_alias": "custom_fanat_liaison"
                     }
                   ],
                   "children": [
@@ -344,10 +353,6 @@
             "text_ru": "Меня прислал связной Волка помочь тебе",
             "text_en": "",
             "conditions": [
-              {
-                "type": "has_info",
-                "info": "starter_quest_done"
-              },
               {
                 "type": "dont_has_info",
                 "info": "loner_fanat_taken"

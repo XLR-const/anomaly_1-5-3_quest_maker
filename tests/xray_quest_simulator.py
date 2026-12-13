@@ -154,6 +154,7 @@ class XRayQuestSimulator:
         self.quests: dict[str, dict[str, Any]] = {}
         self.tasks_ltx: dict[str, dict[str, str]] = {}
         self.npc_dialogs: dict[str, list[str]] = {}
+        self.start_dialogs: dict[str, str] = {}
         self.dialogs: dict[str, DialogSpec] = {}
         self._current: dict[str, list[int]] = {}
         self._functions: dict[str, str] = {}
@@ -186,6 +187,9 @@ class XRayQuestSimulator:
                     if (element.text or "").strip()
                 ]
                 self.npc_dialogs[npc_id] = dialogs
+                self.start_dialogs[npc_id] = (
+                    character.findtext("start_dialog") or ""
+                ).strip()
 
     def _parse_dialogs(self) -> None:
         """Читает диалоги, реплики, поршни и Lua-эффекты."""
@@ -555,6 +559,22 @@ class XRayQuestSimulator:
     # Доступность диалогов и реплик
     # ------------------------------------------------------------------
 
+    def _dialog_is_turnin(self, dialog: DialogSpec) -> bool:
+        """True для диалога сдачи: суффикс ``*_turnin`` или CompleteTask."""
+        identifier = dialog.id.lower()
+        if identifier.endswith("_turnin") or identifier.endswith("_turn_in"):
+            return True
+        for phrase in dialog.phrases.values():
+            for kind, value in phrase.events:
+                if kind != "action" or not value:
+                    continue
+                if any(
+                    action.get("kind") == "complete_task"
+                    for action in self._effect_actions(value)
+                ):
+                    return True
+        return False
+
     def _dialog_precondition_ok(self, dialog: DialogSpec) -> bool:
         """Эмулирует Lua-функцию ``*_can_take`` / ``*_can_turn_in``."""
         function = dialog.precondition
@@ -563,7 +583,12 @@ class XRayQuestSimulator:
         body = self._functions.get(function, "")
         linked_match = re.search(r'local linked\s*=\s*"([^"]*)"', body)
         linked = linked_match.group(1) if linked_match else ""
-        if function.endswith("_can_turn_in"):
+        # После дублирования предметов на уровень Dialog aqm может
+        # сгенерировать can_take даже для сдачи. В симуляторе такие
+        # диалоги проверяются как turnin: задача должна быть активна,
+        # а все предметы/поршни — выполнены.
+        turnin = self._dialog_is_turnin(dialog)
+        if function.endswith("_can_turn_in") or turnin:
             if linked and linked not in self.active:
                 return False
             quest = self.quests.get(linked) or {}
@@ -574,6 +599,8 @@ class XRayQuestSimulator:
             if complete_stage is not None and int(complete_stage) >= 0:
                 if stage < int(complete_stage):
                     return False
+            if not self._eval_conditions(self._conditions_in_body(body)):
+                return False
         else:
             if linked:
                 if linked in self.active:
@@ -706,6 +733,16 @@ class XRayQuestSimulator:
     # ------------------------------------------------------------------
     # Диагностика
     # ------------------------------------------------------------------
+
+    def start_dialog(self, npc_id: str) -> str:
+        """Возвращает ``<start_dialog>`` профиля кастомного NPC."""
+        return self.start_dialogs.get(npc_id, "")
+
+    def has_start_dialog(
+        self, npc_id: str, dialog_id: str = "hello_dialog"
+    ) -> bool:
+        """Проверяет штатный стартовый диалог у NPC."""
+        return self.start_dialog(npc_id) == dialog_id
 
     @property
     def has_forbidden_luabind(self) -> bool:

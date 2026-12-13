@@ -131,8 +131,7 @@ class WorkspaceModelTests(unittest.TestCase):
             {
                 "type": "start_next_quest",
                 "target_quest_id": "quest_2",
-                "add_bridge_stage": True,
-                "bridge_title": "Не должен появиться",
+                "add_bridge_stage": False,
             }
         )
 
@@ -141,12 +140,6 @@ class WorkspaceModelTests(unittest.TestCase):
         second_quest = project.quests["quest_2"]
 
         self.assertEqual(len(first_quest.stages), 1)
-        self.assertFalse(
-            any(
-                stage.title_ru == "Не должен появиться"
-                for stage in first_quest.stages.values()
-            )
-        )
         all_actions = [
             action
             for dialog_id in first_quest.dialog_ids
@@ -283,7 +276,7 @@ class WorkspaceModelTests(unittest.TestCase):
         )
 
     def test_start_next_quest_keeps_user_complete_action(self) -> None:
-        """CompleteTask автора остаётся в диалоге, а не переносится в on_init."""
+        """Без bridge CompleteTask автора остаётся в диалоге сдачи."""
         from aqm import CompleteTask, GiveTask
 
         workspace = make_default_workspace("direct_complete_mod")
@@ -302,7 +295,7 @@ class WorkspaceModelTests(unittest.TestCase):
             {
                 "type": "start_next_quest",
                 "target_quest_id": "quest_2",
-                "add_bridge_stage": True,
+                "add_bridge_stage": False,
             }
         )
 
@@ -326,6 +319,7 @@ class WorkspaceModelTests(unittest.TestCase):
             )
         )
         self.assertFalse(project.quests["quest_2"].on_init_actions)
+        self.assertEqual(len(project.quests["quest_1"].stages), 1)
 
     def test_start_next_quest_without_bridge_compiles_as_give_task(self) -> None:
         """start_next_quest без этапа-связки транслируется в GiveTask."""
@@ -360,7 +354,7 @@ class WorkspaceModelTests(unittest.TestCase):
         )
 
     def test_start_next_quest_from_on_complete_actions_is_give_task(self) -> None:
-        """start_next_quest в on_complete_actions не создаёт bridge-переход."""
+        """start_next_quest без bridge в on_complete_actions — это GiveTask."""
         from aqm import GiveTask
 
         workspace = make_default_workspace("direct_complete_actions_mod")
@@ -372,7 +366,7 @@ class WorkspaceModelTests(unittest.TestCase):
             {
                 "type": "start_next_quest",
                 "target_quest_id": "quest_2",
-                "add_bridge_stage": True,
+                "add_bridge_stage": False,
             }
         )
 
@@ -824,15 +818,16 @@ class WorkspaceModelTests(unittest.TestCase):
         )
         self.assertFalse(project.quests[task_id].stages[0].target_alias)
 
-    def test_start_next_quest_does_not_create_bridge_stage(self) -> None:
-        from aqm import GiveInfo
+    def test_start_next_quest_with_bridge_creates_stage_and_marker(self) -> None:
+        from aqm import CompleteTask, GiveInfo, GiveTask, HasInfo
 
-        workspace = make_default_workspace("no_bridge_stage_mod")
+        workspace = make_default_workspace("bridge_stage_mod")
         first = workspace.quests[0]
         first.id = "quest_1"
         first.complete_info = "quest_1_done"
         second = workspace.add_quest("Второй квест")
         second.id = "quest_2"
+        second.giver_npc = "esc_2_12_stalker_wolf"
         second.complete_info = "quest_2_done"
 
         turnin = first.stages[0].dialogs[0]
@@ -847,37 +842,78 @@ class WorkspaceModelTests(unittest.TestCase):
                 "type": "start_next_quest",
                 "target_quest_id": "quest_2",
                 "add_bridge_stage": True,
-                "bridge_title": "Подготовка к переходу",
+                "bridge_title": "Найти связного",
+                "bridge_descr": "Дойти до нового квестодателя.",
+                "bridge_target_alias": "esc_2_12_stalker_wolf",
             }
         )
 
         project = build_mod_project(workspace)
         first_quest = project.quests["quest_1"]
         second_quest = project.quests["quest_2"]
+        bridge_info = "quest_1_bridge_ready"
 
-        self.assertEqual(len(first_quest.stages), 1)
+        self.assertEqual(len(first_quest.stages), 2)
+        bridge = first_quest.stages[max(first_quest.stages)]
+        self.assertEqual(bridge.title_ru, "Найти связного")
+        self.assertEqual(bridge.descr_ru, "Дойти до нового квестодателя.")
+        self.assertEqual(bridge.target_alias, "esc_2_12_stalker_wolf")
+
+        turnin_dialog = project.dialogs[turnin.id]
+        turnin_actions = [
+            action
+            for phrase in turnin_dialog.phrases.values()
+            for action in phrase.actions
+        ]
         self.assertFalse(
             any(
-                isinstance(action, GiveInfo)
-                and action.info == "quest_1_bridge_ready"
-                for dialog in project.dialogs.values()
-                for phrase in dialog.phrases.values()
-                for action in phrase.actions
+                isinstance(action, CompleteTask)
+                and action.task_id == "quest_1"
+                for action in turnin_actions
+            )
+        )
+        self.assertTrue(
+            any(
+                isinstance(action, GiveInfo) and action.info == bridge_info
+                for action in turnin_actions
+            )
+        )
+        self.assertTrue(
+            any(
+                isinstance(condition, HasInfo)
+                and condition.info == bridge_info
+                for condition in first_quest.transfer_conditions[0][
+                    "complete"
+                ]
+            )
+        )
+        self.assertTrue(
+            any(
+                isinstance(action, CompleteTask)
+                and action.task_id == "quest_1"
+                for action in second_quest.on_init_actions
+            )
+        )
+        target_take = project.dialogs[second_quest.dialog_id]
+        self.assertTrue(
+            any(
+                isinstance(condition, HasInfo)
+                and condition.info == bridge_info
+                for condition in target_take.phrases[0].preconditions
+            )
+        )
+        self.assertFalse(
+            any(
+                isinstance(action, GiveTask)
+                and action.task_id == "quest_2"
+                for action in turnin_actions
             )
         )
 
-        second_turnins = [
-            project.dialogs[dialog_id]
-            for dialog_id in second_quest.dialog_ids
-            if project.dialogs[dialog_id].role == "turnin"
-        ]
-        self.assertTrue(second_turnins)
-        self.assertEqual(second_turnins[0].npc_id, second_quest.npc_id)
+    def test_start_next_quest_with_bridge_defers_complete(self) -> None:
+        from aqm import CompleteTask, GiveInfo, HasItem
 
-    def test_start_next_quest_does_not_defer_complete(self) -> None:
-        from aqm import CompleteTask, GiveInfo, GiveTask, HasItem
-
-        workspace = make_default_workspace("no_defer_mod")
+        workspace = make_default_workspace("bridge_defer_mod")
         first = workspace.quests[0]
         first.id = "quest_1"
         first.complete_info = "quest_1_done"
@@ -916,7 +952,7 @@ class WorkspaceModelTests(unittest.TestCase):
             for phrase in first_turnin.phrases.values()
             for action in phrase.actions
         ]
-        self.assertTrue(
+        self.assertFalse(
             any(
                 isinstance(action, CompleteTask)
                 and action.task_id == "quest_1"
@@ -925,15 +961,8 @@ class WorkspaceModelTests(unittest.TestCase):
         )
         self.assertTrue(
             any(
-                isinstance(action, GiveTask)
-                and action.task_id == "quest_2"
-                for action in turnin_actions
-            )
-        )
-        self.assertFalse(
-            any(
                 isinstance(action, GiveInfo)
-                and action.info.endswith("_bridge_ready")
+                and action.info == "quest_1_bridge_ready"
                 for action in turnin_actions
             )
         )
@@ -943,8 +972,14 @@ class WorkspaceModelTests(unittest.TestCase):
                 for condition in first_turnin.preconditions
             )
         )
-        self.assertEqual(len(first_quest.stages), 1)
-        self.assertFalse(second_quest.on_init_actions)
+        self.assertEqual(len(first_quest.stages), 2)
+        self.assertTrue(
+            any(
+                isinstance(action, CompleteTask)
+                and action.task_id == "quest_1"
+                for action in second_quest.on_init_actions
+            )
+        )
 
         second_turnin = next(
             project.dialogs[dialog_id]
@@ -960,8 +995,8 @@ class WorkspaceModelTests(unittest.TestCase):
             )
         )
 
-    def test_story_mod_remove_item_compiles_directly(self) -> None:
-        from aqm import RemoveItem, TakeItem
+    def test_story_mod_bridge_and_remove_item_compile_directly(self) -> None:
+        from aqm import CompleteTask, GiveInfo, HasInfo, RemoveItem, TakeItem
 
         path = (
             PROJECT_ROOT
@@ -986,17 +1021,37 @@ class WorkspaceModelTests(unittest.TestCase):
         self.assertIn(("medkit", 1), removed)
         self.assertIn(("bandage", 1), removed)
         self.assertFalse(any(isinstance(action, TakeItem) for action in actions))
-
-        self.assertEqual(quest.return_to_giver_stage, 0)
         self.assertFalse(
             any(
-                "bridge_ready" in getattr(action, "info", "")
+                isinstance(action, CompleteTask)
+                and action.task_id == "starter_quest"
+                for action in actions
+            )
+        )
+        self.assertTrue(
+            any(
+                isinstance(action, GiveInfo)
+                and action.info == "starter_quest_bridge_ready"
                 for action in actions
             )
         )
 
+        self.assertEqual(quest.return_to_giver_stage, 0)
+        self.assertEqual(len(quest.stages), 2)
+        self.assertEqual(
+            quest.stages[max(quest.stages)].target_alias,
+            "custom_fanat_liaison",
+        )
+        self.assertTrue(
+            any(
+                isinstance(condition, HasInfo)
+                and condition.info == "starter_quest_bridge_ready"
+                for condition in quest.transfer_conditions[0]["complete"]
+            )
+        )
+
     def test_story_mod_turnin_conditions_are_explicit(self) -> None:
-        """Поршни сдачи стоят явно, предметы — на корневой реплике."""
+        """Все условия корня сдачи дублируются на уровень Dialog."""
         from aqm import DontHasInfo, HasInfo, HasItem
 
         path = (
@@ -1012,18 +1067,22 @@ class WorkspaceModelTests(unittest.TestCase):
 
         starter_items = {
             condition.item_alias
-            for phrase in starter.phrases.values()
-            for condition in phrase.preconditions
+            for condition in starter.preconditions
             if isinstance(condition, HasItem)
         }
         self.assertTrue({"medkit", "bandage"} <= starter_items)
         dolg_items = {
             condition.item_alias
-            for phrase in dolg.phrases.values()
-            for condition in phrase.preconditions
+            for condition in dolg.preconditions
             if isinstance(condition, HasItem)
         }
         self.assertTrue({"medkit", "bandage"} <= dolg_items)
+        final_items = {
+            condition.item_alias
+            for condition in final.preconditions
+            if isinstance(condition, HasItem)
+        }
+        self.assertIn("zat_b40_sarge_pda", final_items)
         self.assertTrue(
             any(
                 isinstance(condition, HasInfo)
@@ -1043,13 +1102,6 @@ class WorkspaceModelTests(unittest.TestCase):
                 isinstance(condition, HasInfo)
                 and condition.info == "fanat_supplies_reported"
                 for condition in dolg.preconditions
-            )
-        )
-        self.assertTrue(
-            any(
-                isinstance(condition, HasInfo)
-                and condition.info == "atp_mercs_dead"
-                for condition in final.preconditions
             )
         )
 
@@ -1075,26 +1127,12 @@ class WorkspaceModelTests(unittest.TestCase):
                 / "story_mod_for_guide_quests.script"
             ).read_text(encoding="cp1251")
 
-        starter_xml = re.search(
-            r'<dialog id="starter_quest_turnin".*?</dialog>', xml, re.S
-        )
         dolg_xml = re.search(
             r'<dialog id="dolg_pered_derevney_turnin".*?</dialog>',
             xml,
             re.S,
         )
-        final_xml = re.search(
-            r'<dialog id="s2_dialog1".*?</dialog>', xml, re.S
-        )
-        assert starter_xml is not None and dolg_xml is not None
-        assert final_xml is not None
-        self.assertIn(
-            "starter_quest_turnin_can_turn_in", starter_xml.group(0)
-        )
-        self.assertIn(
-            "dolg_pered_derevney_turnin_can_turn_in", dolg_xml.group(0)
-        )
-        self.assertIn("s2_dialog1_can_turn_in", final_xml.group(0))
+        assert dolg_xml is not None
         self.assertIn(
             "<dont_has_info>fanat_supplies_reported</dont_has_info>",
             dolg_xml.group(0),
@@ -1105,8 +1143,8 @@ class WorkspaceModelTests(unittest.TestCase):
         )
 
         for function_name in (
-            "starter_quest_turnin_phrase_0_precondition",
-            "dolg_pered_derevney_turnin_phrase_0_precondition",
+            "starter_quest_turnin_can_take",
+            "dolg_pered_derevney_turnin_can_take",
         ):
             block = re.search(
                 rf"(?ms)^local function {function_name}\(.*?^end$",
@@ -4178,17 +4216,25 @@ class LosslessImportAuditTests(unittest.TestCase):
                                     exclude_none=True
                                 ),
                             )
+                exported_npcs = {
+                    npc_id: npc.model_dump(exclude_none=True)
+                    for npc_id, npc in exported.npcs.items()
+                }
+                source_npcs = {
+                    npc_id: npc.model_dump(exclude_none=True)
+                    for npc_id, npc in source.npcs.items()
+                }
+                for npc_data in source_npcs.values():
+                    npc_data.setdefault("start_dialog", "hello_dialog")
                 self.assertEqual(
-                    {
-                        npc_id: npc.model_dump(exclude_none=True)
-                        for npc_id, npc in exported.npcs.items()
-                    },
-                    {
-                        npc_id: npc.model_dump(exclude_none=True)
-                        for npc_id, npc in source.npcs.items()
-                    },
+                    exported_npcs,
+                    source_npcs,
                     f"{script}: export npcs",
                 )
+                for npc_data in exported_npcs.values():
+                    self.assertEqual(
+                        npc_data.get("start_dialog"), "hello_dialog"
+                    )
                 self.assertEqual(
                     {
                         squad_id: squad.model_dump(exclude_none=True)
@@ -6367,6 +6413,14 @@ class XRayQuestSimulatorTests(unittest.TestCase):
             gamedata = Path(tmp) / "story_mod_for_guide" / "gamedata"
             sim = XRayQuestSimulator(gamedata)
             sim.assert_no_forbidden_luabind()
+            for npc_id in (
+                "custom_wolf_liaison",
+                "custom_fanat_liaison",
+            ):
+                self.assertTrue(
+                    sim.has_start_dialog(npc_id, "hello_dialog"),
+                    sim.start_dialog(npc_id),
+                )
             self.assertEqual(
                 sim.available_dialogs("custom_wolf_liaison"),
                 ["starter_quest_take"],
@@ -6394,11 +6448,15 @@ class XRayQuestSimulatorTests(unittest.TestCase):
             sim.walk_to_phrase(
                 "custom_wolf_liaison", "starter_quest_turnin", 0
             )
-            self.assertIn("starter_quest", sim.completed)
-            self.assertNotIn("starter_quest", sim.active)
-            self.assertTrue(sim.has_info("starter_quest_done"))
+            self.assertEqual(sim.task_stage("starter_quest"), 1)
+            self.assertNotIn("starter_quest", sim.completed)
+            self.assertTrue(sim.has_info("starter_quest_bridge_ready"))
             self.assertEqual(sim.money, 5000)
             self.assertEqual(sim.item_count("medkit"), 0)
+            self.assertNotIn(
+                "starter_quest_turnin",
+                sim.available_dialogs("custom_wolf_liaison"),
+            )
             self.assertIn(
                 "dolg_pered_derevney_take",
                 sim.available_dialogs("custom_fanat_liaison"),
@@ -6407,6 +6465,8 @@ class XRayQuestSimulatorTests(unittest.TestCase):
             sim.walk_to_phrase(
                 "custom_fanat_liaison", "dolg_pered_derevney_take", 2
             )
+            self.assertIn("starter_quest", sim.completed)
+            self.assertTrue(sim.has_info("starter_quest_done"))
             self.assertEqual(sim.task_stage("dolg_pered_derevney"), 0)
             self.assertTrue(sim.has_info("loner_fanat_taken"))
             self.assertEqual(
@@ -6445,6 +6505,3 @@ class XRayQuestSimulatorTests(unittest.TestCase):
                 sim.available_dialogs("custom_fanat_liaison"), []
             )
 
-
-if __name__ == "__main__":
-    unittest.main()

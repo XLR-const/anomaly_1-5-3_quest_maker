@@ -940,6 +940,55 @@ class StoryMapWidget(QWidget):
                     continue
                 if candidate.effective_complete_info() == available:
                     add(previous, following, "main_next")
+
+        # Явные связки GiveInfo(Q1) → HasInfo(Q2) между разными квестами.
+        produced: dict[int, set[str]] = {}
+        consumed: dict[int, set[str]] = {}
+
+        def collect_conditions(dialog, target: set[str]) -> None:
+            if dialog is None:
+                return
+            for item in getattr(dialog, "preconditions", None) or []:
+                if str(item.get("type") or "") in {
+                    "has_info",
+                    "dont_has_info",
+                }:
+                    info = str(item.get("info") or "").strip()
+                    if info:
+                        target.add(info)
+            for root in getattr(dialog, "phrases", None) or []:
+                for node in root.walk():
+                    for item in getattr(node, "conditions", None) or []:
+                        if str(item.get("type") or "") in {
+                            "has_info",
+                            "dont_has_info",
+                        }:
+                            info = str(item.get("info") or "").strip()
+                            if info:
+                                target.add(info)
+
+        for index, quest in enumerate(quests):
+            produced[index] = {
+                str(action.get("info") or "").strip()
+                for action in self._quest_actions(quest)
+                if str(action.get("type") or "") == "give_info"
+                and str(action.get("info") or "").strip()
+            }
+            infos: set[str] = set()
+            collect_conditions(getattr(quest, "take_dialog", None), infos)
+            for stage in getattr(quest, "stages", None) or []:
+                for dialog in getattr(stage, "dialogs", None) or []:
+                    collect_conditions(dialog, infos)
+            consumed[index] = infos
+
+        for following in range(len(quests)):
+            for previous in range(len(quests)):
+                if previous == following:
+                    continue
+                if produced.get(previous, set()) & consumed.get(
+                    following, set()
+                ):
+                    add(previous, following, "main_next")
         return result
 
     def _break_cycles(
