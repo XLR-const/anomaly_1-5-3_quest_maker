@@ -941,9 +941,9 @@ class WorkspaceModelTests(unittest.TestCase):
                 for action in turnin_actions
             )
         )
-        # Предметное условие ушло из диалога в реплики: иначе SDK
-        # помечает диалог сдачи как can_take и прячет его.
-        self.assertFalse(
+        # Условия единственной корневой реплики дублируются на уровень
+        # диалога, чтобы строка сдачи скрывалась до появления предмета.
+        self.assertTrue(
             any(
                 isinstance(condition, HasItem)
                 for condition in first_turnin.preconditions
@@ -1057,6 +1057,101 @@ class WorkspaceModelTests(unittest.TestCase):
                 for action in actions
             )
         )
+
+    def test_story_mod_turnin_preconditions_on_dialog_level(self) -> None:
+        """Предметы и поршни сдачи стоят на уровне <dialog>, без цикла HasInfo."""
+        from aqm import DontHasInfo, HasInfo, HasItem
+
+        path = (
+            PROJECT_ROOT
+            / "qt_studio"
+            / "projects"
+            / "story_mod_for_guide.json"
+        )
+        project = build_mod_project(load_workspace_json(path))
+        starter = project.dialogs["starter_quest_turnin"]
+        dolg = project.dialogs["dolg_pered_derevney_turnin"]
+
+        starter_items = {
+            condition.item_alias
+            for condition in starter.preconditions
+            if isinstance(condition, HasItem)
+        }
+        self.assertTrue({"medkit", "bandage"} <= starter_items)
+        dolg_items = {
+            condition.item_alias
+            for condition in dolg.preconditions
+            if isinstance(condition, HasItem)
+        }
+        self.assertTrue({"medkit", "bandage"} <= dolg_items)
+        self.assertTrue(
+            any(
+                isinstance(condition, DontHasInfo)
+                and condition.info == "fanat_supplies_reported"
+                for condition in dolg.preconditions
+            )
+        )
+        self.assertFalse(
+            any(
+                isinstance(condition, HasInfo)
+                and condition.info == "fanat_supplies_reported"
+                for condition in dolg.preconditions
+            )
+        )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            builder = ModBuilder(output_dir=Path(tmp), vanilla_root=None)
+            try:
+                self.assertTrue(builder.build_project(project, validate=False))
+            finally:
+                builder.close()
+            xml = (
+                Path(tmp)
+                / "story_mod_for_guide"
+                / "gamedata"
+                / "configs"
+                / "gameplay"
+                / "dialogs_story_mod_for_guide.xml"
+            ).read_text(encoding="cp1251")
+            script = (
+                Path(tmp)
+                / "story_mod_for_guide"
+                / "gamedata"
+                / "scripts"
+                / "story_mod_for_guide_quests.script"
+            ).read_text(encoding="cp1251")
+
+        starter_xml = re.search(
+            r'<dialog id="starter_quest_turnin".*?</dialog>', xml, re.S
+        )
+        dolg_xml = re.search(
+            r'<dialog id="dolg_pered_derevney_turnin".*?</dialog>',
+            xml,
+            re.S,
+        )
+        assert starter_xml is not None and dolg_xml is not None
+        self.assertIn("starter_quest_turnin_can_take", starter_xml.group(0))
+        self.assertIn(
+            "<dont_has_info>fanat_supplies_reported</dont_has_info>",
+            dolg_xml.group(0),
+        )
+        self.assertNotIn(
+            "<has_info>fanat_supplies_reported</has_info>",
+            dolg_xml.group(0),
+        )
+
+        for dialog_id in (
+            "starter_quest_turnin",
+            "dolg_pered_derevney_turnin",
+        ):
+            block = re.search(
+                rf"(?ms)^local function {dialog_id}_can_take\(.*?^end$",
+                script,
+            )
+            assert block is not None
+            self.assertIn('kind = "has_item"', block.group(0))
+            self.assertIn('item = "medkit"', block.group(0))
+            self.assertIn('item = "bandage"', block.group(0))
 
     def test_dialog_lua_never_uses_actor_neq_db_actor_hack(self) -> None:
         """В Lua нет запрещённого сравнения actor ~= db.actor (краш Luabind)."""

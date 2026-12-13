@@ -569,6 +569,15 @@ def _build_dialog(
                 {"type": "dont_has_info", "info": guard}
             )
     _apply_completion_chain(roots, base_id, limit)
+    # В X-Ray одна корневая реплика всё равно показывается в меню NPC, даже
+    # если её условие ложно. Дублируем предусловия такой реплики на уровень
+    # диалога, чтобы строка диалога скрывалась до выполнения условий.
+    if role == "turnin" and len(roots) == 1:
+        for item in roots[0].conditions:
+            if not isinstance(item, dict):
+                continue
+            if dict(item) not in precondition_items:
+                precondition_items.append(dict(item))
 
     ordered = _walk_bfs(roots)
     # В X-Ray чётные ID принадлежат actor, нечётные — npc. Нумеруем
@@ -1035,6 +1044,22 @@ def _build_quest(
             and _text(raw.get("type")) == "has_info"
             and _text(raw.get("info"))
         }
+        earlier_stage_infos = {
+            _text(raw.get("info"))
+            for previous in stage_drafts[:stage_index]
+            for raw in previous.transition_conditions or []
+            if isinstance(raw, dict)
+            and _text(raw.get("type")) == "has_info"
+            and _text(raw.get("info"))
+        }
+        later_stage_infos = {
+            _text(raw.get("info"))
+            for following in stage_drafts[stage_index + 1 :]
+            for raw in following.transition_conditions or []
+            if isinstance(raw, dict)
+            and _text(raw.get("type")) == "has_info"
+            and _text(raw.get("info"))
+        }
         for raw in stage_draft.transition_conditions or []:
             if isinstance(raw, dict) and _text(raw.get("type")) == "squad_dead":
                 squad_id = _text(raw.get("squad_id"))
@@ -1077,9 +1102,8 @@ def _build_quest(
                 used_dialog_ids,
                 fallback,
             )
-            gives_stage_info = bool(
-                _dialog_given_infos(dialog_draft) & stage_transition_infos
-            )
+            dialog_infos = _dialog_given_infos(dialog_draft)
+            gives_stage_info = bool(dialog_infos & stage_transition_infos)
             role = (
                 "turnin"
                 if _dialog_has_complete(dialog_draft)
@@ -1087,7 +1111,9 @@ def _build_quest(
                 or gives_stage_info
                 else "branch"
             )
-            if role == "turnin":
+            if role == "turnin" and (
+                completion_stage is None or stage_index < completion_stage
+            ):
                 completion_stage = stage_index
             drop_refs = (
                 {_text(draft.id), quest_id}
@@ -1121,11 +1147,28 @@ def _build_quest(
                 }
                 if bridge_info:
                     blocked.add(bridge_info)
-                parent_conditions.extend(
-                    HasInfo(info=info)
-                    for info in sorted(stage_transition_infos)
-                    if info not in blocked
-                )
+                for info in sorted(stage_transition_infos):
+                    if not info or info in blocked:
+                        continue
+                    # Поршень, который диалог выдаёт сам, нельзя требовать:
+                    # иначе диалог никогда не откроется. До сдачи его нет,
+                    # после сдачи он появляется — значит нужен DontHasInfo.
+                    if info in dialog_infos:
+                        parent_conditions.append(DontHasInfo(info=info))
+                    else:
+                        parent_conditions.append(HasInfo(info=info))
+                # Точная привязка к stage_idx: предыдущие переходы уже
+                # выполнены, последующие — ещё нет.
+                for info in sorted(
+                    earlier_stage_infos - stage_transition_infos
+                ):
+                    if info and info not in blocked:
+                        parent_conditions.append(HasInfo(info=info))
+                for info in sorted(
+                    later_stage_infos - stage_transition_infos
+                ):
+                    if info and info not in blocked and info not in dialog_infos:
+                        parent_conditions.append(DontHasInfo(info=info))
             for condition in parent_conditions:
                 if not condition.info:
                     continue
