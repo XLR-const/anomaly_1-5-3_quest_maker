@@ -1249,11 +1249,8 @@ def _custom_npcs(
             if _text(data.get("story_id")) == npc.id:
                 data["story_id"] = new_id
             changed = True
-        # Даже если все сюжетные actor_dialog закрыты условиями, у NPC
-        # должен остаться штатный стартовый диалог, иначе X-Ray не даёт
-        # нажать «Поговорить».
         if not _text(data.get("start_dialog")):
-            data["start_dialog"] = "hello_dialog"
+            data["start_dialog"] = "dm_hello_dialog"
             changed = True
         if changed:
             npc = CustomNpc.model_validate(data)

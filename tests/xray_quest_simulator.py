@@ -739,7 +739,7 @@ class XRayQuestSimulator:
         return self.start_dialogs.get(npc_id, "")
 
     def has_start_dialog(
-        self, npc_id: str, dialog_id: str = "hello_dialog"
+        self, npc_id: str, dialog_id: str = "dm_hello_dialog"
     ) -> bool:
         """Проверяет штатный стартовый диалог у NPC."""
         return self.start_dialog(npc_id) == dialog_id

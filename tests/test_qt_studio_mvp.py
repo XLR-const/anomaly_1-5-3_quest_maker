@@ -4225,7 +4225,7 @@ class LosslessImportAuditTests(unittest.TestCase):
                     for npc_id, npc in source.npcs.items()
                 }
                 for npc_data in source_npcs.values():
-                    npc_data.setdefault("start_dialog", "hello_dialog")
+                    npc_data.setdefault("start_dialog", "dm_hello_dialog")
                 self.assertEqual(
                     exported_npcs,
                     source_npcs,
@@ -4233,7 +4233,7 @@ class LosslessImportAuditTests(unittest.TestCase):
                 )
                 for npc_data in exported_npcs.values():
                     self.assertEqual(
-                        npc_data.get("start_dialog"), "hello_dialog"
+                        npc_data.get("start_dialog"), "dm_hello_dialog"
                     )
                 self.assertEqual(
                     {
@@ -6418,7 +6418,7 @@ class XRayQuestSimulatorTests(unittest.TestCase):
                 "custom_fanat_liaison",
             ):
                 self.assertTrue(
-                    sim.has_start_dialog(npc_id, "hello_dialog"),
+                    sim.has_start_dialog(npc_id, "dm_hello_dialog"),
                     sim.start_dialog(npc_id),
                 )
             self.assertEqual(
