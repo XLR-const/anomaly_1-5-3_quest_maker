@@ -31,7 +31,7 @@ Core Drafts & Graph Analysis (qt_studio/core)
         │  build_mod_project(workspace) -> ModProject
         ▼
 SDK Compiler Adapter (qt_studio/core/compiler.py)
-  нормализация dict → Pydantic · склейка цепочек · генерация .py-текста
+  прямой маппинг dict → Pydantic · валидатор подсказок · генерация .py-текста
         │  Pydantic-модели
         ▼
 AQM Core & Builders (aqm/)
@@ -263,74 +263,48 @@ AQM Core & Builders (aqm/)
 
 ### 2.3. `qt_studio/core/compiler.py`
 
-Публичный API: `build_mod_project(workspace) -> ModProject`, `generate_python_code(workspace) -> str`, `generate_single_quest_python_code(workspace, quest_index) -> str`. Функции `validate_workspace` в модуле нет: валидация выполняется в `BuildPanel.run_validation` через `aqm`-валидатор. Внутренние помощники: `_text`, `_int`, `_unique`, `_extras`, `_condition_from_dict`, `_action_from_dict`, `_conditions`, `_actions`.
+Публичный API: `build_mod_project(workspace) -> ModProject`, `generate_python_code(workspace) -> str`, `generate_single_quest_python_code(workspace, quest_index) -> str`, `validate_workspace(workspace) -> list[str]`, `strip_standard_squads(project) -> ModProject`, `studio_log_path() -> Path`, `format_validation_message(workspace, message) -> str`.
+
+Компилятор — **прямой адаптер 1-в-1** поверх `aqm`. Он не добавляет этапы-связки, не генерирует поршни `*_bridge_ready`, не переносит `CompleteTask` между квестами, не подменяет роль диалога по содержимому действий и не дописывает скрытые `HasInfo`/`_active`. Всё, что попадёт в `gamedata`, автор задал в карточках сам.
 
 #### Условия и действия
 
-Поддерживаемые условия (`_condition_from_dict`): `has_info`→`HasInfo`, `dont_has_info`→`DontHasInfo`, `has_item`→`HasItem(item_alias, count≥1)`, `has_money`→`HasMoney(amount≥0)`, `smart_owner`→`SmartOwner(smart_alias, faction)` (требуются оба поля). Неполные строки возвращают `None` и молча пропускаются. `squad_dead` и `warfare_capture` не создают `Condition`: `squad_dead` обрабатывается на уровне этапа, `warfare_capture` передаётся в `Stage.warfare_capture` через форму; если `warfare_capture` остался в `transition_conditions` напрямую, он будет отброшен.
+Условия (`_condition_from_dict`): `has_info`→`HasInfo`, `dont_has_info`→`DontHasInfo`, `has_item`→`HasItem(item_alias, count≥1)`, `has_money`→`HasMoney(amount≥0)`, `smart_owner`→`SmartOwner(smart_alias, faction)`. Неполные строки возвращают `None` и пропускаются.
 
-Поддерживаемые действия (`_action_from_dict`): `give_task` (task_id по умолчанию `quest_id`), `complete_task` (аналогично), `start_next_quest` (см. bridge), `give_info`, `remove_info`, `give_item`/`remove_item`/`take_item`, `give_money`/`take_money`, `spawn_squad` (mode только `story`/`warfare`), `clear_smart` (строковый `keep_story_ids` режется по запятым), `spawn_npc_item`, `set_target`, `remove_squad`. Неизвестные поля сохраняются через `**_extras(...)` для Pydantic `extra="allow"`.
+Действия (`_action_from_dict`): `give_task`/`complete_task` (пустой `task_id` означает текущий квест), `start_next_quest` → **только** `GiveTask(target_quest_id)`; `give_info`, `remove_info`, `give_item`, `remove_item` → `RemoveItem`, `take_item` → `TakeItem`, `give_money`/`take_money`, `spawn_squad`, `clear_smart`, `spawn_npc_item`, `set_target`, `remove_squad`. Дополнительные поля передаются через `**_extras(...)` в Pydantic `extra="allow"`.
 
-#### Компиляция диалогов
+`squad_dead` в `transition_conditions` — условный тип студии: он превращается в `CustomSquad` с `death_infos` и подменяет ссылки на исходный отряд, потому что в `aqm` нет отдельного условия смерти отряда.
 
-Канон X-Ray: условия и действия задаются только на репликах `actor`. `build_mod_project` перед обработкой bridge-цепочек вызывает `normalize_dialog_rules_to_actor` для `take_dialog`, диалогов всех этапов и каждого свободного диалога (после `deepcopy`, поэтому исходная рабочая зона не меняется). Правила с узлов `npc` дописываются в конец списков ближайшего родительского `actor`, дубликаты не создаются, сами узлы NPC очищаются. Благодаря этому старые проекты и импортированные `.py` компилируются в канонический вид без ручной правки.
+#### Диалоги и роли
 
-`_walk_bfs(roots)` обходит лес в ширину, пропуская повторные объекты по `id(node)`; `Phrase.id` — порядковый номер BFS (с нуля), `next_phrases` — номера детей.
+* `take_dialog` всегда компилируется с `role="take"`. Если автор не добавил ни одного `give_task`, компилятор добавляет `GiveTask(quest_id)` в последний лист первой ветки. `can_turn_in` для него не создаётся.
+* Диалог этапа получает `role="turnin"`, если в его дереве есть `complete_task` **или** его ID оканчивается на `_turnin`/`_turn_in`. Это явный признак автора, а не эвристика по выдаваемым поршням. Остальные диалоги этапов — `role="branch"`.
+* `Dialog.preconditions` и `Phrase.preconditions` берутся ровно из черновика. Для диалога с одной корневой фразой её условия дублируются на уровень `Dialog`, чтобы X-Ray скрывал строку в меню NPC. Исключение: для `turnin` на уровень диалога переносятся только `HasInfo`/`DontHasInfo`, а `HasItem`/`HasMoney` остаются на корневой реплике. Иначе `aqm` выбрал бы `can_take`, и диалог сдачи был бы скрыт всё время, пока задача активна.
+* `Quest.return_to_giver_stage` = индекс первого `turnin`-диалога; при его отсутствии — `None`.
+* Цепочка `max_completions` (`_apply_completion_chain`) применяется только к явному лимиту свободного/повторяемого диалога: `limit=1` выдаёт `<dialog_id>_done` на листе, `limit>1` создаёт клоны с `HasInfo(_done_{k-1})`, `DontHasInfo(_done_k)` и `GiveInfo(_done_k)`. При `limit>0` в `Dialog.preconditions` добавляется `DontHasInfo(_done_N)`.
 
-`_completion_limit(draft)`: `one_time`/`side_task_once` → `1`; иначе `max(0, max_completions)`.
+#### `build_mod_project`
 
-`_apply_completion_chain(roots, base_id, limit)`:
-- `limit == 0` — цепочка не строится;
-- `limit == 1` — каждый лист (нет детей и (`complete_task` или есть действия, либо во всём дереве нет `complete_task`)) получает `GiveInfo(base_id_done)`;
-- `limit > 1` — каждый лист глубоко клонируется N раз; клон `k` получает `id = f"{node.id}_{k}"`, при `k>1` — `HasInfo(base_id_done_{k-1})`, всегда — `DontHasInfo(base_id_done_k)` и `GiveInfo(base_id_done_k)`; диалог закрывается только после N сдач.
+1. Копирует `workspace.quests`; если квестов нет и нет свободных диалогов — создаёт `make_default_quest()`.
+2. Нормализует ID кастомных NPC/отрядов (префикс `<mod_id>_`) и подменяет ссылки через карту алиасов.
+3. Применяет `normalize_dialog_rules_to_actor` к `take_dialog`, диалогам этапов и свободным диалогам: правила с реплик `npc` переносятся на ближайшего родителя-`actor`.
+4. Собирает каждый квест через `_build_quest`: `take` + диалоги этапов, `transfer_conditions` (только непустые `complete`/`fail`), награды, `taken_info`/`complete_info`/`available_info`/`done_info`, `cleanup_infos`, `extra_condlists`.
+5. Свободные диалоги собираются напрямую. Для `side_task_once`/`side_task_repeatable` дополнительно создаётся компактный `Quest` с одной стадией; никаких guard-поршней `_active` компилятор не добавляет.
+6. Регистрирует штатные отряды-ссылки для валидатора (`strip_standard_squads` убирает их из экспортируемого `.py` и не перезаписывает LTX игры).
 
-`_apply_side_task_guards(draft, task_id)`: в корень добавляется `DontHasInfo(f"{task_id}_active")`; каждая реплика с `give_task` получает `GiveInfo(f"{task_id}_active")`; каждая с `complete_task` — `RemoveInfo(f"{task_id}_active")`.
+#### `validate_workspace`
 
-`_build_dialog(...)`:
-- берёт `roots` (или создаёт `p0`), режим, `action_task_id = task_id or quest_id`;
-- для `role == "turnin"` переносит все предусловия, кроме `has_info`/`dont_has_info`, из диалога в условия каждого корня (иначе SDK считает диалог `can_take`, а не `can_turn_in`);
-- при `limit > 0` добавляет в `preconditions` `DontHasInfo` с `base_done` (limit 1) или `base_done_N` (limit > 1), если такого ещё нет;
-- применяет цепочку завершений (`base_id = draft.id` или `dialog_id`; поэтому `_done_N` строятся от ID диалога, а `_active` в side-task guard — от ID задачи);
-- при `drop_complete_refs` удаляет из реплик `complete_task` с пустым `task_id` или `task_id` из набора (используется bridge-квестами);
-- возвращает `Dialog(id, npc_id = draft.npc_id or giver_npc or None, npc_location, task_id, role, preconditions, phrases)`.
+Функция только читает черновик и возвращает список предупреждений `[WARN]`:
 
-#### Компиляция квеста
+* если на `take_dialog` квеста, вызываемого через `start_next_quest`, нет ни одного `HasInfo` — диалог будет доступен с начала игры;
+* если у диалога сдачи или этапа нет ни одного предусловия — он будет виден у NPC в любой момент;
+* если у одноразового свободного диалога нет `DontHasInfo` — реплика может повториться.
 
-`_build_quest(draft, quest_id, used_dialog_ids, strip_turnin_complete=False)`:
-1. `giver = draft.giver_npc`; `npc_location = _infer_npc_location(giver)` по префиксу (`esc→escape`, `zat→zaton`, `jup→jupiter`, `pri→pripyat`, `agr→agroprom`, `dc/cit→deadcity`, `gen→generators`, `lim→limansk`).
-2. Диалог взятия получает `role="take"`, уникальный ID через `_unique(make_identifier(...))`.
-3. Для каждого этапа `squad_dead`-условия извлекаются из `transition_conditions`: при наличии `squad_id` он становится `target_squad_id`; при наличии `death_info` создаётся `CustomSquad(id=_death_squad_id(...), faction=_faction_for_squad(squad_id), template_squad_id=squad_id, death_infos=[death_info])`, а alias исходного отряда подменяется на новый ID в действиях этапа.
-4. `_build_stage` создаёт `Stage` с `id=stage_index` (с нуля), `title_en/descr_en` fallback на русский, `descr_variants`/`target_variants`/`warfare_capture` через `model_validate`.
-5. Каждый диалог этапа получает `role="turnin"`, если содержит `complete_task` или `start_next_quest` с `add_bridge_stage`; иначе `"branch"`. Последний turnin-этап пишется в `return_to_giver_stage`.
-6. `transfer_conditions[stage_index]` содержит ключи `"complete"` и/или `"fail"` только при непустых списках.
-7. `Quest.complete_info` = явный `complete_info` или `f"{quest_id}_done"`; `reward_money=None` при нуле; `dialog_id = dialog_ids[0]`.
-
-`_faction_for_squad` ищет подстроки `bandit, dolg, freedom, csky, monolith, killer, ecolog, renegade, military, army, zombie`; иначе `stalker`.
-
-#### `build_mod_project`: цепочки, bridge и `link_role`
-
-1. Копирует `workspace.quests`; если квестов нет и нет свободных диалогов — создаёт `make_default_quest()`. Все ID квестов приводятся `make_identifier` и дедуплицируются `_unique`; `index_by_ref` хранит и исходный, и финальный ID.
-2. Сканирует все списки действий `_iter_action_lists` (quest-actions, диалоги, этапы). Для `start_next_quest` с существующей целью не-самого себя:
-   - `add_bridge_stage=True`: текущий квест попадает в `suppressed`; `info = f"{final_id}_bridge_ready"`; в квест **один раз** добавляется этап-связка (`_append_bridge_stage`: `sN`, `bridge_title` или `"Подготовить снаряжение"`), этап с этим действием получает `HasInfo(bridge_ready)` (`_attach_bridge_transition`), а само действие при компиляции превращается в `GiveInfo(bridge_ready)`. Если `link_role != "subquest"`, финальный ID текущего квеста добавляется в `entry["completes"]`; при `link_role="subquest"` — нет.
-   - без bridge: `info = draft.complete_info or f"{final_id}_done"`; `entry["infos"]` только информирует целевой диалог.
-3. Для suppressed-квестов `_suppress_early_complete(..., keep_turnin=True)` удаляет `CompleteTask` текущего квеста из `on_init_actions`, реплик `take_dialog` и `stage.start_actions`, сохраняя его в turnin-диалогах.
-4. `_inject_chain_into_take(target, infos, completes)` добавляет `HasInfo` в корень диалога взятия цели и `CompleteTask(previous)` в реплику с `give_task` (или в корень, если такой реплики нет).
-5. Квесты собираются `_build_quest`; для suppressed передаётся `strip_turnin_complete=True`, поэтому turnin-`CompleteTask` отбрасывается. Итог: при bridge квест не закрывается на сдаче, а закрывается `CompleteTask` в диалоге взятия следующего квеста; при `link_role="subquest"` предыдущий квест не закрывается вовсе.
-6. Свободные диалоги (`_build_free_dialog`, `_build_side_task_quest`): для `side_task_once`/`side_task_repeatable` создаётся `task_id = _unique(make_identifier(f"{id}_task"))`, применяются `_apply_side_task_guards`, затем создаётся `Quest` с одной стадией `id=0`, `dialog_id=dialog.id`, `complete_info=f"{task_id}_done"`, `is_storyline = (mode == "side_task_once")`. Пустой `task_target_alias` остаётся пустым (`""`), а не заменяется квестодателем.
-7. Возвращает `ModProject(name=workspace_name or "Qt Studio Project", required_mods=[], quests, dialogs, npcs, squads)`.
-
-Четыре режима `DialogDraft`:
-
-| Режим | `task_id` | Лимит | `is_storyline` побочного квеста | Guard `_active` |
-|---|---|---|---|---|
-| `repeatable` | `None` (свободный диалог) | `max_completions` (0 = ∞) | — | нет |
-| `one_time` | `None` | всегда `1` | — | нет |
-| `side_task_once` | `_task`-квест | всегда `1` | `True` | да |
-| `side_task_repeatable` | `_task`-квест | `max_completions` (0 = ∞) | `False` | да |
+Предупреждения не меняют XML и не блокируют сборку; автор сам решает, какие `GiveInfo`/`HasInfo`/`DontHasInfo` добавить.
 
 #### Генерация Python-кода
 
-`generate_python_code` детерминированно рендерит `create_project()`: сначала `Dialog`, затем `CustomSquad`, `CustomNpc`, `Quest`, затем `ModProject`. `_collect_imports` собирает только реально используемые классы `aqm`. Рендеринг сохраняет `model_extra` (`_extra_kwargs`), `npc_location`, `transfer_conditions`, `extra_condlists`, варианты, `warfare_capture`, действия/условия. `generate_single_quest_python_code(workspace, quest_index)` копирует один квест, рекурсивно собирает все строки `_iter_strings`, оставляет только кастомные NPC/отряды, чьи ID встречаются в квесте, и передаёт урезанный `WorkspaceProject` в `generate_python_code`; индекс вне диапазона → `IndexError`.
+`generate_python_code` детерминированно рендерит `create_project()` из уже собранного `ModProject`: `Dialog`, `CustomSquad`, `CustomNpc`, `Quest`, затем `ModProject`. `_collect_imports` собирает только реально используемые классы `aqm`; `_render_*` сохраняют `model_extra`, `npc_location`, `transfer_conditions`, варианты, `warfare_capture` и все действия/условия. `generate_single_quest_python_code` оставляет один квест и только те кастомные NPC/отряды, чьи ID встречаются в его черновике.
 
 ### 2.4. `qt_studio/core/importer.py`
 
@@ -350,7 +324,7 @@ AQM Core & Builders (aqm/)
 
 `import_python_script`: проверяет файл, грузит модуль, строит `QuestDraft` для каждого `project.quests.values()`, свободные диалоги — все `project.dialogs`, у которых `task_id is None`; `custom_npcs/custom_squads` — `model_dump(exclude_none=True)`; затем `_populate_workspace` и `sync_custom_palette`.
 
-Ограничения импорта: исполнение произвольного `.py` (побочные эффекты модуля выполняются); требуется либо `create_project()`, либо объект/фабрика с `"project"` в имени; роли, `mode`, `max_completions`, bridge-структура и `link_role` не восстанавливаются; `speaker` определяется чётностью `Phrase.id`; условия/действия с несериализуемыми полями теряют часть данных.
+Ограничения импорта: исполнение произвольного `.py` (побочные эффекты модуля выполняются); требуется либо `create_project()`, либо объект/фабрика с `"project"` в имени; роли, `mode`, `max_completions`, служебные поля `link_role`/`add_bridge_stage` не восстанавливаются; `speaker` определяется чётностью `Phrase.id`; условия/действия с несериализуемыми полями теряют часть данных.
 
 ### 2.5. `qt_studio/core/quest_deletion.py`
 
@@ -372,7 +346,7 @@ AQM Core & Builders (aqm/)
 
 `_action_target(action)` = `target_quest_id` → `task_id` → `quest_id`.
 
-`collect_quest_own_infos(quest)` объединяет `effective_complete_info`, `complete_info`, `done_info`, `taken_info`, `cleanup_infos`, все `give_info`, а также bridge-поршни (`bridge_ready_info`/`bridge_info` или `f"{quest.id}_bridge_ready"` при `add_bridge_stage`).
+`collect_quest_own_infos(quest)` объединяет `effective_complete_info`, `complete_info`, `done_info`, `taken_info`, `cleanup_infos` и все `give_info`.
 
 `collect_dialog_own_infos(dialog)` добавляет `{id}_done`, `{id}_active`, `{id}_task`, `{id}_done_1..N` (N = `max(1, max_completions)`), те же имена для `{id}_task`, плюс все `give_info`.
 
@@ -617,7 +591,7 @@ AQM Core & Builders (aqm/)
 
 `CONDITION_TYPES` и `ACTION_TYPES` — человекочитаемые подписи + точные `type` из `aqm`. `CONDITION_FIELDS`/`ACTION_FIELDS` — `FieldSpec = (field, caption, kind, default)`, где `kind ∈ text,int,quest,link_role,mode,bool,check,list`. `FIELD_COMPLETION_CATEGORIES` связывает `(type, field)` с категориями autocomplete.
 
-`_RuleRowBase(QFrame)` (`changed`, `remove_requested(object)`): `type_combo` + изначально пустой `QStackedWidget`; страница конкретного типа создаётся лениво через `_ensure_type_page(type_name)`/`_build_type_page` только при первом обращении (в `set_data`, `data`, смене типа или первом показе), а не все ~15 страниц сразу. Поля создаются в `_make_editor`; `link_role` — `Следующий основной квест` (`main_next`) / `Подквест-звено` (`subquest`), дефолт зависит от владельца (`on_complete_actions` → `main_next`, иначе `subquest`). `_refresh_dynamic_visibility` скрывает поля bridge, пока не включён `add_bridge_stage`. `set_data` заполняет известные поля и сохраняет неизвестные в `_extra_data`; `data()` возвращает `type` + поля + extras, для `give_task` подставляет контекстный `task_id`, для `complete_task` — `_task_id`, для `start_next_quest` — дефолтную `link_role`. Для совместимости доступны алиасы `to_item()`/`data()` и `set_item()`/`set_data()`; новые страницы подключают свои сигналы через `_connect_page_editors`, не дублируя уже созданные.
+`_RuleRowBase(QFrame)` (`changed`, `remove_requested(object)`): `type_combo` + изначально пустой `QStackedWidget`; страница конкретного типа создаётся лениво через `_ensure_type_page(type_name)`/`_build_type_page` только при первом обращении (в `set_data`, `data`, смене типа или первом показе), а не все ~15 страниц сразу. Поля создаются в `_make_editor`; `link_role` — `Следующий основной квест` (`main_next`) / `Подквест-звено` (`subquest`), дефолт зависит от владельца (`on_complete_actions` → `main_next`, иначе `subquest`). `_refresh_dynamic_visibility` скрывает поля bridge, пока не включён `add_bridge_stage` (эти поля сохранены в UI для совместимости старых JSON, но компилятор их игнорирует). `set_data` заполняет известные поля и сохраняет неизвестные в `_extra_data`; `data()` возвращает `type` + поля + extras, для `give_task` подставляет контекстный `task_id`, для `complete_task` — `_task_id`, для `start_next_quest` — дефолтную `link_role`. Для совместимости доступны алиасы `to_item()`/`data()` и `set_item()`/`set_data()`; новые страницы подключают свои сигналы через `_connect_page_editors`, не дублируя уже созданные.
 
 `ActionRuleRow` дополнительно собирает нижнюю панель `bridgePanel` (`bridge_title`, `bridge_descr`, `bridge_target_alias`) и чекбокс «Этап-связка в КПК» лениво — при первом создании страницы `start_next_quest` (`_decorate_start_next_page`). `_RuleListBase` управляет списком строк (`add_row`, `_remove_row`, `set_items`, `items`, `row_count`, `set_task_id`, `set_workspace`, `refresh_combos`, `set_quests`); `set_items` переиспользует уже созданные строки правил (пул `_RuleRowBase`), добавляя/удаляя только разницу, а не пересобирая список целиком. `ConditionListWidget` и `ActionListWidget` — конкретные списки.
 

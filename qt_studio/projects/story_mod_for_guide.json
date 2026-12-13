@@ -72,6 +72,7 @@
     ]
   },
   "info_portions": [
+    "starter_quest_done",
     "loner_wolf_taken",
     "loner_wolf_done",
     "wolf_supplies_reported",
@@ -159,7 +160,16 @@
             "speaker": "actor",
             "text_ru": "Связной Волка, нужна помощь?",
             "text_en": "",
-            "conditions": [],
+            "conditions": [
+              {
+                "type": "dont_has_info",
+                "info": "loner_wolf_taken"
+              },
+              {
+                "type": "dont_has_info",
+                "info": "loner_wolf_done"
+              }
+            ],
             "actions": [],
             "children": [
               {
@@ -177,6 +187,10 @@
                     "text_en": "",
                     "conditions": [],
                     "actions": [
+                      {
+                        "type": "give_info",
+                        "info": "loner_wolf_taken"
+                      },
                       {
                         "type": "give_task",
                         "task_id": ""
@@ -227,6 +241,14 @@
                   "text_en": "",
                   "conditions": [
                     {
+                      "type": "has_info",
+                      "info": "loner_wolf_taken"
+                    },
+                    {
+                      "type": "dont_has_info",
+                      "info": "wolf_supplies_reported"
+                    },
+                    {
                       "type": "has_item",
                       "item_alias": "medkit",
                       "count": 1
@@ -258,15 +280,6 @@
                     },
                     {
                       "type": "complete_task"
-                    },
-                    {
-                      "type": "start_next_quest",
-                      "target_quest_id": "dolg_pered_derevney",
-                      "link_role": "main_next",
-                      "add_bridge_stage": true,
-                      "bridge_title": "Найти связного Фаната",
-                      "bridge_descr": "Фанат ждёт в деревне новичков",
-                      "bridge_target_alias": "custom_fanat_liaison"
                     }
                   ],
                   "children": [
@@ -331,6 +344,10 @@
             "text_ru": "Меня прислал связной Волка помочь тебе",
             "text_en": "",
             "conditions": [
+              {
+                "type": "has_info",
+                "info": "starter_quest_done"
+              },
               {
                 "type": "dont_has_info",
                 "info": "loner_fanat_taken"
@@ -410,6 +427,14 @@
                   "text_ru": "Держи",
                   "text_en": "",
                   "conditions": [
+                    {
+                      "type": "has_info",
+                      "info": "loner_fanat_taken"
+                    },
+                    {
+                      "type": "dont_has_info",
+                      "info": "fanat_supplies_reported"
+                    },
                     {
                       "type": "has_item",
                       "item_alias": "medkit",
