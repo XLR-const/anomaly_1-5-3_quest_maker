@@ -182,7 +182,7 @@ end
 
 -- Counts items of one section in the actor inventory (stack-aware).
 local function actor_item_count(section, actor)
-	local obj = actor or db.actor
+	local obj = __ITEM_OBJ__
 	if not (obj and section and section ~= "") then return 0 end
 	local ok, total = pcall(function()
 		local sum = 0
@@ -521,7 +521,7 @@ end__DIALOG_REWARD_HELPERS__
 -- The transfer is reported exactly once at the end, so the engine does not
 -- show a second "item lost" message.
 local function take_item(section, count, actor)
-	local obj = actor or db.actor
+	local obj = __ITEM_OBJ__
 	if not (obj and section and section ~= "") then return end
 	count = tonumber(count) or 1
 	if count <= 0 then return end
@@ -649,7 +649,7 @@ local function eval_condition(spec, actor)
 	elseif kind == "dont_has_info" then
 		return not has_alife_info(spec.info)
 	elseif kind == "has_item" then
-		return actor_item_count(spec.item, actor) >= (spec.count or 1)
+		return actor_item_count(spec.item, __HAS_ITEM_ACTOR__) >= (spec.count or 1)
 	elseif kind == "has_money" then
 		local obj = actor or db.actor
 		if not obj then return false end
@@ -684,7 +684,7 @@ __GIVE_MONEY_CALL__		elseif kind == "take_money" then
 			take_money(spec.amount, actor or db.actor)
 		elseif kind == "give_item" then
 __GIVE_ITEM_CALL__		elseif kind == "remove_item" or kind == "take_item" then
-			take_item(spec.item, spec.count, actor or db.actor)
+			take_item(spec.item, spec.count, __TAKE_ITEM_ACTOR__)
 		elseif kind == "spawn_squad" then
 			local squad = spawn_task_squad(spec.smart, spec.squad, spec.smart)
 			register_dyn_squad(quest_id, squad)
@@ -805,6 +805,9 @@ class LuaGenerator:
             not legacy_aliases
             and self._project_uses_dialog_rewards(quests, dialogs)
         )
+        needs_actor_item_fix = self._project_needs_actor_item_fix(
+            quests, dialogs
+        )
         blocks.append(
             self._build_helpers(
                 module_name,
@@ -814,6 +817,7 @@ class LuaGenerator:
                 bool(custom_npc_spawns),
                 custom_npc_spawns,
                 needs_dialog_rewards,
+                needs_actor_item_fix,
             )
         )
 
@@ -1124,6 +1128,39 @@ class LuaGenerator:
                 return True
             if getattr(quest, "reward_item_alias", None):
                 return True
+        return False
+
+    @staticmethod
+    def _project_needs_actor_item_fix(
+        quests: dict[str, Any], dialogs: dict[str, Any]
+    ) -> bool:
+        """True, если HasItem/TakeItem стоит на нечётной реплике NPC.
+
+        В X-Ray callback такой реплики первым аргументом приходит NPC,
+        поэтому только для таких проектов включается нормализация на
+        ``db.actor`` (старые проекты остаются байт-идентичными).
+        """
+        for dialog in dialogs.values():
+            for phrase_id, phrase in (
+                getattr(dialog, "phrases", None) or {}
+            ).items():
+                try:
+                    odd = int(phrase_id) % 2 == 1
+                except (TypeError, ValueError):
+                    continue
+                if not odd:
+                    continue
+                if any(
+                    isinstance(condition, HasItem)
+                    for condition in getattr(phrase, "preconditions", None)
+                    or []
+                ):
+                    return True
+                if any(
+                    isinstance(action, (RemoveItem, TakeItem))
+                    for action in getattr(phrase, "actions", None) or []
+                ):
+                    return True
         return False
 
     @staticmethod
@@ -1665,6 +1702,7 @@ class LuaGenerator:
         needs_custom_npc_spawn: bool = False,
         custom_npc_spawns: Sequence[dict[str, str]] = (),
         needs_dialog_rewards: bool = False,
+        needs_actor_item_fix: bool = False,
     ) -> str:
         """Подставляет имя модуля и константы в шаблон общих хелперов.
 
@@ -2084,8 +2122,20 @@ end"""
             reward_money_npc = ", npc"
             reward_item_npc = ", npc"
 
+        if needs_actor_item_fix:
+            item_obj = "db.actor or actor"
+            has_item_actor = "db.actor"
+            take_item_actor = "db.actor"
+        else:
+            item_obj = "actor or db.actor"
+            has_item_actor = "actor"
+            take_item_actor = "actor or db.actor"
+
         return (
             _HELPERS_TEMPLATE.replace("__SCRIPT_NAME__", script_name)
+            .replace("__ITEM_OBJ__", item_obj)
+            .replace("__HAS_ITEM_ACTOR__", has_item_actor)
+            .replace("__TAKE_ITEM_ACTOR__", take_item_actor)
             .replace("__PDA_SOUND__", DEFAULT_PDA_SOUND)
             .replace("__STATUS_THROTTLE__", str(DEFAULT_STATUS_THROTTLE_MS))
             .replace("__RETURN_DISTANCE__", str(DEFAULT_RETURN_DISTANCE))
@@ -2601,6 +2651,26 @@ end"""
         for phrase_id in sorted(dialog.phrases):
             phrase = dialog.phrases[phrase_id]
             prefix = f"{dialog_id}_phrase_{phrase_id}"
+            try:
+                is_npc_phrase = int(phrase_id) % 2 == 1
+            except (TypeError, ValueError):
+                is_npc_phrase = False
+            phrase_item_condition = any(
+                isinstance(condition, HasItem)
+                for condition in phrase.preconditions
+            )
+            phrase_item_action = any(
+                isinstance(action, (RemoveItem, TakeItem))
+                for action in phrase.actions
+            )
+            phrase_needs_actor_fix = is_npc_phrase and (
+                phrase_item_condition or phrase_item_action
+            )
+            item_actor_expr = (
+                "db.actor or actor"
+                if phrase_needs_actor_fix
+                else "actor or db.actor"
+            )
 
             non_info_conditions = [
                 self._condition_spec(condition)
@@ -2613,7 +2683,7 @@ end"""
                     f"""\
 -- Phrase {phrase_id} precondition.
 local function {prefix}_precondition(actor, npc, p)
-	return eval_conditions({specs}, actor or db.actor)
+	return eval_conditions({specs}, {item_actor_expr})
 end"""
                 )
                 keys.append(
@@ -2637,12 +2707,24 @@ end"""
                     [self._action_spec(action) for action in lua_actions],
                     indent=1,
                 )
+                if is_npc_phrase and phrase_item_action:
+                    action_body = (
+                        "\tlocal player = db.actor or actor\n"
+                        "\tlocal npc_obj = "
+                        "(actor ~= db.actor) and actor or npc\n"
+                        f"\trun_actions({specs}, player, npc_obj, "
+                        f"{linked}{extra_arg})\n"
+                    )
+                else:
+                    action_body = (
+                        f"\trun_actions({specs}, actor or db.actor, npc, "
+                        f"{linked}{extra_arg})\n"
+                    )
                 blocks.append(
                     f"""\
 -- Phrase {phrase_id} action: merged actions of the phrase.
 local function {prefix}_action(actor, npc, p)
-	run_actions({specs}, actor or db.actor, npc, {linked}{extra_arg})
-end"""
+{action_body}end"""
                 )
                 keys.append(
                     ("dialogs", f"{prefix}_action", f"{prefix}_action")

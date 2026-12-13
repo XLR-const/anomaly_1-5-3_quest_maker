@@ -683,6 +683,72 @@ def _dialog_given_infos(draft: DialogDraft) -> set[str]:
     return infos
 
 
+def _ensure_quest_started_info(draft: QuestDraft, info: str) -> None:
+    """Гарантирует, что поршень старта выдаётся при взятии квеста."""
+    if not info:
+        return
+    given = _dialog_given_infos(draft.take_dialog)
+    for item in draft.on_init_actions:
+        if (
+            isinstance(item, dict)
+            and _text(item.get("type")) == "give_info"
+        ):
+            given.add(_text(item.get("info")))
+    if info in given:
+        return
+    node = next(
+        (
+            node
+            for node in _walk_draft_phrases(draft.take_dialog)
+            if _has_action(node, "give_task")
+        ),
+        None,
+    )
+    if node is None:
+        node = next(_walk_draft_phrases(draft.take_dialog), None)
+    if node is not None:
+        node.actions.append({"type": "give_info", "info": info})
+
+
+def _quest_started_info(draft: QuestDraft, quest_id: str) -> str:
+    """Возвращает поршень взятия квеста из take_dialog/on_init.
+
+    Если явный ``taken_info`` не задан, берём ``give_info`` из ветки
+    диалога взятия, где выдаётся задание (например, ``loner_fanat_taken``).
+    """
+    ordered: list[str] = []
+
+    def add(info: Any) -> None:
+        value = _text(info)
+        if value and value not in ordered:
+            ordered.append(value)
+
+    take_nodes = list(_walk_draft_phrases(draft.take_dialog))
+    for node in take_nodes:
+        if _has_action(node, "give_task"):
+            for item in node.actions:
+                if (
+                    isinstance(item, dict)
+                    and _text(item.get("type")) == "give_info"
+                ):
+                    add(item.get("info"))
+    for node in take_nodes:
+        for item in node.actions:
+            if (
+                isinstance(item, dict)
+                and _text(item.get("type")) == "give_info"
+            ):
+                add(item.get("info"))
+    for item in draft.on_init_actions:
+        if (
+            isinstance(item, dict)
+            and _text(item.get("type")) == "give_info"
+        ):
+            add(item.get("info"))
+    add(draft.taken_info)
+    return ordered[0] if ordered else f"{quest_id}_started"
+
+
 def _walk_draft_phrases(draft: DialogDraft):
     """Обходит все реплики черновика диалога, включая вложенные ветки."""
     for root in draft.phrases:
@@ -939,6 +1005,8 @@ def _build_quest(
         used_dialog_ids,
         f"{quest_id}_take",
     )
+    started_info = _quest_started_info(draft, quest_id)
+    _ensure_quest_started_info(draft, started_info)
     take_dialog = _build_dialog(
         draft.take_dialog,
         take_id,
@@ -1035,6 +1103,38 @@ def _build_quest(
                 drop_complete_refs=drop_refs,
                 squad_aliases=action_aliases,
             )
+            # Диалоги этапов доступны только после взятия родительского
+            # квеста и исчезают после его завершения. Для сдачи дополнительно
+            # требуем выполнения перехода текущего этапа (stage_idx).
+            parent_conditions: list[Any] = [
+                HasInfo(info=started_info),
+                DontHasInfo(
+                    info=_text(draft.complete_info) or f"{quest_id}_done"
+                ),
+            ]
+            if role == "turnin":
+                blocked = {
+                    item.info
+                    for item in dialog.preconditions
+                    if isinstance(item, DontHasInfo)
+                }
+                if bridge_info:
+                    blocked.add(bridge_info)
+                parent_conditions.extend(
+                    HasInfo(info=info)
+                    for info in sorted(stage_transition_infos)
+                    if info not in blocked
+                )
+            for condition in parent_conditions:
+                if not condition.info:
+                    continue
+                if any(
+                    type(item) is type(condition)
+                    and item.info == condition.info
+                    for item in dialog.preconditions
+                ):
+                    continue
+                dialog.preconditions.append(condition)
             # После сдачи первого квеста выдаётся bridge_ready: диалог
             # сдачи должен сразу исчезнуть, оставив в КПК этап-связку.
             if (

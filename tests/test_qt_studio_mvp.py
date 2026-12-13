@@ -1056,6 +1056,65 @@ class WorkspaceModelTests(unittest.TestCase):
             )
         )
 
+    def test_npc_phrase_items_reference_db_actor(self) -> None:
+        """TakeItem/HasItem на нечётной реплике NPC работают с db.actor."""
+        from aqm.compiler.lua_gen import LuaGenerator
+
+        path = (
+            PROJECT_ROOT
+            / "qt_studio"
+            / "projects"
+            / "story_mod_for_guide.json"
+        )
+        project = build_mod_project(load_workspace_json(path))
+        script = LuaGenerator().generate_quests_script(
+            project,
+            script_name="npc_items_mod",
+            mod_prefix="npc_items_mod",
+        )
+
+        self.assertIn(
+            "actor_item_count(spec.item, db.actor)", script
+        )
+        self.assertIn(
+            "take_item(spec.item, spec.count, db.actor)", script
+        )
+        self.assertIn("local obj = db.actor or actor", script)
+
+        marker = "dolg_pered_derevney_turnin_phrase_1_action(actor, npc, p)"
+        start = script.index(marker)
+        block = script[start : script.index("\nend\n", start)]
+        self.assertIn("local player = db.actor or actor", block)
+        self.assertIn("local npc_obj = (actor ~= db.actor) and actor or npc", block)
+        self.assertIn('kind = "take_item"', block)
+        self.assertIn("run_actions(", block)
+
+    def test_stage_dialog_requires_parent_quest_started(self) -> None:
+        """Промежуточный диалог этапа скрыт до взятия родительского квеста."""
+        from aqm import HasInfo
+
+        path = (
+            PROJECT_ROOT
+            / "qt_studio"
+            / "projects"
+            / "story_mod_for_guide.json"
+        )
+        project = build_mod_project(load_workspace_json(path))
+        dialog = project.dialogs["dolg_pered_derevney_turnin"]
+
+        has_infos = {
+            condition.info
+            for condition in dialog.preconditions
+            if isinstance(condition, HasInfo)
+        }
+        dont_infos = {
+            condition.info
+            for condition in dialog.preconditions
+            if isinstance(condition, DontHasInfo)
+        }
+        self.assertIn("loner_fanat_taken", has_infos)
+        self.assertIn("dolg_pered_derevney_done", dont_infos)
+
     def test_long_chain_has_return_stages_before_turnin(self) -> None:
         path = (
             PROJECT_ROOT
@@ -3380,19 +3439,35 @@ class LosslessImportAuditTests(unittest.TestCase):
                 script,
             )
             rebuilt = build_mod_project(workspace)
-            self.assertEqual(
-                _count_conditions_and_actions(rebuilt),
-                _count_conditions_and_actions(source),
-                f"{script}: потеря при обратной компиляции",
+            source_counts = _count_conditions_and_actions(source)
+            rebuilt_counts = _count_conditions_and_actions(rebuilt)
+            # Компилятор намеренно добавляет диалогам этапов предусловия
+            # активности родительского квеста; пользовательские данные
+            # при этом не теряются.
+            self.assertGreaterEqual(
+                rebuilt_counts[0],
+                source_counts[0],
+                f"{script}: потеря условий при обратной компиляции",
+            )
+            self.assertGreaterEqual(
+                rebuilt_counts[1],
+                source_counts[1],
+                f"{script}: потеря действий при обратной компиляции",
             )
             code = generate_python_code(workspace)
             namespace: dict[str, object] = {}
             exec(code, namespace)  # noqa: S102 - проверяем экспорт
             generated = namespace["create_project"]()
-            self.assertEqual(
-                _count_conditions_and_actions(generated),
-                _count_conditions_and_actions(source),
-                f"{script}: потеря при экспорте .py",
+            generated_counts = _count_conditions_and_actions(generated)
+            self.assertGreaterEqual(
+                generated_counts[0],
+                source_counts[0],
+                f"{script}: потеря условий при экспорте .py",
+            )
+            self.assertGreaterEqual(
+                generated_counts[1],
+                source_counts[1],
+                f"{script}: потеря действий при экспорте .py",
             )
 
     def test_live_main_window_shows_imported_stage_rules(self) -> None:
@@ -3921,7 +3996,17 @@ class LosslessImportAuditTests(unittest.TestCase):
                     for phrase in dialog.phrases.values()
                     for action in phrase.actions
                 )
-                self.assertEqual(exported_actions, source_actions)
+                for action_type, count in source_actions.items():
+                    self.assertGreaterEqual(
+                        exported_actions[action_type],
+                        count,
+                        f"{script}: export actions {action_type}",
+                    )
+                self.assertLessEqual(
+                    set(exported_actions) - set(source_actions),
+                    {"give_info"},
+                    f"{script}: export actions types",
+                )
 
                 def project_conditions(project):
                     counter = Counter()
@@ -3948,10 +4033,20 @@ class LosslessImportAuditTests(unittest.TestCase):
                                 counter[condition.type] += 1
                     return counter
 
-                self.assertEqual(
-                    project_conditions(exported),
-                    project_conditions(source),
-                    f"{script}: export conditions",
+                exported_conditions = project_conditions(exported)
+                source_conditions = project_conditions(source)
+                # Экспорт содержит автоматические guard-условия диалогов
+                # этапов, но не должен терять исходные условия.
+                for condition_type, count in source_conditions.items():
+                    self.assertGreaterEqual(
+                        exported_conditions[condition_type],
+                        count,
+                        f"{script}: export conditions {condition_type}",
+                    )
+                self.assertLessEqual(
+                    set(exported_conditions) - set(source_conditions),
+                    {"has_info", "dont_has_info"},
+                    f"{script}: export conditions types",
                 )
             finally:
                 window.close()
