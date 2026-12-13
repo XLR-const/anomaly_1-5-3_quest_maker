@@ -226,10 +226,11 @@ def _action_from_dict(
 
         if kind == "start_next_quest":
             # С промежуточным этапом открываем следующий квест внутренним
-            # поршнем перехода; без него условие ставится напрямую в цель.
+            # поршнем перехода; без него сразу выдаём целевой квест.
             if quest_id and bool(raw.get("add_bridge_stage")):
                 return GiveInfo(info=f"{quest_id}_bridge_ready")
-            return None
+            target = _text(raw.get("target_quest_id"))
+            return GiveTask(task_id=target) if target else None
 
         if kind == "give_info":
             info = _text(raw.get("info"))
@@ -247,11 +248,10 @@ def _action_from_dict(
             if not alias:
                 return None
             count = _int(raw.get("count"), 1, 1)
-            cls = {
-                "give_item": GiveItem,
-                "remove_item": RemoveItem,
-                "take_item": TakeItem,
-            }[kind]
+            # UI-тип «Забрать предмет» (remove_item) и take_item должны
+            # изымать предмет именно из инвентаря игрока (actor), поэтому
+            # оба компилируются в TakeItem, а не в RemoveItem.
+            cls = GiveItem if kind == "give_item" else TakeItem
             return cls(
                 item_alias=alias,
                 count=count,
@@ -312,7 +312,8 @@ def _action_from_dict(
             )
 
         if kind == "set_target":
-            squad = _text(raw.get("squad_alias"))
+            raw_squad = _text(raw.get("squad_alias"))
+            squad = aliases.get(raw_squad, raw_squad)
             smart = _text(raw.get("smart_alias"))
             if not squad or not smart:
                 return None
@@ -323,7 +324,8 @@ def _action_from_dict(
             )
 
         if kind == "remove_squad":
-            squad = _text(raw.get("squad_alias"))
+            raw_squad = _text(raw.get("squad_alias"))
+            squad = aliases.get(raw_squad, raw_squad)
             return (
                 RemoveSquad(
                     squad_alias=squad,
@@ -447,14 +449,19 @@ def _apply_completion_chain(
     def completes(node: PhraseNode) -> bool:
         return not node.children and _has_action(node, "complete_task")
 
-    has_complete = any(
-        completes(node) for root in roots for node in root.walk()
-    )
+    root_ids = {id(root) for root in roots}
 
     def is_leaf(node: PhraseNode) -> bool:
         if completes(node):
             return True
-        return not node.children and (bool(node.actions) or not has_complete)
+        if node.children:
+            return False
+        # Пустые листья — ветки отказа игрока: их нельзя закрывать
+        # поршнем ``_done``, иначе диалог заблокируется навсегда.
+        # Исключение — единственная корневая реплика без ветвления.
+        return bool(node.actions) or (
+            len(roots) == 1 and id(node) in root_ids
+        )
 
     if limit == 1:
         for root in roots:
@@ -516,6 +523,7 @@ def _build_dialog(
     npc_location: str | None,
     task_id: str | None = None,
     drop_complete_refs: set[str] | None = None,
+    squad_aliases: dict[str, str] | None = None,
 ) -> Dialog:
     """Собирает ``Dialog`` с BFS-нумерацией реплик и ``next_phrases``."""
     roots = list(draft.phrases) or [
@@ -562,7 +570,18 @@ def _build_dialog(
     _apply_completion_chain(roots, base_id, limit)
 
     ordered = _walk_bfs(roots)
-    numbers: dict[int, int] = {id(node): index for index, node in enumerate(ordered)}
+    # В X-Ray чётные ID принадлежат actor, нечётные — npc. Нумеруем
+    # строго по говорящему и пересчитываем все <next>-ссылки.
+    numbers: dict[int, int] = {}
+    actor_next = 0
+    npc_next = 1
+    for node in ordered:
+        if _text(node.speaker).lower() == "npc":
+            numbers[id(node)] = npc_next
+            npc_next += 2
+        else:
+            numbers[id(node)] = actor_next
+            actor_next += 2
 
     phrases: dict[int, Phrase] = {}
     for node in ordered:
@@ -591,7 +610,7 @@ def _build_dialog(
             text_en=_text(node.text_en) or node.text_ru,
             next_phrases=next_ids,
             preconditions=_conditions(node.conditions),
-            actions=_actions(node_actions, action_task_id),
+            actions=_actions(node_actions, action_task_id, squad_aliases),
         )
 
     return Dialog(
@@ -646,6 +665,22 @@ def _dialog_has_bridge_next(draft: DialogDraft) -> bool:
                 ):
                     return True
     return False
+
+
+def _dialog_given_infos(draft: DialogDraft) -> set[str]:
+    """Собирает поршни, которые диалог выдаёт действиями ``give_info``."""
+    infos: set[str] = set()
+    for root in draft.phrases:
+        for node in root.walk():
+            for item in node.actions:
+                if (
+                    isinstance(item, dict)
+                    and _text(item.get("type")) == "give_info"
+                ):
+                    info = _text(item.get("info"))
+                    if info:
+                        infos.add(info)
+    return infos
 
 
 def _walk_draft_phrases(draft: DialogDraft):
@@ -708,7 +743,9 @@ def _attach_bridge_transition(
     """Включает переход этапа сдачи на последний этап-связку."""
     if not info:
         return
-    for stage in draft.stages:
+    stages = list(draft.stages)
+    target_index: int | None = None
+    for index, stage in enumerate(stages):
         contains_action = any(
             item is raw for item in stage.start_actions
         ) or any(
@@ -717,18 +754,31 @@ def _attach_bridge_transition(
             for node in _walk_draft_phrases(dialog)
             for item in node.actions
         )
-        if not contains_action:
-            continue
-        if not any(
-            isinstance(item, dict)
-            and _text(item.get("type")) == "has_info"
-            and _text(item.get("info")) == info
-            for item in stage.transition_conditions
-        ):
-            stage.transition_conditions.append(
-                {"type": "has_info", "info": info}
-            )
+        if contains_action:
+            target_index = index
+            break
+    if target_index is None:
+        # Действие может жить в диалоге взятия или в on_complete_actions:
+        # тогда переход вешаем на последний этап перед добавленной связкой.
+        in_other = any(item is raw for item in draft.on_complete_actions) or any(
+            item is raw
+            for node in _walk_draft_phrases(draft.take_dialog)
+            for item in node.actions
+        )
+        if in_other:
+            target_index = max(0, len(stages) - 2)
+    if target_index is None:
         return
+    target_stage = stages[target_index]
+    if not any(
+        isinstance(item, dict)
+        and _text(item.get("type")) == "has_info"
+        and _text(item.get("info")) == info
+        for item in target_stage.transition_conditions
+    ):
+        target_stage.transition_conditions.append(
+            {"type": "has_info", "info": info}
+        )
 
 
 def _suppress_early_complete(
@@ -759,11 +809,9 @@ def _suppress_early_complete(
 
 def _inject_chain_into_take(
     draft: QuestDraft,
-    target_id: str,
     infos: list[str],
-    completes: list[str],
 ) -> None:
-    """Готовит диалог взятия целевого квеста: HasInfo и CompleteTask."""
+    """Готовит диалог взятия целевого квеста: только условия HasInfo."""
     roots = list(draft.take_dialog.phrases)
     if not roots:
         return
@@ -777,42 +825,24 @@ def _inject_chain_into_take(
         ):
             root.conditions.append({"type": "has_info", "info": info})
 
-    if not completes:
-        return
-    target_refs = {_text(draft.id), _text(target_id), ""}
-    nodes = [node for start in roots for node in start.walk()]
-    inserted = False
-    for node in nodes:
-        gives_task = any(
-            _text(item.get("type")) == "give_task"
-            and _text(item.get("task_id")) in target_refs
-            for item in node.actions
-            if isinstance(item, dict)
-        )
-        if not gives_task:
+
+def _inject_init_complete(
+    draft: QuestDraft, completes: list[str]
+) -> None:
+    """Закрывает предыдущие квесты при взятии следующего (on_init_actions)."""
+    for task_id in completes:
+        if not task_id:
             continue
-        for task_id in completes:
-            if not any(
-                _text(item.get("type")) == "complete_task"
-                and _text(item.get("task_id")) == task_id
-                for item in node.actions
-                if isinstance(item, dict)
-            ):
-                node.actions.append(
-                    {"type": "complete_task", "task_id": task_id}
-                )
-        inserted = True
-    if not inserted:
-        for task_id in completes:
-            if not any(
-                _text(item.get("type")) == "complete_task"
-                and _text(item.get("task_id")) == task_id
-                for item in root.actions
-                if isinstance(item, dict)
-            ):
-                root.actions.append(
-                    {"type": "complete_task", "task_id": task_id}
-                )
+        if any(
+            isinstance(item, dict)
+            and _text(item.get("type")) == "complete_task"
+            and _text(item.get("task_id")) == task_id
+            for item in draft.on_init_actions
+        ):
+            continue
+        draft.on_init_actions.append(
+            {"type": "complete_task", "task_id": task_id}
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -890,6 +920,8 @@ def _build_quest(
     quest_id: str,
     used_dialog_ids: set[str],
     strip_turnin_complete: bool = False,
+    bridge_info: str | None = None,
+    entity_aliases: dict[str, str] | None = None,
 ) -> tuple[Quest, list[Dialog], dict[str, CustomSquad]]:
     """Собирает квест и все связанные с ним диалоги."""
     giver = _text(draft.giver_npc)
@@ -900,6 +932,7 @@ def _build_quest(
     dialog_ids: list[str] = []
     squads: dict[str, CustomSquad] = {}
     used_squad_ids: set[str] = set()
+    global_aliases = dict(entity_aliases or {})
 
     take_id = _unique(
         make_identifier(draft.take_dialog.id, fallback=f"{quest_id}_take"),
@@ -913,6 +946,7 @@ def _build_quest(
         giver,
         role="take",
         npc_location=npc_location,
+        squad_aliases=global_aliases,
     )
     dialogs.append(take_dialog)
     dialog_ids.append(take_id)
@@ -925,34 +959,45 @@ def _build_quest(
         target_squad_id: str | None = _text(stage_draft.target_squad_id) or None
         squad_aliases: dict[str, str] = {}
         transition_items: list[dict[str, Any]] = []
+        stage_transition_infos = {
+            _text(raw.get("info"))
+            for raw in stage_draft.transition_conditions or []
+            if isinstance(raw, dict)
+            and _text(raw.get("type")) == "has_info"
+            and _text(raw.get("info"))
+        }
         for raw in stage_draft.transition_conditions or []:
             if isinstance(raw, dict) and _text(raw.get("type")) == "squad_dead":
                 squad_id = _text(raw.get("squad_id"))
-                death_info = _text(raw.get("death_info"))
+                # Без ручного поршня гибели переход этапа молча ломался:
+                # всегда создаём отряд с дефолтным ``<squad_id>_dead``.
+                death_info = _text(raw.get("death_info")) or (
+                    f"{squad_id}_dead" if squad_id else ""
+                )
                 if squad_id:
                     target_squad_id = squad_id
-                    if death_info:
-                        custom_id = _death_squad_id(
-                            quest_id, stage_index, squad_id, used_squad_ids
-                        )
-                        squads[custom_id] = CustomSquad(
-                            id=custom_id,
-                            faction=_faction_for_squad(squad_id),
-                            template_squad_id=squad_id,
-                            death_infos=[death_info],
-                        )
-                        target_squad_id = custom_id
-                        squad_aliases[squad_id] = custom_id
+                    custom_id = _death_squad_id(
+                        quest_id, stage_index, squad_id, used_squad_ids
+                    )
+                    squads[custom_id] = CustomSquad(
+                        id=custom_id,
+                        faction=_faction_for_squad(squad_id),
+                        template_squad_id=squad_id,
+                        death_infos=[death_info],
+                    )
+                    target_squad_id = custom_id
+                    squad_aliases[squad_id] = custom_id
             else:
                 transition_items.append(raw)
 
+        action_aliases = {**global_aliases, **squad_aliases}
         stage = _build_stage(
             stage_draft,
             stage_index,
             quest_id,
             giver,
             target_squad_id=target_squad_id,
-            squad_aliases=squad_aliases,
+            squad_aliases=action_aliases,
         )
         stages[stage_index] = stage
 
@@ -963,10 +1008,14 @@ def _build_quest(
                 used_dialog_ids,
                 fallback,
             )
+            gives_stage_info = bool(
+                _dialog_given_infos(dialog_draft) & stage_transition_infos
+            )
             role = (
                 "turnin"
                 if _dialog_has_complete(dialog_draft)
                 or _dialog_has_bridge_next(dialog_draft)
+                or gives_stage_info
                 else "branch"
             )
             if role == "turnin":
@@ -976,17 +1025,29 @@ def _build_quest(
                 if strip_turnin_complete and role == "turnin"
                 else set()
             )
-            dialogs.append(
-                _build_dialog(
-                    dialog_draft,
-                    dialog_id,
-                    quest_id,
-                    giver,
-                    role,
-                    npc_location,
-                    drop_complete_refs=drop_refs,
-                )
+            dialog = _build_dialog(
+                dialog_draft,
+                dialog_id,
+                quest_id,
+                giver,
+                role,
+                npc_location,
+                drop_complete_refs=drop_refs,
+                squad_aliases=action_aliases,
             )
+            # После сдачи первого квеста выдаётся bridge_ready: диалог
+            # сдачи должен сразу исчезнуть, оставив в КПК этап-связку.
+            if (
+                bridge_info
+                and _dialog_has_bridge_next(dialog_draft)
+                and not any(
+                    isinstance(item, DontHasInfo)
+                    and item.info == bridge_info
+                    for item in dialog.preconditions
+                )
+            ):
+                dialog.preconditions.append(DontHasInfo(info=bridge_info))
+            dialogs.append(dialog)
             dialog_ids.append(dialog_id)
 
         transition = _conditions(transition_items)
@@ -997,6 +1058,11 @@ def _build_quest(
                 transfer_conditions[stage_index]["complete"] = transition
             if fail_transition:
                 transfer_conditions[stage_index]["fail"] = fail_transition
+
+    # Диалог сдачи привязан к этапу возврата перед этапом-связкой
+    # (stage == last_idx - 1), а не к последнему этапу квеста.
+    if bridge_info and len(stage_drafts) >= 2:
+        completion_stage = len(stage_drafts) - 2
 
     reward_item = _text(draft.reward_item)
     quest = Quest(
@@ -1022,9 +1088,15 @@ def _build_quest(
         stages=stages,
         return_to_giver_stage=completion_stage,
         transfer_conditions=transfer_conditions,
-        on_init_actions=_actions(draft.on_init_actions, quest_id),
-        on_complete_actions=_actions(draft.on_complete_actions, quest_id),
-        on_fail_actions=_actions(draft.on_fail_actions, quest_id),
+        on_init_actions=_actions(
+            draft.on_init_actions, quest_id, global_aliases
+        ),
+        on_complete_actions=_actions(
+            draft.on_complete_actions, quest_id, global_aliases
+        ),
+        on_fail_actions=_actions(
+            draft.on_fail_actions, quest_id, global_aliases
+        ),
         taken_info=draft.taken_info or None,
         complete_info=(
             _text(draft.complete_info) or f"{quest_id}_done"
@@ -1044,6 +1116,7 @@ def _build_free_dialog(
     dialog_id: str,
     used_dialog_ids: set[str],
     task_id: str | None = None,
+    entity_aliases: dict[str, str] | None = None,
 ) -> Dialog:
     """Собирает свободный диалог NPC с ``task_id=None`` или ID побочки."""
     unique_id = _unique(
@@ -1060,6 +1133,7 @@ def _build_free_dialog(
         role=None,
         npc_location=_infer_npc_location(giver),
         task_id=task_id or "",
+        squad_aliases=entity_aliases,
     )
 
 
@@ -1109,26 +1183,147 @@ def _build_side_task_quest(
     )
 
 
-def _custom_npcs(workspace: WorkspaceProject) -> dict[str, CustomNpc]:
-    """Валидирует кастомных NPC рабочей зоны через ``CustomNpc``."""
+def _entity_id_with_prefix(
+    entity_id: str,
+    mod_id: str,
+    aliases: dict[str, str],
+    existing_ids: set[str] | None = None,
+) -> str:
+    """Добавляет префикс ``<mod_id>_`` к старому ID кастомной сущности."""
+    value = _text(entity_id)
+    if not value or not mod_id:
+        return value
+    prefix = f"{mod_id}_"
+    if value.startswith(prefix):
+        return value
+    # Уже существующее пространство имён (mymod_relay_squad) или
+    # вложенный ID (custom_mod_envoy -> custom_mod_envoy_squad)
+    # не дублируем: префикс нужен только «простым» старым ID.
+    if value.count("_") >= 2:
+        return value
+    known = existing_ids or set()
+    if any(
+        other != value and other.startswith(f"{value}_")
+        for other in known
+    ):
+        return value
+    normalized = f"{prefix}{value}"
+    aliases[value] = normalized
+    return normalized
+
+
+def _custom_npcs(
+    workspace: WorkspaceProject,
+    mod_id: str = "",
+    aliases: dict[str, str] | None = None,
+    existing_ids: set[str] | None = None,
+) -> dict[str, CustomNpc]:
+    """Валидирует кастомных NPC и нормализует их ID до ``<mod_id>_``."""
     result: dict[str, CustomNpc] = {}
+    alias_map = aliases if aliases is not None else {}
     for raw in workspace.custom_npcs or []:
         if not isinstance(raw, dict):
             continue
         npc = CustomNpc.model_validate(dict(raw))
+        new_id = _entity_id_with_prefix(
+            npc.id, mod_id, alias_map, existing_ids
+        )
+        if new_id != npc.id:
+            data = npc.model_dump()
+            data["id"] = new_id
+            if _text(data.get("story_id")) == npc.id:
+                data["story_id"] = new_id
+            npc = CustomNpc.model_validate(data)
         result[npc.id] = npc
     return result
 
 
-def _custom_squads(workspace: WorkspaceProject) -> dict[str, CustomSquad]:
-    """Валидирует кастомные отряды рабочей зоны через ``CustomSquad``."""
+def _custom_squads(
+    workspace: WorkspaceProject,
+    mod_id: str = "",
+    aliases: dict[str, str] | None = None,
+    existing_ids: set[str] | None = None,
+) -> dict[str, CustomSquad]:
+    """Валидирует кастомные отряды и нормализует их ID до ``<mod_id>_``."""
     result: dict[str, CustomSquad] = {}
+    alias_map = aliases if aliases is not None else {}
     for raw in workspace.custom_squads or []:
         if not isinstance(raw, dict):
             continue
         squad = CustomSquad.model_validate(dict(raw))
+        new_id = _entity_id_with_prefix(
+            squad.id, mod_id, alias_map, existing_ids
+        )
+        if new_id != squad.id:
+            data = squad.model_dump()
+            data["id"] = new_id
+            if _text(data.get("story_id")) == squad.id:
+                data["story_id"] = new_id
+            squad = CustomSquad.model_validate(data)
         result[squad.id] = squad
     return result
+
+
+def _apply_entity_aliases_to_draft(
+    draft: QuestDraft, aliases: dict[str, str]
+) -> None:
+    """Подменяет старые ID кастомных NPC/отрядов во всех ссылках квеста."""
+    if not aliases:
+        return
+
+    def apply(value: Any) -> str:
+        text = _text(value)
+        return aliases.get(text, text)
+
+    draft.giver_npc = apply(draft.giver_npc)
+    if draft.take_dialog.npc_id:
+        draft.take_dialog.npc_id = apply(draft.take_dialog.npc_id)
+    for stage in draft.stages:
+        if stage.target_alias:
+            stage.target_alias = apply(stage.target_alias)
+        if stage.target_squad_id:
+            stage.target_squad_id = apply(stage.target_squad_id)
+        for raw in stage.transition_conditions or []:
+            if isinstance(raw, dict) and _text(raw.get("type")) == "squad_dead":
+                raw["squad_id"] = apply(raw.get("squad_id"))
+        capture = stage.warfare_capture
+        if isinstance(capture, dict):
+            for key in ("enemy_squad_alias", "ally_squad_alias"):
+                if capture.get(key):
+                    capture[key] = apply(capture[key])
+        for dialog in stage.dialogs:
+            if dialog.npc_id:
+                dialog.npc_id = apply(dialog.npc_id)
+    for actions in _iter_action_lists(draft):
+        for raw in actions:
+            if not isinstance(raw, dict):
+                continue
+            kind = _text(raw.get("type"))
+            if kind in {"spawn_squad", "set_target", "remove_squad"}:
+                if raw.get("squad_alias"):
+                    raw["squad_alias"] = apply(raw["squad_alias"])
+            elif kind == "spawn_npc_item":
+                if raw.get("target_alias"):
+                    raw["target_alias"] = apply(raw["target_alias"])
+
+
+def _apply_entity_alias_to_action(
+    raw: Any, aliases: dict[str, str]
+) -> None:
+    """Подменяет ID кастомной сущности в одном действии."""
+    if not isinstance(raw, dict) or not aliases:
+        return
+    kind = _text(raw.get("type"))
+    field_name = ""
+    if kind in {"spawn_squad", "set_target", "remove_squad"}:
+        field_name = "squad_alias"
+    elif kind == "spawn_npc_item":
+        field_name = "target_alias"
+    if not field_name:
+        return
+    value = _text(raw.get(field_name))
+    if value:
+        raw[field_name] = aliases.get(value, value)
 
 
 def _iter_squad_aliases(draft: QuestDraft):
@@ -1226,8 +1421,24 @@ def build_mod_project(workspace: WorkspaceProject) -> ModProject:
     """Детерминированно собирает реальный ``ModProject`` из черновика."""
     quests: dict[str, Quest] = {}
     dialogs: dict[str, Dialog] = {}
-    npcs = _custom_npcs(workspace)
-    squads = _custom_squads(workspace)
+    # Старые проекты могли хранить кастомные ID без префикса мода:
+    # нормализуем их и подменяем все ссылки через карту алиасов.
+    mod_id = make_identifier(workspace.workspace_name, fallback="mod")
+    entity_aliases: dict[str, str] = {}
+    existing_custom_ids = {
+        _text(record.get("id"))
+        for record in [
+            *(workspace.custom_npcs or []),
+            *(workspace.custom_squads or []),
+        ]
+        if isinstance(record, dict) and _text(record.get("id"))
+    }
+    npcs = _custom_npcs(
+        workspace, mod_id, entity_aliases, existing_custom_ids
+    )
+    squads = _custom_squads(
+        workspace, mod_id, entity_aliases, existing_custom_ids
+    )
     used_quest_ids: set[str] = set()
     used_dialog_ids: set[str] = set()
 
@@ -1235,6 +1446,8 @@ def build_mod_project(workspace: WorkspaceProject) -> ModProject:
         list(workspace.quests)
         or ([] if workspace.free_dialogs else [make_default_quest()])
     )
+    for draft in source_quests:
+        _apply_entity_aliases_to_draft(draft, entity_aliases)
     final_quest_ids: list[str] = []
     for index, draft in enumerate(source_quests, start=1):
         final_quest_ids.append(
@@ -1255,6 +1468,7 @@ def build_mod_project(workspace: WorkspaceProject) -> ModProject:
 
     suppressed: set[int] = set()
     bridged: set[int] = set()
+    bridge_infos: dict[int, str] = {}
     chain_targets: dict[int, dict[str, list[str]]] = {}
     for index, draft in enumerate(source_quests):
         for actions in _iter_action_lists(draft):
@@ -1274,6 +1488,7 @@ def build_mod_project(workspace: WorkspaceProject) -> ModProject:
                 if bridge:
                     suppressed.add(index)
                     info = f"{final_quest_ids[index]}_bridge_ready"
+                    bridge_infos[index] = info
                     # Связующий этап у квеста один, даже если из диалога
                     # сдачи стартует несколько следующих квестов.
                     if index not in bridged:
@@ -1305,12 +1520,8 @@ def build_mod_project(workspace: WorkspaceProject) -> ModProject:
             keep_turnin=True,
         )
     for index, entry in chain_targets.items():
-        _inject_chain_into_take(
-            source_quests[index],
-            final_quest_ids[index],
-            entry["infos"],
-            entry["completes"],
-        )
+        _inject_chain_into_take(source_quests[index], entry["infos"])
+        _inject_init_complete(source_quests[index], entry["completes"])
 
     for index, draft in enumerate(source_quests):
         quest_id = final_quest_ids[index]
@@ -1319,6 +1530,8 @@ def build_mod_project(workspace: WorkspaceProject) -> ModProject:
             quest_id,
             used_dialog_ids,
             strip_turnin_complete=index in suppressed,
+            bridge_info=bridge_infos.get(index),
+            entity_aliases=entity_aliases,
         )
         quests[quest_id] = quest
         for squad_id, squad in quest_squads.items():
@@ -1328,6 +1541,12 @@ def build_mod_project(workspace: WorkspaceProject) -> ModProject:
 
     for index, source in enumerate(workspace.free_dialogs or [], start=1):
         draft = copy.deepcopy(source)
+        if draft.npc_id and entity_aliases:
+            draft.npc_id = entity_aliases.get(draft.npc_id, draft.npc_id)
+        for root in draft.phrases:
+            for node in root.walk():
+                for raw in node.actions:
+                    _apply_entity_alias_to_action(raw, entity_aliases)
         fallback = make_identifier(draft.id, fallback="free_dialog")
         mode = _text(getattr(draft, "mode", "repeatable"))
         task_id: str | None = None
@@ -1343,7 +1562,11 @@ def build_mod_project(workspace: WorkspaceProject) -> ModProject:
             # Игрок не может повторно взять уже активный побочный квест.
             _apply_side_task_guards(draft, task_id)
         dialog = _build_free_dialog(
-            draft, fallback, used_dialog_ids, task_id=task_id
+            draft,
+            fallback,
+            used_dialog_ids,
+            task_id=task_id,
+            entity_aliases=entity_aliases,
         )
         dialogs[dialog.id] = dialog
         if task_id is not None:

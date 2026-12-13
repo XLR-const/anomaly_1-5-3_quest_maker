@@ -25,7 +25,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from qt_studio.core.models import WorkspaceProject
+from qt_studio.core.models import WorkspaceProject, make_identifier
 from qt_studio.ui.widgets.rule_rows import PaletteComboBox
 
 #: Технические имена фракций Anomaly для выпадающих списков.
@@ -99,6 +99,14 @@ class _CustomEntityDialog(QDialog):
         edit.setClearButtonEnabled(True)
         return edit
 
+    def _with_mod_prefix(self, entity_id: str) -> str:
+        """Автоматически добавляет префикс ``<mod_id>_`` к ID сущности."""
+        value = str(entity_id or "").strip()
+        mod_id = make_identifier(self.workspace.workspace_name, fallback="mod")
+        if value and mod_id and not value.startswith(f"{mod_id}_"):
+            return f"{mod_id}_{value}"
+        return value
+
     def _validate_id(self, text: str) -> str | None:
         """Проверяет латинский идентификатор; возвращает сообщение об ошибке."""
         value = str(text or "").strip()
@@ -166,6 +174,7 @@ class CustomNpcDialog(_CustomEntityDialog):
         if error:
             self._fail(error)
             return {}
+        npc_id = self._with_mod_prefix(npc_id)
         template = self.template_combo.get_value()
         item = self.item_combo.get_value()
         payload: dict[str, Any] = {
@@ -243,6 +252,7 @@ class CustomSquadDialog(_CustomEntityDialog):
         if error:
             self._fail(error)
             return {}
+        squad_id = self._with_mod_prefix(squad_id)
         count = max(1, int(self.count_spin.value()))
         death_info = self.death_combo.get_value()
         payload: dict[str, Any] = {

@@ -681,6 +681,11 @@ CONDITION_TYPES: list[tuple[str, str]] = [
     ("Есть предмет", "has_item"),
     ("Есть деньги", "has_money"),
     ("Владелец смарта", "smart_owner"),
+]
+
+#: Условия перехода/провала этапа: ``squad_dead`` и захват доступны только там.
+STAGE_CONDITION_TYPES: list[tuple[str, str]] = [
+    *CONDITION_TYPES,
     ("Отряд / цель уничтожен", "squad_dead"),
     ("Захват смарта (Warfare)", "warfare_capture"),
 ]
@@ -757,10 +762,6 @@ ACTION_FIELDS: dict[str, list[FieldSpec]] = {
         ("count", "Кол-во", "int", 1),
     ],
     "remove_item": [
-        ("item_alias", "ID предмета", "text", ""),
-        ("count", "Кол-во", "int", 1),
-    ],
-    "take_item": [
         ("item_alias", "ID предмета", "text", ""),
         ("count", "Кол-во", "int", 1),
     ],
@@ -1395,6 +1396,11 @@ class _RuleRowBase(QFrame):
                     self._field_specs.get(candidate, [])
                 ):
                     known.add(field_name)
+            if type_name == "take_item":
+                # Старый ключ убран из ACTION_FIELDS, но его поля должны
+                # сохраняться при загрузке старых проектов.
+                known.discard("item_alias")
+                known.discard("count")
             for field_name, _caption, _kind, default in self._field_specs.get(
                 type_name, []
             ):
@@ -1443,9 +1449,12 @@ class ConditionRuleRow(_RuleRowBase):
         parent: QWidget | None = None,
         workspace: WorkspaceProject | None = None,
         task_id: str = "",
+        types: list[tuple[str, str]] | None = None,
     ) -> None:
+        # По умолчанию — типы условий реплик диалога; условия перехода
+        # этапа передают расширенный STAGE_CONDITION_TYPES.
         super().__init__(
-            CONDITION_TYPES,
+            types if types is not None else CONDITION_TYPES,
             CONDITION_FIELDS,
             parent,
             workspace=workspace,
@@ -1894,9 +1903,26 @@ class ConditionListWidget(_RuleListBase):
         parent: QWidget | None = None,
         workspace: WorkspaceProject | None = None,
         task_id: str = "",
+        types: list[tuple[str, str]] | None = None,
     ) -> None:
+        condition_types = list(
+            types if types is not None else CONDITION_TYPES
+        )
+
+        def make_row(
+            row_parent: QWidget | None,
+            workspace: WorkspaceProject | None,
+            task_id: str,
+        ) -> ConditionRuleRow:
+            return ConditionRuleRow(
+                row_parent,
+                workspace=workspace,
+                task_id=task_id,
+                types=condition_types,
+            )
+
         super().__init__(
-            ConditionRuleRow,
+            make_row,
             "+ Условие",
             parent,
             workspace=workspace,
@@ -1935,4 +1961,5 @@ __all__ = [
     "FIELD_COMPLETION_CATEGORIES",
     "PaletteComboBox",
     "QuestComboBox",
+    "STAGE_CONDITION_TYPES",
 ]

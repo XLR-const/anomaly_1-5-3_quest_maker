@@ -105,8 +105,8 @@ class WorkspaceModelTests(unittest.TestCase):
         dialog = project.dialogs["starter_quest_take"]
 
         self.assertEqual(dialog.phrases[0].next_phrases, [1])
-        self.assertEqual(dialog.phrases[1].next_phrases, [2, 3, 4])
-        self.assertEqual(dialog.phrases[4].text_ru, "Ветка игрока")
+        self.assertEqual(dialog.phrases[1].next_phrases, [2, 4, 6])
+        self.assertEqual(dialog.phrases[6].text_ru, "Ветка игрока")
         self.assertTrue(all(key == phrase.id for key, phrase in dialog.phrases.items()))
 
     def test_start_next_quest_bridge_removes_early_complete_and_links(self) -> None:
@@ -190,11 +190,334 @@ class WorkspaceModelTests(unittest.TestCase):
                 for action in phrase.actions
             )
         )
-        self.assertTrue(
+        self.assertFalse(
             any(
                 isinstance(action, CompleteTask)
                 and action.task_id == "quest_1"
                 for action in give_phrase.actions
+            )
+        )
+        self.assertTrue(
+            any(
+                isinstance(action, CompleteTask)
+                and action.task_id == "quest_1"
+                for action in second_quest.on_init_actions
+            )
+        )
+
+    def test_phrase_ids_follow_speaker_parity_and_links(self) -> None:
+        """actor всегда получает чётный ID, npc — нечётный."""
+        workspace = make_default_workspace("parity_mod")
+        project = build_mod_project(workspace)
+        dialog = project.dialogs["starter_quest_take"]
+        by_text = {phrase.text_ru: phrase for phrase in dialog.phrases.values()}
+
+        self.assertEqual(by_text["Есть работёнка для сталкера?"].id % 2, 0)
+        self.assertEqual(by_text["Есть. Возьмёшься?"].id % 2, 1)
+        self.assertEqual(by_text["Да"].id % 2, 0)
+        self.assertEqual(by_text["Нет"].id % 2, 0)
+        root = by_text["Есть работёнка для сталкера?"]
+        offer = by_text["Есть. Возьмёшься?"]
+        self.assertEqual(root.next_phrases, [offer.id])
+        self.assertEqual(
+            sorted(offer.next_phrases),
+            sorted([by_text["Да"].id, by_text["Нет"].id]),
+        )
+
+    def test_stage_dialog_giving_transition_info_becomes_turnin(self) -> None:
+        """Диалог этапа без complete_task, выдающий поршень перехода, — turnin."""
+        workspace = make_default_workspace("info_turnin_mod")
+        stage = workspace.quests[0].stages[0]
+        stage.transition_conditions = [
+            {"type": "has_info", "info": "stage_ready"}
+        ]
+        stage.dialogs = [
+            DialogDraft(
+                id="info_turnin_dialog",
+                npc_id="esc_3_16_military_trader",
+                phrases=[
+                    PhraseNode(
+                        id="p0",
+                        speaker="actor",
+                        text_ru="Всё готово",
+                        actions=[{"type": "give_info", "info": "stage_ready"}],
+                    )
+                ],
+            )
+        ]
+
+        project = build_mod_project(workspace)
+        dialog = project.dialogs["info_turnin_dialog"]
+        self.assertEqual(dialog.role, "turnin")
+        self.assertEqual(project.quests["starter_quest"].return_to_giver_stage, 0)
+
+    def test_bridge_completes_previous_quest_on_next_init_not_in_dialog(
+        self,
+    ) -> None:
+        """Bridge-переход не кладёт CompleteTask в диалог (XRAY-REWARD-003)."""
+        from aqm import CompleteTask, GiveTask
+
+        workspace = make_default_workspace("bridge_reward_mod")
+        first = workspace.quests[0]
+        first.id = "quest_1"
+        second = workspace.add_quest("Второй квест")
+        second.id = "quest_2"
+
+        leaf = next(
+            node
+            for root in first.stages[0].dialogs[0].phrases
+            for node in root.walk()
+            if any(item.get("type") == "complete_task" for item in node.actions)
+        )
+        leaf.actions.append(
+            {
+                "type": "start_next_quest",
+                "target_quest_id": "quest_2",
+                "add_bridge_stage": True,
+            }
+        )
+
+        project = build_mod_project(workspace)
+        dialog_completes = [
+            action
+            for dialog in project.dialogs.values()
+            for phrase in dialog.phrases.values()
+            for action in phrase.actions
+            if isinstance(action, CompleteTask)
+            and action.task_id == "quest_1"
+        ]
+        self.assertFalse(dialog_completes)
+        self.assertTrue(
+            any(
+                isinstance(action, CompleteTask)
+                and action.task_id == "quest_1"
+                for action in project.quests["quest_2"].on_init_actions
+            )
+        )
+        self.assertTrue(
+            any(
+                isinstance(action, GiveTask)
+                and action.task_id == "quest_2"
+                for phrase in project.dialogs[
+                    project.quests["quest_2"].dialog_id
+                ].phrases.values()
+                for action in phrase.actions
+            )
+        )
+
+    def test_start_next_quest_without_bridge_compiles_as_give_task(self) -> None:
+        """start_next_quest без этапа-связки транслируется в GiveTask."""
+        from aqm import GiveTask
+
+        workspace = make_default_workspace("no_bridge_mod")
+        first = workspace.quests[0]
+        first.id = "quest_1"
+        second = workspace.add_quest("Второй квест")
+        second.id = "quest_2"
+        first.take_dialog.phrases[0].actions.append(
+            {
+                "type": "start_next_quest",
+                "target_quest_id": "quest_2",
+                "add_bridge_stage": False,
+            }
+        )
+
+        project = build_mod_project(workspace)
+        actions = [
+            action
+            for dialog in project.dialogs.values()
+            for phrase in dialog.phrases.values()
+            for action in phrase.actions
+        ]
+        actions.extend(project.quests["quest_1"].on_init_actions)
+        self.assertTrue(
+            any(
+                isinstance(action, GiveTask) and action.task_id == "quest_2"
+                for action in actions
+            )
+        )
+
+    def test_bridge_from_on_complete_actions_attaches_transition(self) -> None:
+        """Bridge из on_complete_actions вешает HasInfo на переход этапа."""
+        from aqm import HasInfo
+
+        workspace = make_default_workspace("bridge_complete_mod")
+        first = workspace.quests[0]
+        first.id = "quest_1"
+        second = workspace.add_quest("Второй квест")
+        second.id = "quest_2"
+        first.on_complete_actions.append(
+            {
+                "type": "start_next_quest",
+                "target_quest_id": "quest_2",
+                "add_bridge_stage": True,
+            }
+        )
+
+        project = build_mod_project(workspace)
+        rules = project.quests["quest_1"].transfer_conditions.get(0, {})
+        self.assertTrue(
+            any(
+                isinstance(condition, HasInfo)
+                and condition.info == "quest_1_bridge_ready"
+                for condition in rules.get("complete", [])
+            )
+        )
+
+    def test_legacy_custom_entity_ids_get_mod_prefix_and_alias_references(
+        self,
+    ) -> None:
+        """Старые кастомные ID нормализуются до <mod_id>_ во всех ссылках."""
+        from aqm import RemoveSquad, SetTarget, SpawnNpcItem, SpawnSquad
+
+        workspace = make_default_workspace("prefmod")
+        workspace.add_custom_npc(
+            {
+                "id": "envoy",
+                "name_ru": "Связной",
+                "faction": "stalker",
+                "template_npc_id": "esc_2_12_stalker_wolf",
+            }
+        )
+        workspace.add_custom_squad(
+            {
+                "id": "crew",
+                "faction": "bandit",
+                "template_squad_id": "bandit_squad",
+            }
+        )
+        quest = workspace.quests[0]
+        quest.giver_npc = "envoy"
+        quest.take_dialog.npc_id = "envoy"
+        stage = quest.stages[0]
+        stage.target_squad_id = "crew"
+        stage.start_actions.extend(
+            [
+                {
+                    "type": "spawn_squad",
+                    "squad_alias": "crew",
+                    "smart_alias": "zat_b7",
+                },
+                {"type": "set_target", "squad_alias": "crew", "smart_alias": "zat_b7"},
+                {"type": "remove_squad", "squad_alias": "crew"},
+                {
+                    "type": "spawn_npc_item",
+                    "item_alias": "itm_pda_common",
+                    "target_alias": "envoy",
+                },
+            ]
+        )
+
+        project = build_mod_project(workspace)
+        self.assertIn("prefmod_envoy", project.npcs)
+        self.assertIn("prefmod_crew", project.squads)
+        built = project.quests["starter_quest"]
+        self.assertEqual(built.npc_id, "prefmod_envoy")
+        self.assertEqual(built.giver_npc_id, "prefmod_envoy")
+        self.assertEqual(built.stages[0].target_squad_id, "prefmod_crew")
+        self.assertEqual(
+            project.dialogs[built.dialog_id].npc_id, "prefmod_envoy"
+        )
+        actions = built.stages[0].on_start_actions
+        spawn = next(item for item in actions if isinstance(item, SpawnSquad))
+        target = next(item for item in actions if isinstance(item, SetTarget))
+        removed = next(item for item in actions if isinstance(item, RemoveSquad))
+        item = next(item for item in actions if isinstance(item, SpawnNpcItem))
+        self.assertEqual(spawn.squad_alias, "prefmod_crew")
+        self.assertEqual(target.squad_alias, "prefmod_crew")
+        self.assertEqual(removed.squad_alias, "prefmod_crew")
+        self.assertEqual(item.target_alias, "prefmod_envoy")
+
+    def test_squad_dead_without_death_info_gets_default_and_aliases(self) -> None:
+        """squad_dead без поршня получает <squad_id>_dead и подмену отряда."""
+        from aqm import RemoveSquad, SetTarget, SpawnSquad
+
+        workspace = make_default_workspace("squad_default_mod")
+        stage = workspace.quests[0].stages[0]
+        stage.start_actions.extend(
+            [
+                {
+                    "type": "spawn_squad",
+                    "squad_alias": "bandit_squad",
+                    "smart_alias": "zat_b7",
+                },
+                {
+                    "type": "set_target",
+                    "squad_alias": "bandit_squad",
+                    "smart_alias": "zat_b7",
+                },
+                {"type": "remove_squad", "squad_alias": "bandit_squad"},
+            ]
+        )
+        stage.transition_conditions.append(
+            {"type": "squad_dead", "squad_id": "bandit_squad"}
+        )
+
+        built = build_mod_project(workspace).quests["starter_quest"].stages[0]
+        self.assertNotEqual(built.target_squad_id, "bandit_squad")
+        squad = build_mod_project(workspace).squads[built.target_squad_id]
+        self.assertEqual(squad.death_infos, ["bandit_squad_dead"])
+        actions = built.on_start_actions
+        self.assertEqual(
+            next(item for item in actions if isinstance(item, SpawnSquad)).squad_alias,
+            built.target_squad_id,
+        )
+        self.assertEqual(
+            next(item for item in actions if isinstance(item, SetTarget)).squad_alias,
+            built.target_squad_id,
+        )
+        self.assertEqual(
+            next(item for item in actions if isinstance(item, RemoveSquad)).squad_alias,
+            built.target_squad_id,
+        )
+
+    def test_refusal_leaf_does_not_get_done_info_on_one_time_dialog(self) -> None:
+        """Пустая ветка отказа не блокирует one_time-диалог поршнем _done."""
+        from aqm import GiveInfo
+
+        workspace = make_default_workspace("refusal_mod")
+        workspace.free_dialogs.append(
+            DialogDraft(
+                id="refusal_dialog",
+                npc_id="esc_2_12_stalker_wolf",
+                mode="one_time",
+                phrases=[
+                    PhraseNode(
+                        id="p0",
+                        speaker="npc",
+                        text_ru="Возьмёшься?",
+                        children=[
+                            PhraseNode(
+                                id="p1",
+                                speaker="actor",
+                                text_ru="Да",
+                                actions=[{"type": "complete_task"}],
+                            ),
+                            PhraseNode(
+                                id="p2",
+                                speaker="actor",
+                                text_ru="Нет",
+                            ),
+                        ],
+                    )
+                ],
+            )
+        )
+
+        dialog = build_mod_project(workspace).dialogs["refusal_dialog"]
+        by_text = {phrase.text_ru: phrase for phrase in dialog.phrases.values()}
+        self.assertTrue(
+            any(
+                isinstance(action, GiveInfo)
+                and action.info == "refusal_dialog_done"
+                for action in by_text["Да"].actions
+            )
+        )
+        self.assertFalse(
+            any(
+                isinstance(action, GiveInfo)
+                and action.info == "refusal_dialog_done"
+                for action in by_text["Нет"].actions
             )
         )
 
@@ -469,11 +792,16 @@ class WorkspaceModelTests(unittest.TestCase):
         for index in (1, 2, 3):
             self.assertIn(f"limit_dialog_done_{index}", given_infos)
 
+        root_phrase = next(
+            phrase
+            for phrase in dialog.phrases.values()
+            if phrase.text_ru == "Есть работа?"
+        )
         self.assertTrue(
             any(
                 isinstance(condition, DontHasInfo)
                 and condition.info == f"{task_id}_active"
-                for condition in dialog.phrases[0].preconditions
+                for condition in root_phrase.preconditions
             )
         )
         self.assertIn(f"{task_id}_active", given_infos)
@@ -654,11 +982,18 @@ class WorkspaceModelTests(unittest.TestCase):
                 for action in phrase.actions
             )
         )
-        self.assertTrue(
+        self.assertFalse(
             any(
                 isinstance(action, CompleteTask)
                 and action.task_id == "quest_1"
                 for action in give_phrase.actions
+            )
+        )
+        self.assertTrue(
+            any(
+                isinstance(action, CompleteTask)
+                and action.task_id == "quest_1"
+                for action in second_quest.on_init_actions
             )
         )
 
@@ -673,6 +1008,51 @@ class WorkspaceModelTests(unittest.TestCase):
                 and action.task_id == "quest_2"
                 for phrase in second_turnin.phrases.values()
                 for action in phrase.actions
+            )
+        )
+
+    def test_story_mod_take_item_targets_actor_and_bridge_hides_turnin(self) -> None:
+        from aqm import DontHasInfo, GiveInfo, RemoveItem, TakeItem
+
+        path = (
+            PROJECT_ROOT
+            / "qt_studio"
+            / "projects"
+            / "story_mod_for_guide.json"
+        )
+        project = build_mod_project(load_workspace_json(path))
+        quest = project.quests["starter_quest"]
+        turnin = project.dialogs["starter_quest_turnin"]
+        actions = [
+            action
+            for phrase in turnin.phrases.values()
+            for action in phrase.actions
+        ]
+
+        taken = {
+            (action.item_alias, action.count)
+            for action in actions
+            if isinstance(action, TakeItem)
+        }
+        self.assertIn(("medkit", 1), taken)
+        self.assertIn(("bandage", 1), taken)
+        self.assertFalse(any(isinstance(action, RemoveItem) for action in actions))
+
+        self.assertEqual(
+            quest.return_to_giver_stage, max(quest.stages) - 1
+        )
+        self.assertTrue(
+            any(
+                isinstance(condition, DontHasInfo)
+                and condition.info == "starter_quest_bridge_ready"
+                for condition in turnin.preconditions
+            )
+        )
+        self.assertTrue(
+            any(
+                isinstance(action, GiveInfo)
+                and action.info == "starter_quest_bridge_ready"
+                for action in actions
             )
         )
 
@@ -1592,6 +1972,7 @@ class QtStudioWindowTests(unittest.TestCase):
         from qt_studio.ui.widgets.rule_rows import (
             ActionRuleRow,
             ConditionRuleRow,
+            STAGE_CONDITION_TYPES,
         )
 
         workspace = make_default_workspace("multiparam_layout_mod")
@@ -1604,7 +1985,10 @@ class QtStudioWindowTests(unittest.TestCase):
             (ConditionRuleRow, "warfare_capture"),
         )
         for row_class, type_name in cases:
-            row = row_class(workspace=workspace, task_id="quest_a")
+            kwargs = {"workspace": workspace, "task_id": "quest_a"}
+            if row_class is ConditionRuleRow:
+                kwargs["types"] = STAGE_CONDITION_TYPES
+            row = row_class(**kwargs)
             try:
                 row.set_data({"type": type_name})
                 row.resize(1000, 320)
@@ -3234,6 +3618,14 @@ class LosslessImportAuditTests(unittest.TestCase):
                 repr(item.model_dump(exclude_none=True)) for item in items
             )
 
+        def canonical_action_dump(action) -> dict:
+            """``remove_item`` и ``take_item`` семантически равны: оба
+            изымают предмет из инвентаря actor."""
+            data = action.model_dump(exclude_none=True)
+            if data.get("type") == "remove_item":
+                data["type"] = "take_item"
+            return data
+
         def draft_actions(dialog) -> Counter:
             return Counter(
                 repr(dict(action))
@@ -3458,11 +3850,11 @@ class LosslessImportAuditTests(unittest.TestCase):
                     ):
                         self.assertEqual(
                             [
-                                item.model_dump(exclude_none=True)
+                                canonical_action_dump(item)
                                 for item in getattr(exported_quest, field_name)
                             ],
                             [
-                                item.model_dump(exclude_none=True)
+                                canonical_action_dump(item)
                                 for item in getattr(source_quest, field_name)
                             ],
                             f"{script}: export {quest_id}.{field_name}",
@@ -3476,11 +3868,11 @@ class LosslessImportAuditTests(unittest.TestCase):
                         ]
                         self.assertEqual(
                             [
-                                item.model_dump(exclude_none=True)
+                                canonical_action_dump(item)
                                 for item in exported_stage.on_start_actions
                             ],
                             [
-                                item.model_dump(exclude_none=True)
+                                canonical_action_dump(item)
                                 for item in source_stage.on_start_actions
                             ],
                         )
@@ -3518,13 +3910,13 @@ class LosslessImportAuditTests(unittest.TestCase):
                     f"{script}: export squads",
                 )
                 exported_actions = Counter(
-                    action.model_dump(exclude_none=True)["type"]
+                    canonical_action_dump(action)["type"]
                     for dialog in exported.dialogs.values()
                     for phrase in dialog.phrases.values()
                     for action in phrase.actions
                 )
                 source_actions = Counter(
-                    action.model_dump(exclude_none=True)["type"]
+                    canonical_action_dump(action)["type"]
                     for dialog in source.dialogs.values()
                     for phrase in dialog.phrases.values()
                     for action in phrase.actions

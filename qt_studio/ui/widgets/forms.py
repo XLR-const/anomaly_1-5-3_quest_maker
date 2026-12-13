@@ -38,6 +38,7 @@ from qt_studio.ui.widgets.rule_rows import (
     ActionListWidget,
     ConditionListWidget,
     PaletteComboBox,
+    STAGE_CONDITION_TYPES,
 )
 
 
@@ -469,7 +470,9 @@ class StageForm(QWidget):
             "Необязательно: при истинности этап завершится неудачей.",
         )
         self.fail_conditions = ConditionListWidget(
-            fail_card, workspace=self._workspace
+            fail_card,
+            workspace=self._workspace,
+            types=STAGE_CONDITION_TYPES,
         )
         self.fail_conditions.set_items(
             [dict(item) for item in stage.fail_conditions]
@@ -484,7 +487,9 @@ class StageForm(QWidget):
             "Захват смарта (Warfare) добавляется отдельным пунктом списка.",
         )
         self.transition_conditions = ConditionListWidget(
-            transition_card, workspace=self._workspace
+            transition_card,
+            workspace=self._workspace,
+            types=STAGE_CONDITION_TYPES,
         )
         transition_items = [
             dict(item) for item in stage.transition_conditions
