@@ -333,9 +333,23 @@ def _resolved_from_db_row(
             in ("1", "true", "yes"),
         }
 
+    start_dialog = str(data.get("start_dialog") or "").strip() or None
+    if start_dialog and not re.match(
+        r"^(?:actor_break_dialog|dm_.+|hello_dialog|meet_.+)$",
+        start_dialog,
+        re.IGNORECASE,
+    ):
+        start_dialog = None
+    crouch_raw = data.get("crouch_type")
+    crouch_type = (
+        _as_int(crouch_raw, 0) if crouch_raw is not None else None
+    )
     return {
         "source_file": data.get("source_file"),
         "template_npc_id": template_id,
+        "start_dialog": start_dialog,
+        "snd_config": str(data.get("snd_config") or "").strip() or None,
+        "crouch_type": crouch_type,
         "visual": data.get("visual") or npc.visual or _FALLBACK_TEMPLATE_VISUAL,
         "icon": data.get("icon") or data.get("icon_id"),
         "bio": data.get("bio") or data.get("bio_id"),
@@ -491,21 +505,33 @@ def resolve_npc_template(
     )
 
     common_actor_dialogs: list[str] = []
+    common_dialog_re = re.compile(
+        r"^(?:actor_break_dialog|dm_.+|hello_dialog|meet_.+)$",
+        re.IGNORECASE,
+    )
     for element in specific.findall("actor_dialog"):
         dialog_id = "".join(element.itertext()).strip()
         if dialog_id.startswith("dm_ordered_task_"):
             continue
-        if dialog_id and re.match(
-            r"^(?:actor_break_dialog|dm_.+|hello_dialog|meet_.+)$",
-            dialog_id,
-            re.IGNORECASE,
-        ):
+        if dialog_id and common_dialog_re.match(dialog_id):
             if dialog_id not in common_actor_dialogs:
                 common_actor_dialogs.append(dialog_id)
+
+    start_dialog = child_text("start_dialog")
+    if start_dialog and not common_dialog_re.match(start_dialog):
+        # Чужие сюжетные стартовые диалоги шаблона не переносим.
+        start_dialog = None
+    crouch_raw = child_text("crouch_type")
+    crouch_type = (
+        _as_int(crouch_raw, 0) if crouch_raw is not None else None
+    )
 
     resolved: dict[str, Any] = {
         "source_file": source_file,
         "template_npc_id": template_id,
+        "start_dialog": start_dialog,
+        "snd_config": child_text("snd_config"),
+        "crouch_type": crouch_type,
         "visual": child_text("visual"),
         "icon": child_text("icon"),
         "bio": child_text("bio"),
@@ -825,15 +851,25 @@ def build_character_desc_xml(
         for supply_line in supplies.splitlines():
             lines.append(f"\t\t\t{supply_line}")
         lines.append("\t\t</supplies>")
-        if npc.snd_config:
+        snd_config = npc.snd_config or template.get("snd_config")
+        if snd_config:
             lines.append(
-                f"\t\t<snd_config>{_xml_text(npc.snd_config)}</snd_config>"
+                f"\t\t<snd_config>{_xml_text(snd_config)}</snd_config>"
             )
-        if npc.crouch_type is not None:
+        crouch_type = (
+            npc.crouch_type
+            if npc.crouch_type is not None
+            else template.get("crouch_type")
+        )
+        if crouch_type is not None:
             lines.append(
-                f"\t\t<crouch_type>{npc.crouch_type}</crouch_type>"
+                f"\t\t<crouch_type>{crouch_type}</crouch_type>"
             )
-        start_dialog = npc.start_dialog or "hello_dialog"
+        start_dialog = (
+            npc.start_dialog
+            or template.get("start_dialog")
+            or "hello_dialog"
+        )
         lines.append(
             f"\t\t<start_dialog>{_xml_text(start_dialog)}</start_dialog>"
         )

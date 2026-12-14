@@ -1035,6 +1035,74 @@ class WorkspaceModelTests(unittest.TestCase):
         ]
         self.assertEqual(errors, [])
 
+    def test_story_mod_custom_npc_profile_and_spawn_are_talkable(self) -> None:
+        """Профиль NPC наследует голос/анимацию и получает рабочий story_id."""
+        path = (
+            PROJECT_ROOT
+            / "qt_studio"
+            / "projects"
+            / "story_mod_for_guide.json"
+        )
+        project = build_mod_project(load_workspace_json(path))
+        with tempfile.TemporaryDirectory() as tmp:
+            builder = ModBuilder(output_dir=Path(tmp), vanilla_root=None)
+            try:
+                self.assertTrue(builder.build_project(project, validate=True))
+            finally:
+                builder.close()
+            gamedata = (
+                Path(tmp) / "story_mod_for_guide" / "gamedata"
+            )
+            desc = (
+                gamedata
+                / "configs"
+                / "gameplay"
+                / "character_desc_story_mod_for_guide.xml"
+            ).read_text(encoding="cp1251")
+            spawn = (
+                gamedata
+                / "configs"
+                / "creatures"
+                / "spawn_sections_story_mod_for_guide.ltx"
+            ).read_text(encoding="cp1251")
+            script = (
+                gamedata
+                / "scripts"
+                / "story_mod_for_guide_quests.script"
+            ).read_text(encoding="cp1251")
+
+        for npc_id in (
+            "story_mod_for_guide_custom_wolf_liaison",
+            "story_mod_for_guide_custom_fanat_liaison",
+        ):
+            self.assertIn(
+                f'<specific_character id="{npc_id}" no_random="1">',
+                desc,
+            )
+            self.assertIn(
+                f"character_profile          = {npc_id}", spawn
+            )
+            self.assertIn(f"story_id                   = {npc_id}", spawn)
+        self.assertIn(
+            "<snd_config>characters_voice\\human\\stalker_1\\</snd_config>",
+            desc,
+        )
+        self.assertIn("<crouch_type>-1</crouch_type>", desc)
+        self.assertIn("<start_dialog>hello_dialog</start_dialog>", desc)
+        for dialog_id in (
+            "starter_quest_take",
+            "dolg_pered_derevney_take",
+            "dolg_pered_derevney_turnin",
+            "s2_dialog1",
+        ):
+            self.assertIn(
+                f"<actor_dialog>{dialog_id}</actor_dialog>", desc
+            )
+        self.assertIn(
+            "story_objects.register(k.id, item.npc_story_id)", script
+        )
+        self.assertNotIn("register_story_id", script)
+
     def test_story_mod_bridge_and_remove_item_compile_directly(self) -> None:
         from aqm import (
             CompleteTask,
