@@ -560,10 +560,7 @@ class XRayQuestSimulator:
     # ------------------------------------------------------------------
 
     def _dialog_is_turnin(self, dialog: DialogSpec) -> bool:
-        """True для диалога сдачи: суффикс ``*_turnin`` или CompleteTask."""
-        identifier = dialog.id.lower()
-        if identifier.endswith("_turnin") or identifier.endswith("_turn_in"):
-            return True
+        """True для диалога сдачи: только при наличии CompleteTask."""
         for phrase in dialog.phrases.values():
             for kind, value in phrase.events:
                 if kind != "action" or not value:
@@ -583,9 +580,7 @@ class XRayQuestSimulator:
         body = self._functions.get(function, "")
         linked_match = re.search(r'local linked\s*=\s*"([^"]*)"', body)
         linked = linked_match.group(1) if linked_match else ""
-        # После дублирования предметов на уровень Dialog aqm может
-        # сгенерировать can_take даже для сдачи. В симуляторе такие
-        # диалоги проверяются как turnin: задача должна быть активна,
+        # Диалог сдачи проверяется как turnin: задача должна быть активна,
         # а все предметы/поршни — выполнены.
         turnin = self._dialog_is_turnin(dialog)
         if function.endswith("_can_turn_in") or turnin:
@@ -739,7 +734,7 @@ class XRayQuestSimulator:
         return self.start_dialogs.get(npc_id, "")
 
     def has_start_dialog(
-        self, npc_id: str, dialog_id: str = "dm_hello_dialog"
+        self, npc_id: str, dialog_id: str = "hello_dialog"
     ) -> bool:
         """Проверяет штатный стартовый диалог у NPC."""
         return self.start_dialog(npc_id) == dialog_id
