@@ -801,6 +801,7 @@ class LuaGenerator:
         needs_story = self._project_uses_story(quests, dialogs)
         needs_npc_item = self._project_uses_npc_item(quests, dialogs)
         needs_clear_smart = self._project_uses_clear_smart(quests, dialogs)
+        needs_set_target = self._project_uses_set_target(quests, dialogs)
         needs_dialog_rewards = (
             not legacy_aliases
             and self._project_uses_dialog_rewards(quests, dialogs)
@@ -818,6 +819,7 @@ class LuaGenerator:
                 custom_npc_spawns,
                 needs_dialog_rewards,
                 needs_actor_item_fix,
+                needs_set_target=needs_set_target,
             )
         )
 
@@ -1105,6 +1107,31 @@ class LuaGenerator:
                 actions = getattr(phrase, "actions", None) or []
                 if any(
                     cls._action_uses_clear_smart(action) for action in actions
+                ):
+                    return True
+        return False
+
+    @staticmethod
+    def _project_uses_set_target(
+        quests: dict[str, Any], dialogs: dict[str, Any]
+    ) -> bool:
+        """True, если проект содержит действие :class:`SetTarget`."""
+        for quest in quests.values():
+            action_lists = [
+                getattr(quest, "on_init_actions", None) or [],
+                getattr(quest, "on_complete_actions", None) or [],
+                getattr(quest, "on_fail_actions", None) or [],
+            ]
+            for stage in (getattr(quest, "stages", None) or {}).values():
+                action_lists.append(getattr(stage, "on_start_actions", None) or [])
+            for actions in action_lists:
+                if any(isinstance(action, SetTarget) for action in actions):
+                    return True
+        for dialog in dialogs.values():
+            for phrase in (getattr(dialog, "phrases", None) or {}).values():
+                if any(
+                    isinstance(action, SetTarget)
+                    for action in (getattr(phrase, "actions", None) or [])
                 ):
                     return True
         return False
@@ -1703,6 +1730,7 @@ class LuaGenerator:
         custom_npc_spawns: Sequence[dict[str, str]] = (),
         needs_dialog_rewards: bool = False,
         needs_actor_item_fix: bool = False,
+        needs_set_target: bool = False,
     ) -> str:
         """Подставляет имя модуля и константы в шаблон общих хелперов.
 
@@ -1880,9 +1908,11 @@ end"""
                 "\t\t\t\tif stage_idx and stage_idx >= 0 then\n"
                 '\t\t\t\t\tonce_key = stage_key(quest, stage_idx, '
                 '"story_spawn")\n'
+                '\t\t\t\t\t\t.. "_" .. tostring(action_index)\n'
                 "\t\t\t\telse\n"
                 '\t\t\t\t\tonce_key = quest.key_prefix .. '
                 '"_init_spawn"\n'
+                '\t\t\t\t\t\t.. "_" .. tostring(action_index)\n'
                 "\t\t\t\tend\n"
                 "\t\t\t\tspawn_story_squad(spec.smart, spec.squad, "
                 "quest_id, once_key, spec.hold)\n"
@@ -2131,7 +2161,7 @@ end"""
             has_item_actor = "actor"
             take_item_actor = "actor or db.actor"
 
-        return (
+        helpers = (
             _HELPERS_TEMPLATE.replace("__SCRIPT_NAME__", script_name)
             .replace("__ITEM_OBJ__", item_obj)
             .replace("__HAS_ITEM_ACTOR__", has_item_actor)
@@ -2157,6 +2187,72 @@ end"""
             .replace("__REWARD_ITEM_NPC__", reward_item_npc)
             .strip()
         )
+        if needs_story:
+            helpers = helpers.replace(
+                "for _, spec in ipairs(actions) do",
+                "for action_index, spec in ipairs(actions) do",
+                1,
+            )
+        if needs_set_target:
+            story_target = needs_story or needs_custom_npc_spawn
+            if story_target:
+                set_target_helper = r"""-- Assigns an existing story squad to a target smart (no re-spawn).
+local function set_squad_target(squad_name, smart_name)
+	local squad = resolve_alife_object(squad_name)
+	local target = get_smart(smart_name)
+	if not (squad and target) then
+		printe("[__SCRIPT_NAME__] ! set_target: squad [%s] or smart [%s] not found",
+			tostring(squad_name), tostring(smart_name))
+		return nil
+	end
+	squad.stay_time = nil
+	squad.scripted_target = smart_name
+	pcall(function() squad.force_online = true end)
+	mark_task_squad(squad)
+	printf("[__SCRIPT_NAME__] squad [%s] id=%s -> [%s]",
+		tostring(squad_name), tostring(squad.id), tostring(smart_name))
+	return squad
+end"""
+            else:
+                set_target_helper = r"""-- Assigns an existing Warfare squad to a target smart (no re-spawn).
+local function set_squad_target(squad_name, smart_name)
+	local squad = resolve_alife_object(squad_name)
+	local target = get_smart(smart_name)
+	if not (squad and target) then
+		printe("[__SCRIPT_NAME__] ! set_target: squad [%s] or smart [%s] not found",
+			tostring(squad_name), tostring(smart_name))
+		return nil
+	end
+	squad.stay_time = nil
+	if sim_squad_warfare and sim_squad_warfare.set_target then
+		pcall(sim_squad_warfare.set_target, squad, target.id)
+	end
+	pcall(function() squad.force_online = true end)
+	mark_task_squad(squad)
+	printf("[__SCRIPT_NAME__] squad [%s] id=%s -> [%s]",
+		tostring(squad_name), tostring(squad.id), tostring(smart_name))
+	return squad
+end""".replace("__SCRIPT_NAME__", script_name)
+            old_target_branch = (
+                '\t\telseif kind == "set_target" then\n'
+                "\t\t\tspawn_task_squad(spec.smart, spec.squad, spec.smart)"
+            )
+            new_target_branch = (
+                '\t\telseif kind == "set_target" then\n'
+                "\t\t\tset_squad_target(spec.squad, spec.smart)"
+            )
+            helpers = helpers.replace(
+                old_target_branch, new_target_branch, 1
+            )
+            marker = "-- Executes a list of serialized action specs in order."
+            helpers = helpers.replace(
+                marker,
+                set_target_helper.replace("__SCRIPT_NAME__", script_name)
+                + "\n\n"
+                + marker,
+                1,
+            )
+        return helpers
 
     def _build_quest_functions(
         self,
@@ -2189,6 +2285,17 @@ end"""
         extra_arg = ", -1" if needs_story else ""
         story_reset = (
             '\t\tvset(stage_key(quest, stage, "story_spawn"), 0)\n'
+            '\t\tfor i = 1, #(stage_data.start_actions or {}) do\n'
+            '\t\t\tvset(stage_key(quest, stage, "story_spawn") .. "_" .. '
+            'tostring(i), 0)\n'
+            "\t\tend\n"
+            if needs_story
+            else ""
+        )
+        init_story_reset = (
+            '\tfor i = 1, #(quest.init_actions or {}) do\n'
+            '\t\tvset(quest.key_prefix .. "_init_spawn_" .. tostring(i), 0)\n'
+            "\tend\n"
             if needs_story
             else ""
         )
@@ -2400,7 +2507,7 @@ local function {quest_id}_start(actor, npc, p)
 		end
 	end
 	vset(quest.key_prefix .. "_said", 0)
-
+{init_story_reset}
 	if quest.taken_info ~= "" then
 		db.actor:give_info_portion(quest.taken_info)
 	end

@@ -181,11 +181,11 @@ class TestContentLinterRules(unittest.TestCase):
         report = analyze(make_project([quest], [dialog]))
         self.assertNotIn("XRAY-DLG-005", codes(report))
 
-    def test_complete_task_dialog_with_root_info_gate_warns(self) -> None:
+    def test_complete_task_dialog_with_root_item_gate_warns(self) -> None:
         quest = make_quest()
         dialog = make_dialog(
             role="branch",
-            preconditions=[HasInfo(info="ready")],
+            preconditions=[HasItem(item_alias="itm_pda_common")],
             phrase_actions=[CompleteTask(task_id=quest.id)],
         )
         report = analyze(make_project([quest], [dialog]))

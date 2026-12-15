@@ -1088,7 +1088,7 @@ class WorkspaceModelTests(unittest.TestCase):
             desc,
         )
         self.assertIn("<crouch_type>-1</crouch_type>", desc)
-        self.assertIn("<start_dialog>hello_dialog</start_dialog>", desc)
+        self.assertIn("<start_dialog>dm_hello_dialog</start_dialog>", desc)
         for dialog_id in (
             "starter_quest_take",
             "dolg_pered_derevney_take",
@@ -1294,7 +1294,7 @@ class WorkspaceModelTests(unittest.TestCase):
             "s2_dialog1_can_take",
         ):
             block = re.search(
-                rf"(?ms)^local function {function_name}\(.*?^end$",
+                rf"(?ms)^(?:local )?function {function_name}\(.*?^end$",
                 script,
             )
             assert block is not None
@@ -1308,7 +1308,7 @@ class WorkspaceModelTests(unittest.TestCase):
             ("s2_dialog1_phrase_0_precondition", "zat_b40_sarge_pda"),
         ):
             block = re.search(
-                rf"(?ms)^local function {function_name}\(.*?^end$",
+                rf"(?ms)^(?:local )?function {function_name}\(.*?^end$",
                 script,
             )
             assert block is not None
@@ -6630,20 +6630,22 @@ class XRayQuestSimulatorTests(unittest.TestCase):
             npc_fanat = "story_mod_for_guide_custom_fanat_liaison"
             for npc_id in (npc_wolf, npc_fanat):
                 self.assertTrue(
-                    sim.has_start_dialog(npc_id, "hello_dialog"),
+                    sim.has_start_dialog(npc_id, "dm_hello_dialog"),
                     sim.start_dialog(npc_id),
                 )
+            wolf_talk = "story_mod_for_guide_custom_wolf_liaison_default_talk"
+            fanat_talk = "story_mod_for_guide_custom_fanat_liaison_default_talk"
             self.assertEqual(
                 sim.available_dialogs(npc_wolf),
-                ["starter_quest_take"],
+                [wolf_talk, "starter_quest_take"],
             )
-            self.assertEqual(sim.available_dialogs(npc_fanat), [])
+            self.assertEqual(sim.available_dialogs(npc_fanat), [fanat_talk])
 
             sim.walk_to_phrase(npc_wolf, "starter_quest_take", 2)
             self.assertEqual(sim.task_stage("starter_quest"), 0)
             self.assertTrue(sim.has_info("loner_wolf_taken"))
-            self.assertEqual(sim.available_dialogs(npc_fanat), [])
-            self.assertEqual(sim.available_dialogs(npc_wolf), [])
+            self.assertEqual(sim.available_dialogs(npc_fanat), [fanat_talk])
+            self.assertEqual(sim.available_dialogs(npc_wolf), [wolf_talk])
 
             sim.add_item("medkit")
             sim.add_item("bandage")
@@ -6674,7 +6676,7 @@ class XRayQuestSimulatorTests(unittest.TestCase):
             self.assertTrue(sim.has_info("starter_quest_done"))
             self.assertEqual(sim.task_stage("dolg_pered_derevney"), 0)
             self.assertTrue(sim.has_info("loner_fanat_taken"))
-            self.assertEqual(sim.available_dialogs(npc_fanat), [])
+            self.assertEqual(sim.available_dialogs(npc_fanat), [fanat_talk])
 
             sim.add_item("medkit")
             sim.add_item("bandage")
@@ -6702,5 +6704,5 @@ class XRayQuestSimulatorTests(unittest.TestCase):
             self.assertEqual(sim.item_count("zat_b40_sarge_pda"), 0)
             self.assertEqual(sim.money, 9000)
             self.assertEqual(sim.item_count("wpn_rpg7"), 1)
-            self.assertEqual(sim.available_dialogs(npc_fanat), [])
+            self.assertEqual(sim.available_dialogs(npc_fanat), [fanat_talk])
 

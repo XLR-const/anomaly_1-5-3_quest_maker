@@ -27,7 +27,7 @@ from typing import TYPE_CHECKING, Any
 from xml.etree import ElementTree
 
 from aqm.compiler.encoding import escape_xml_text
-from aqm.core.models import CustomNpc, ModProject
+from aqm.core.models import CustomNpc, Dialog, ModProject, Phrase
 
 if TYPE_CHECKING:
     from aqm.db.repository import GameDatabase
@@ -68,6 +68,16 @@ _TEMPLATE_TAGS = (
     "supplies",
 )
 _XML_DECLARATION_RE = re.compile(r"^\s*<\?xml[^>]*\?>", re.IGNORECASE)
+#: Ванильные общие диалоги взаимодействия (start_dialog / actor_dialog).
+_COMMON_DIALOG_RE = re.compile(
+    r"^(?:actor_break_dialog|dm_.+|hello_dialog|meet_.+)$",
+    re.IGNORECASE,
+)
+#: Ванильный стартовый диалог Anomaly 1.5.3 (несуществующий hello_dialog
+#: ломает открытие окна диалога у кастомного NPC).
+DEFAULT_START_DIALOG = "dm_hello_dialog"
+DEFAULT_TALK_TEXT_RU = "Как обстановка?"
+DEFAULT_TALK_REPLY_RU = "Всё тихо. Если будет дело — дам знать."
 
 
 # ---------------------------------------------------------------------------
@@ -91,6 +101,57 @@ def _mod_slug(project: ModProject) -> str:
     name = str(getattr(project, "name", "") or "mod").lower()
     generated = re.sub(r"[^a-z0-9]+", "_", name).strip("_")
     return generated or "mod"
+
+
+def default_talk_dialog_id(npc: CustomNpc) -> str:
+    """Возвращает персональный ID диалога-затычки кастомного NPC."""
+    return f"{npc.id}_default_talk"
+
+
+def default_talk_dialog_ids(project: ModProject) -> set[str]:
+    """Возвращает ID всех персональных диалогов-затычек проекта."""
+    return {
+        default_talk_dialog_id(npc)
+        for npc in (getattr(project, "npcs", None) or {}).values()
+        if str(getattr(npc, "id", "") or "").strip()
+    }
+
+
+def build_default_talk_dialog(npc: CustomNpc) -> Dialog:
+    """Создаёт персональный автономный диалог ``<npc.id>_default_talk``."""
+    return Dialog(
+        id=default_talk_dialog_id(npc),
+        role="branch",
+        task_id=None,
+        preconditions=[],
+        phrases={
+            0: Phrase(
+                id=0,
+                text_ru=DEFAULT_TALK_TEXT_RU,
+                next_phrases=[1],
+            ),
+            1: Phrase(
+                id=1,
+                text_ru=DEFAULT_TALK_REPLY_RU,
+            ),
+        },
+    )
+
+
+def ensure_default_talk_dialogs(project: ModProject) -> list[str]:
+    """Регистрирует ``<npc.id>_default_talk`` для каждого кастомного NPC."""
+    added: list[str] = []
+    dialogs = getattr(project, "dialogs", None)
+    if not isinstance(dialogs, dict):
+        return added
+    for npc in (getattr(project, "npcs", None) or {}).values():
+        if not str(getattr(npc, "id", "") or "").strip():
+            continue
+        dialog_id = default_talk_dialog_id(npc)
+        if dialog_id not in dialogs:
+            dialogs[dialog_id] = build_default_talk_dialog(npc)
+            added.append(dialog_id)
+    return added
 
 
 def _character_profile(npc: CustomNpc) -> str:
@@ -334,11 +395,7 @@ def _resolved_from_db_row(
         }
 
     start_dialog = str(data.get("start_dialog") or "").strip() or None
-    if start_dialog and not re.match(
-        r"^(?:actor_break_dialog|dm_.+|hello_dialog|meet_.+)$",
-        start_dialog,
-        re.IGNORECASE,
-    ):
+    if start_dialog and not _COMMON_DIALOG_RE.match(start_dialog):
         start_dialog = None
     crouch_raw = data.get("crouch_type")
     crouch_type = (
@@ -505,21 +562,17 @@ def resolve_npc_template(
     )
 
     common_actor_dialogs: list[str] = []
-    common_dialog_re = re.compile(
-        r"^(?:actor_break_dialog|dm_.+|hello_dialog|meet_.+)$",
-        re.IGNORECASE,
-    )
     for element in specific.findall("actor_dialog"):
         dialog_id = "".join(element.itertext()).strip()
         if dialog_id.startswith("dm_ordered_task_"):
             continue
-        if dialog_id and common_dialog_re.match(dialog_id):
+        if dialog_id and _COMMON_DIALOG_RE.match(dialog_id):
             if dialog_id not in common_actor_dialogs:
                 common_actor_dialogs.append(dialog_id)
 
     start_dialog = child_text("start_dialog")
-    if start_dialog and not common_dialog_re.match(start_dialog):
-        # Чужие сюжетные стартовые диалоги шаблона не переносим.
+    if start_dialog and not _COMMON_DIALOG_RE.match(start_dialog):
+        # Ванильные квестовые start_dialog шаблона не наследуем.
         start_dialog = None
     crouch_raw = child_text("crouch_type")
     crouch_type = (
@@ -711,6 +764,8 @@ def _collect_actor_dialogs(
 
     for dialog_id in leading or ():
         add(dialog_id)
+    if str(getattr(npc, "id", "") or "").strip():
+        add(default_talk_dialog_id(npc))
     for dialog_id in template_dialogs or ():
         add(dialog_id)
     for dialog_id in npc.actor_dialogs:
@@ -868,7 +923,7 @@ def build_character_desc_xml(
         start_dialog = (
             npc.start_dialog
             or template.get("start_dialog")
-            or "hello_dialog"
+            or DEFAULT_START_DIALOG
         )
         lines.append(
             f"\t\t<start_dialog>{_xml_text(start_dialog)}</start_dialog>"
@@ -1056,12 +1111,19 @@ def patch_system_ltx_profiles(
 
 __all__ = [
     "CHARACTER_DESC_DECLARATION",
+    "DEFAULT_START_DIALOG",
+    "DEFAULT_TALK_REPLY_RU",
+    "DEFAULT_TALK_TEXT_RU",
     "IMMUNITY_FIELDS",
     "NPC_PROFILE_DECLARATION",
     "build_character_desc_xml",
+    "build_default_talk_dialog",
     "build_npc_profile_xml",
     "build_npc_text_entries",
     "build_spawn_sections_ltx",
+    "default_talk_dialog_id",
+    "default_talk_dialog_ids",
+    "ensure_default_talk_dialogs",
     "patch_spawn_sections_index",
     "patch_system_ltx_profiles",
     "resolve_npc_template",

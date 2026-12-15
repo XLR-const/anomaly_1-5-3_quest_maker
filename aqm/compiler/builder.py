@@ -41,6 +41,8 @@ from aqm.compiler.npc_gen import (
     build_npc_profile_xml,
     build_npc_text_entries,
     build_spawn_sections_ltx,
+    default_talk_dialog_ids,
+    ensure_default_talk_dialogs,
     patch_spawn_sections_index,
     patch_system_ltx_profiles,
     resolve_npc_template,
@@ -379,7 +381,13 @@ class ModBuilder:
                 exc,
                 fallback,
             )
-            self.vanilla_root = Path(fallback)
+            # Если корень vanilla_root отсутствует целиком — переключаемся
+            # на fallback глобально (как и раньше). Если же корень есть, но
+            # отдельный файл в нём отсутствует, читаем fallback только для
+            # этого файла и не ломаем последующие чтения из оригинального
+            # дерева (иначе fake-дерево теряло свои профили).
+            if root is None or not Path(root).is_dir():
+                self.vanilla_root = Path(fallback)
             return read_file_cp1251(Path(fallback) / relative)
 
     # ------------------------------------------------------------------
@@ -443,6 +451,8 @@ class ModBuilder:
                     "npcs должен быть dict, получен "
                     f"{type(npcs).__name__}."
                 )
+            ensure_default_talk_dialogs(project)
+            dialogs = project.dialogs
             solo_squads = self._build_custom_npc_solo_squads(npcs)
             if solo_squads:
                 overlap = set(solo_squads) & set(squads)
@@ -1558,6 +1568,8 @@ class ModBuilder:
                     )
 
             if not npc_id:
+                if dialog_id in default_talk_dialog_ids(project):
+                    continue
                 logger.warning(
                     "Диалог '%s' не привязан к NPC: npc_id не задан ни в "
                     "диалоге, ни в связанном квесте.",

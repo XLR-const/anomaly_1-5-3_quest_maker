@@ -49,6 +49,7 @@ def build_project() -> ModProject:
         descr_ru="Дойдите до южной заставы и вернитесь к заказчику.",
         descr_en="Reach the southern checkpoint and return to the customer.",
         taken_info=TAKEN_INFO,
+        complete_info="aqm_example_done",
         return_to_giver_stage=1,
         stages={
             0: Stage(
@@ -121,6 +122,10 @@ def build_project() -> ModProject:
         npc_location=NPC_LOCATION,
         task_id=QUEST_ID,
         role="turnin",
+        preconditions=[
+            HasInfo(info=TAKEN_INFO),
+            DontHasInfo(info="aqm_example_done"),
+        ],
         phrases={
             0: Phrase(
                 id=0,

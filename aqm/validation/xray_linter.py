@@ -18,6 +18,7 @@ from aqm.core.models import (
     CompleteTask,
     CustomSquad,
     Dialog,
+    DontHasInfo,
     GiveInfo,
     GiveItem,
     GiveMoney,
@@ -30,6 +31,7 @@ from aqm.core.models import (
     QuestCondlist,
     RemoveInfo,
     RemoveSquad,
+    SetTarget,
     SmartOwner,
     SpawnNpcItem,
     SpawnSquad,
@@ -281,6 +283,7 @@ class XrayLinter:
         self._check_modes(quest)
         self._check_warfare(quest)
         self._check_task_transfer(quest)
+        self._check_set_target_order(quest)
 
     def _check_clear_smart(self, quest: Quest) -> None:
         """``XRAY-SPAWN-001``: очистка смарта квестодателя и порядок действий."""
@@ -622,7 +625,83 @@ class XrayLinter:
         self._check_reward(dialog, dialog_id, role, linked_quest)
         self._check_dialog_gate(dialog, dialog_id, role, linked_quest)
         self._check_dialog_turnin_preconditions(dialog, dialog_id, role)
+        self._check_dialog_level_info_gate(dialog, dialog_id, role)
         self._check_phrase_parity(dialog, dialog_id)
+
+    def _check_dialog_level_info_gate(
+        self, dialog: Dialog, dialog_id: str, role: str
+    ) -> None:
+        """``XRAY-DIALOG-002``: info-гейт сдачи обязан быть на ``<dialog>``.
+
+        X-Ray строит пункт меню разговора по условиям уровня ``<dialog>``
+        (``<has_info>``/``<dont_has_info>``/``<precondition>``). Условия на
+        ``<phrase>`` фильтруют только реплики уже открытого диалога, поэтому
+        сдача без info-гейта на уровне диалога остаётся видимой до взятия
+        квеста или после выдачи закрывающего инфопоршня.
+        """
+        is_turnin = role in ("turnin", "turn_in") or any(
+            isinstance(action, CompleteTask)
+            for phrase in (getattr(dialog, "phrases", None) or {}).values()
+            for action in (getattr(phrase, "actions", None) or [])
+        )
+        if not is_turnin:
+            return
+        root_conditions = list(getattr(dialog, "preconditions", None) or [])
+        if any(
+            isinstance(condition, (HasInfo, DontHasInfo))
+            for condition in root_conditions
+        ):
+            return
+        self.report.add(
+            "XRAY-DIALOG-002",
+            Severity.WARNING,
+            dialog_id,
+            (
+                "Диалог сдачи не имеет info-гейта на уровне <dialog> "
+                "(HasInfo/DontHasInfo)."
+            ),
+            hint=(
+                "Добавьте HasInfo(taken_info) и DontHasInfo(ready/closed_info) "
+                "в Dialog.preconditions; HasItem оставьте на Phrase.preconditions."
+            ),
+            owner="dialog",
+        )
+
+    def _check_set_target_order(self, quest: Quest) -> None:
+        """``XRAY-SQUAD-002``: SetTarget не должен идти раньше SpawnSquad."""
+        for owner, actions in self._quest_action_lists(quest):
+            spawned: set[str] = set()
+            for index, action in enumerate(actions):
+                if isinstance(action, SpawnSquad):
+                    spawned.add(str(action.squad_alias))
+                    continue
+                if not isinstance(action, SetTarget):
+                    continue
+                alias = str(action.squad_alias)
+                if alias in spawned:
+                    continue
+                # SetTarget на отряд, который спавнится позже в этом же
+                # списке, гарантированно не найдёт отряд.
+                if any(
+                    isinstance(later, SpawnSquad)
+                    and str(later.squad_alias) == alias
+                    for later in actions[index + 1 :]
+                ):
+                    self.report.add(
+                        "XRAY-SQUAD-002",
+                        Severity.WARNING,
+                        f"{owner}.set_target[{index}]",
+                        (
+                            f"SetTarget для '{alias}' стоит раньше "
+                            "SpawnSquad в одном списке действий."
+                        ),
+                        hint=(
+                            "Сначала выполните SpawnSquad, затем "
+                            "SetTarget для того же отряда."
+                        ),
+                        owner="squad",
+                        squad=alias,
+                    )
 
     def _check_meet(
         self, dialog: Dialog, dialog_id: str
@@ -808,24 +887,29 @@ class XrayLinter:
         )
         if has_task_gate:
             return
-        if not any(
-            isinstance(condition, (HasItem, HasInfo, HasMoney))
+        # HasInfo/DontHasInfo рендерятся нативными тегами и не включают
+        # _can_take; опасны только не-info условия (HasItem/HasMoney/SmartOwner),
+        # которые заставляют генератор выбрать общий _can_take.
+        non_info_conditions = [
+            condition
             for condition in root_conditions
-        ):
+            if not isinstance(condition, (HasInfo, DontHasInfo))
+        ]
+        if not non_info_conditions:
             return
         self.report.add(
             "XRAY-DLG-005",
             Severity.WARNING,
             dialog_id,
             (
-                "Dialog.preconditions содержит HasItem/HasInfo/HasMoney "
+                "Dialog.preconditions содержит HasItem/HasMoney/SmartOwner "
                 "без TaskStage: компилятор повесит _can_take на корень "
                 "диалога и заблокирует сдачу при активном квесте."
             ),
             hint=(
-                "Перенесите условие на стартовую фразу "
-                "(DialogPhrase.preconditions), чтобы на корень встал "
-                "_can_turn_in."
+                "Перенесите предметное условие на реплику "
+                "(DialogPhrase.preconditions), а на Dialog.preconditions "
+                "оставьте только HasInfo/DontHasInfo."
             ),
             owner="dialog",
         )

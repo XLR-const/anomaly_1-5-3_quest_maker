@@ -280,7 +280,8 @@ class XRayQuestSimulator:
             path.read_text(encoding="cp1251") for path in paths
         )
         for match in re.finditer(
-            r"(?m)^local function\s+([A-Za-z_]\w*)\s*\([^)]*\)\s*$",
+            r"(?m)^(?:(?:local\s+)?function|function\s+M\.)"
+            r"\s*([A-Za-z_]\w*)\s*\([^)]*\)\s*$",
             self.script_text,
         ):
             name = match.group(1)
@@ -288,9 +289,13 @@ class XRayQuestSimulator:
             if body:
                 self._functions[name] = body
 
-        quests_start = self.script_text.find("local QUESTS = {")
-        if quests_start < 0:
+        quests_match = re.search(
+            r"(?m)^(?:local\s+)?(?:M\.)?QUESTS\s*=\s*\{",
+            self.script_text,
+        )
+        if quests_match is None:
             return
+        quests_start = quests_match.start()
         quests_body = _brace_block(
             self.script_text, self.script_text.find("{", quests_start)
         )
@@ -351,9 +356,9 @@ class XRayQuestSimulator:
         return quest
 
     def _function_body(self, name: str) -> str:
-        """Возвращает тело ``local function name(...) ... end``."""
+        """Возвращает тело функции ``local``/global/``M.name``."""
         pattern = re.compile(
-            r"(?ms)^local function\s+"
+            r"(?ms)^(?:(?:local\s+)?function|function\s+M\.)\s*"
             + re.escape(name)
             + r"\s*\([^)]*\)\s*(.*?)^end\s*$"
         )
@@ -734,7 +739,7 @@ class XRayQuestSimulator:
         return self.start_dialogs.get(npc_id, "")
 
     def has_start_dialog(
-        self, npc_id: str, dialog_id: str = "hello_dialog"
+        self, npc_id: str, dialog_id: str = "dm_hello_dialog"
     ) -> bool:
         """Проверяет штатный стартовый диалог у NPC."""
         return self.start_dialog(npc_id) == dialog_id
