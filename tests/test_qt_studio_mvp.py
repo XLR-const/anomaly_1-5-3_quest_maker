@@ -1088,7 +1088,7 @@ class WorkspaceModelTests(unittest.TestCase):
             desc,
         )
         self.assertIn("<crouch_type>-1</crouch_type>", desc)
-        self.assertIn("<start_dialog>dm_hello_dialog</start_dialog>", desc)
+        self.assertIn("<start_dialog>hello_dialog</start_dialog>", desc)
         for dialog_id in (
             "starter_quest_take",
             "dolg_pered_derevney_take",
@@ -6630,7 +6630,7 @@ class XRayQuestSimulatorTests(unittest.TestCase):
             npc_fanat = "story_mod_for_guide_custom_fanat_liaison"
             for npc_id in (npc_wolf, npc_fanat):
                 self.assertTrue(
-                    sim.has_start_dialog(npc_id, "dm_hello_dialog"),
+                    sim.has_start_dialog(npc_id, "hello_dialog"),
                     sim.start_dialog(npc_id),
                 )
             wolf_talk = "story_mod_for_guide_custom_wolf_liaison_default_talk"

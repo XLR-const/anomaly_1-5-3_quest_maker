@@ -73,9 +73,9 @@ _COMMON_DIALOG_RE = re.compile(
     r"^(?:actor_break_dialog|dm_.+|hello_dialog|meet_.+)$",
     re.IGNORECASE,
 )
-#: Ванильный стартовый диалог Anomaly 1.5.3 (несуществующий hello_dialog
-#: ломает открытие окна диалога у кастомного NPC).
-DEFAULT_START_DIALOG = "dm_hello_dialog"
+#: Ванильный стартовый диалог Anomaly 1.5.3 из dialogs.xml.
+#: Приоритет выбора: CustomNpc.start_dialog -> шаблон -> DEFAULT_START_DIALOG.
+DEFAULT_START_DIALOG = "hello_dialog"
 DEFAULT_TALK_TEXT_RU = "Как обстановка?"
 DEFAULT_TALK_REPLY_RU = "Всё тихо. Если будет дело — дам знать."
 
