@@ -42,6 +42,7 @@ from aqm.core.models import (  # noqa: E402
     DontHasInfo,
     GiveInfo,
     GiveItem,
+    GiveMoney,
     GiveTask,
     HasInfo,
     HasItem,
@@ -66,6 +67,7 @@ QUEST_ID = "aqmdemo_ch1_courier"
 TAKE_DIALOG_ID = "aqmdemo_ch1_take"
 COURIER_DIALOG_ID = "aqmdemo_ch1_courier_talk"
 TURNIN_DIALOG_ID = "aqmdemo_ch1_turnin"
+TRADE_DIALOG_ID = "aqmdemo_ch1_envoy_trade"
 
 ENVOY_ID = "aqmdemo_envoy"
 COURIER_LEADER_ID = "aqmdemo_ch1_courier_leader"
@@ -78,7 +80,9 @@ INFO_DONE = "aqmdemo_ch1_done"
 GIVER_SMART = "esc_smart_terrain_2_12"
 COURIER_SPAWN_SMART = "esc_smart_terrain_5_6"
 COURIER_SMART = "esc_smart_terrain_5_7"
+GIVER_LOCATION = "escape"
 QUEST_ITEM = "device_pda"
+TRADE_ITEM = "bandage"
 REWARD_ITEM = "wpn_ak74"
 NPC_ALIAS = "escape.envoy_kovach"
 
@@ -98,6 +102,7 @@ INFO2_DONE = "aqmdemo_ch2_done"
 GUIDE_SMART = "esc_smart_terrain_2_12"
 OUTPOST_SMART = "esc_smart_terrain_7_11"
 MERC_SPAWN_SMART = "esc_smart_terrain_6_6"
+GIVER_LOCATION = "escape"
 REWARD2_ITEM = "medkit_army"
 NPC2_ALIAS = "escape.guide_zakhar"
 
@@ -144,6 +149,7 @@ def _create_chapter1() -> ModProject:
         id=QUEST_ID,
         npc_id=ENVOY_ID,
         giver_npc_id=ENVOY_ID,
+        npc_location=GIVER_LOCATION,
         dialog_id=TAKE_DIALOG_ID,
         dialog_ids=[TAKE_DIALOG_ID, COURIER_DIALOG_ID, TURNIN_DIALOG_ID],
         title_ru="Пропавший курьер",
@@ -216,6 +222,7 @@ def _create_chapter1() -> ModProject:
         id=TAKE_DIALOG_ID,
         npc_alias=NPC_ALIAS,
         npc_id=ENVOY_ID,
+        npc_location=GIVER_LOCATION,
         task_id=QUEST_ID,
         role="take",
         preconditions=[DontHasInfo(info=INFO_TAKEN)],
@@ -230,7 +237,7 @@ def _create_chapter1() -> ModProject:
                 id=1,
                 text_ru=(
                     "Есть. Мой курьер Шустрый пропал на Старой ферме. "
-                    "Иди туда и принеси посылку."
+                    "Сходи туда и забери посылку."
                 ),
                 text_en=(
                     "I do. My courier Shustry went missing at the Old Farm. "
@@ -262,6 +269,7 @@ def _create_chapter1() -> ModProject:
         id=COURIER_DIALOG_ID,
         npc_alias="escape.courier_shustry",
         npc_id=COURIER_LEADER_ID,
+        npc_location=GIVER_LOCATION,
         task_id=QUEST_ID,
         role="branch",
         preconditions=[
@@ -278,8 +286,8 @@ def _create_chapter1() -> ModProject:
             1: Phrase(
                 id=1,
                 text_ru=(
-                    "Значит, я ещё жив. Держи, это всё, что осталось от "
-                    "груза. Отдай посылку Ковачу лично."
+                    "Живой, значит. Держи, здесь всё, что осталось от груза. "
+                    "Передай Ковачу лично."
                 ),
                 text_en=(
                     "So I am still alive. Here, this is all that is left of "
@@ -289,7 +297,7 @@ def _create_chapter1() -> ModProject:
             ),
             2: Phrase(
                 id=2,
-                text_ru="Заберу посылку. Держись, парень.",
+                text_ru="Забираю посылку. Береги людей.",
                 text_en="I will take the package. Keep your people safe.",
                 actions=[
                     GiveItem(item_alias=QUEST_ITEM, count=1),
@@ -299,12 +307,12 @@ def _create_chapter1() -> ModProject:
             ),
             3: Phrase(
                 id=3,
-                text_ru="Иди к Ковачу. И не открывай КПК по дороге.",
+                text_ru="Иди к Ковачу. И не открывай ПДА по дороге.",
                 text_en="Go to Kovach. And do not open the PDA on the way.",
             ),
             4: Phrase(
                 id=4,
-                text_ru="Дай осмотреться. Поговорим позже.",
+                text_ru="Сначала осмотрюсь. Потом поговорим.",
                 text_en="Let me look around first. We will talk later.",
             ),
         },
@@ -314,12 +322,9 @@ def _create_chapter1() -> ModProject:
         id=TURNIN_DIALOG_ID,
         npc_alias=NPC_ALIAS,
         npc_id=ENVOY_ID,
+        npc_location=GIVER_LOCATION,
         task_id=QUEST_ID,
         role="turnin",
-        preconditions=[
-            HasInfo(info=INFO_PACKAGE),
-            DontHasInfo(info=INFO_DONE),
-        ],
         phrases={
             0: Phrase(
                 id=0,
@@ -329,13 +334,13 @@ def _create_chapter1() -> ModProject:
             ),
             1: Phrase(
                 id=1,
-                text_ru="Показывай. А что с курьером?",
+                text_ru="Показывай. Что там с курьером?",
                 text_en="Show me. What about the courier?",
                 next_phrases=[2, 4],
             ),
             2: Phrase(
                 id=2,
-                text_ru="Шустрый жив. Вот его КПК.",
+                text_ru="Шустрый жив. Вот его ПДА.",
                 text_en="Shustry is alive. Here is his PDA.",
                 preconditions=[
                     HasItem(item_alias=QUEST_ITEM, count=1),
@@ -354,8 +359,55 @@ def _create_chapter1() -> ModProject:
             ),
             4: Phrase(
                 id=4,
-                text_ru="Пока не могу отдать. У меня нет посылки.",
+                text_ru="Пока не могу отдать. Посылка ещё не у меня.",
                 text_en="I cannot hand it over yet. I do not have the package.",
+            ),
+        },
+    )
+
+    # --- non-quest trade dialog ----------------------------------------
+    trade_dialog = Dialog(
+        id=TRADE_DIALOG_ID,
+        npc_alias=NPC_ALIAS,
+        npc_id=ENVOY_ID,
+        npc_location=GIVER_LOCATION,
+        task_id=None,
+        role="branch",
+        # Dialog-level HasItem generates _can_take and hides the branch
+        # whenever the player has no bandage.
+        preconditions=[HasItem(item_alias=TRADE_ITEM, count=1)],
+        phrases={
+            0: Phrase(
+                id=0,
+                text_ru="Ковач, купишь лишний бинт?",
+                text_en="Kovach, want to buy a spare bandage?",
+                next_phrases=[1],
+            ),
+            1: Phrase(
+                id=1,
+                text_ru="Давай. Двести пятьдесят за штуку.",
+                text_en="Sure. Two hundred fifty for one.",
+                next_phrases=[2, 4],
+            ),
+            2: Phrase(
+                id=2,
+                text_ru="Держи бинт.",
+                text_en="Here is the bandage.",
+                actions=[
+                    RemoveItem(item_alias=TRADE_ITEM, count=1),
+                    GiveMoney(amount=250),
+                ],
+                next_phrases=[3],
+            ),
+            3: Phrase(
+                id=3,
+                text_ru="Спасибо. Заходи ещё.",
+                text_en="Thanks. Come again.",
+            ),
+            4: Phrase(
+                id=4,
+                text_ru="Передумал. Оставлю себе.",
+                text_en="Changed my mind. I will keep it.",
             ),
         },
     )
@@ -372,6 +424,7 @@ def _create_chapter1() -> ModProject:
             take_dialog.id: take_dialog,
             courier_dialog.id: courier_dialog,
             turnin_dialog.id: turnin_dialog,
+            trade_dialog.id: trade_dialog,
         },
     )
 
@@ -416,6 +469,7 @@ def _create_chapter2() -> ModProject:
         id=QUEST2_ID,
         npc_id=GUIDE_ID,
         giver_npc_id=GUIDE_ID,
+        npc_location=GIVER_LOCATION,
         dialog_id=TAKE2_DIALOG_ID,
         dialog_ids=[TAKE2_DIALOG_ID, TURNIN2_DIALOG_ID],
         title_ru="Наёмники на АТП",
@@ -485,6 +539,7 @@ def _create_chapter2() -> ModProject:
         id=TAKE2_DIALOG_ID,
         npc_alias=NPC2_ALIAS,
         npc_id=GUIDE_ID,
+        npc_location=GIVER_LOCATION,
         task_id=QUEST2_ID,
         role="take",
         preconditions=[
@@ -494,7 +549,7 @@ def _create_chapter2() -> ModProject:
         phrases={
             0: Phrase(
                 id=0,
-                text_ru="Захар, Ковач сказал, что у тебя есть работа.",
+                text_ru="Захар, Ковач сказал, у тебя есть работа.",
                 text_en="Zakhar, Kovach said you have work for me.",
                 next_phrases=[1],
             ),
@@ -502,7 +557,7 @@ def _create_chapter2() -> ModProject:
                 id=1,
                 text_ru=(
                     "Есть. Наёмники заняли АТП к северу отсюда. Выбей их, "
-                    "и точка снова будет безопасной."
+                    "и точка снова станет безопасной."
                 ),
                 text_en=(
                     "I do. Mercenaries have taken the ATP north of here. "
@@ -512,19 +567,19 @@ def _create_chapter2() -> ModProject:
             ),
             2: Phrase(
                 id=2,
-                text_ru="Я в деле. Скоро АТП будет свободно.",
+                text_ru="Возьмусь. АТП скоро освободим.",
                 text_en="I am in. The ATP will be free soon.",
                 actions=[GiveTask(task_id=QUEST2_ID)],
                 next_phrases=[3],
             ),
             3: Phrase(
                 id=3,
-                text_ru="Иди к АТП. Их командир — Гюрза, начни с него.",
+                text_ru="Иди на АТП. Их командир — Гюрза, начни с него.",
                 text_en="Go to the ATP. Their commander is Gyurza, start with him.",
             ),
             4: Phrase(
                 id=4,
-                text_ru="Не сейчас. У меня есть другие дела.",
+                text_ru="Не сейчас. У меня другие дела.",
                 text_en="Not now. I have other business.",
             ),
         },
@@ -534,16 +589,13 @@ def _create_chapter2() -> ModProject:
         id=TURNIN2_DIALOG_ID,
         npc_alias=NPC2_ALIAS,
         npc_id=GUIDE_ID,
+        npc_location=GIVER_LOCATION,
         task_id=QUEST2_ID,
         role="turnin",
-        preconditions=[
-            HasInfo(info=INFO2_TAKEN),
-            DontHasInfo(info=INFO2_DONE),
-        ],
         phrases={
             0: Phrase(
                 id=0,
-                text_ru="Захар, АТП чисто. Наёмники ушли.",
+                text_ru="Захар, АТП чисто. Наёмников больше нет.",
                 text_en="Zakhar, the ATP is clear. The mercenaries are gone.",
                 next_phrases=[1],
             ),
@@ -555,7 +607,7 @@ def _create_chapter2() -> ModProject:
             ),
             2: Phrase(
                 id=2,
-                text_ru="Заберу награду.",
+                text_ru="Забираю награду.",
                 text_en="I will take my reward.",
                 preconditions=[HasInfo(info=INFO2_TAKEN)],
                 actions=[CompleteTask(task_id=QUEST2_ID)],
@@ -563,12 +615,12 @@ def _create_chapter2() -> ModProject:
             ),
             3: Phrase(
                 id=3,
-                text_ru="Держи. Заходи, если будет ещё работа.",
+                text_ru="Держи. И заходи, если будет ещё работа.",
                 text_en="Here. Come back if there is more work.",
             ),
             4: Phrase(
                 id=4,
-                text_ru="Я ещё не закончил. Наёмники на месте.",
+                text_ru="Пока не закончил. Наёмники ещё на точке.",
                 text_en="Not finished yet. The mercenaries are still there.",
             ),
         },

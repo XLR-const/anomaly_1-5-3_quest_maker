@@ -2849,6 +2849,32 @@ envoy = CustomNpc(
 * Валидация: `CAT-CUSTOM-001..012` (ID/префикс, фракция, story_id,
   `template_npc_id`, `spawn_smart`, бессмертие и т. д.).
 
+### Правило привязки диалогов к кастомным NPC
+
+Для диалогов, где `Dialog.npc_id` совпадает с `CustomNpc.id`, поле
+`Dialog.npc_location` должно быть установлено в соответствии с требованиями
+рабочего эталона. Если рабочий эталон использует `npc_location="escape"` для
+кастомных NPC на локации escape — используй именно его.
+
+> ⚠️ **АНТИ-ПАТТЕРН (ЗАПРЕЩЕНО):**
+>
+> ```python
+> # НЕПРАВИЛЬНО: Удаление npc_location вопреки требованиям рабочего эталона
+> take_dialog = Dialog(
+>     id="...",
+>     npc_id="mymod_custom_npc",  # CustomNpc.id
+>     # npc_location=None          # ❌ ОШИБКА! Диалог потеряется
+>     ...
+> )
+> # Правильно: npc_location соответствует рабочему эталону
+> take_dialog = Dialog(
+>     id="...",
+>     npc_id="mymod_custom_npc",  # CustomNpc.id
+>     npc_location="escape",      # ✅ Верно, как в рабочем эталоне
+>     ...
+> )
+> ```
+
 ### `CustomSquad.template_squad_id`
 
 ```python
@@ -2921,7 +2947,8 @@ trade_dialog = Dialog(
 задавайте ему `task_id`: он не участвует в графе квеста, не получает
 `CompleteTask`/`GiveTask` и не должен учитываться в `aqm merge` как глава.
 Привязка выполняется только через `npc_id` + `npc_location` (для `CustomNpc`
-допустим его `id`), а доступность регулируется `preconditions`/`HasItem`.
+используется значение из рабочего эталона, например `"escape"`), а
+доступность регулируется `preconditions`/`HasItem`.
 
 ---
 
