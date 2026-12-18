@@ -728,6 +728,7 @@ class LuaGenerator:
         *,
         script_name: str | None = None,
         mod_prefix: str | None = None,
+        squads: dict[str, Any] | None = None,
     ) -> str:
         """Генерирует полный текст ``gamedata/scripts/<mod>_quests.script``.
 
@@ -738,6 +739,10 @@ class LuaGenerator:
                 Имя модуля для логов и шапки. По умолчанию ``"quests"``.
             mod_prefix (str | None):
                 Префикс pstor-ключей. По умолчанию ``"quests"``.
+            squads (dict[str, Any] | None):
+                Полная карта отрядов сборки (включая автоматические
+                solo-отряды CustomNpc), чтобы передать их ``story_id`` в
+                Story-спавн. По умолчанию используется ``project.squads``.
 
         Returns:
             str: Готовый Lua 5.1-скрипт.
@@ -752,8 +757,13 @@ class LuaGenerator:
             raise TypeError("Проект должен содержать словари quests и dialogs.")
 
         # Карта отрядов нужна _action_spec, чтобы понять, удерживать ли
-        # Story-отряд на точке спавна или он должен идти к target_smart.
-        self._project_squads = getattr(project, "squads", None) or {}
+        # Story-отряд на точке спавна или он должен идти к target_smart, а
+        # также взять story_id отряда для регистрации в story_objects.
+        self._project_squads = (
+            squads
+            if squads is not None
+            else (getattr(project, "squads", None) or {})
+        )
         self._project_npcs = getattr(project, "npcs", None) or {}
 
         module_name = (script_name or DEFAULT_SCRIPT_NAME).strip() or DEFAULT_SCRIPT_NAME
@@ -1434,11 +1444,16 @@ class LuaGenerator:
                 # нет маршрута в LTX или маршрут совпадает с точкой спавна.
                 # Иначе Story-отряд обязан дойти до target_smart маршем.
                 hold = not target_smart or target_smart == spawn_smart
+                section = self._resolve_squad_section(action.squad_alias)
+                story_id = str(
+                    getattr(squad, "story_id", None) or section
+                ).strip()
                 return {
                     "kind": "spawn_story_squad",
-                    "squad": self._resolve_squad_section(action.squad_alias),
+                    "squad": section,
                     "smart": action.smart_alias,
                     "hold": hold,
+                    "story_id": story_id,
                 }
             return {
                 "kind": "spawn_squad",
@@ -1829,7 +1844,7 @@ end
 
 -- Spawns a story squad. When hold is true the squad is pinned to the spawn
 -- smart; otherwise its LTX target_smart drives the march.
-local function spawn_story_squad(base_name, section, quest_id, once_key, hold)
+local function spawn_story_squad(base_name, section, quest_id, once_key, hold, story_id)
 	if once_key and vget(once_key, 0) == 1 then
 		return
 	end
@@ -1850,6 +1865,11 @@ local function spawn_story_squad(base_name, section, quest_id, once_key, hold)
 
 	mark_task_squad(squad)
 	register_story_squad(quest_id, squad)
+	if story_id and story_id ~= "" and story_objects and story_objects.register then
+		pcall(function()
+			story_objects.register(squad.id, story_id)
+		end)
+	end
 	-- force_online keeps A-Life from re-assigning a freshly created story
 	-- squad to another smart while it is still offline. stay_time is set only
 	-- for squads that must hold the spawn point, so marching squads still move.
@@ -1903,8 +1923,8 @@ end"""
             story_branches = (
                 '\t\telseif kind == "spawn_story_squad" then\n'
                 "\t\t\tlocal quest = QUESTS[quest_id]\n"
+                "\t\t\tlocal once_key\n"
                 "\t\t\tif quest then\n"
-                "\t\t\t\tlocal once_key\n"
                 "\t\t\t\tif stage_idx and stage_idx >= 0 then\n"
                 '\t\t\t\t\tonce_key = stage_key(quest, stage_idx, '
                 '"story_spawn")\n'
@@ -1914,9 +1934,9 @@ end"""
                 '"_init_spawn"\n'
                 '\t\t\t\t\t\t.. "_" .. tostring(action_index)\n'
                 "\t\t\t\tend\n"
-                "\t\t\t\tspawn_story_squad(spec.smart, spec.squad, "
-                "quest_id, once_key, spec.hold)\n"
                 "\t\t\tend\n"
+                "\t\t\tspawn_story_squad(spec.smart, spec.squad, "
+                "quest_id, once_key, spec.hold, spec.story_id)\n"
                 '\t\telseif kind == "remove_squad" then\n'
                 "\t\t\tremove_story_squad(spec.squad)\n"
             )
@@ -2082,7 +2102,7 @@ end"""
                 + "\tfor _, item in ipairs(entries) do\n"
                 + "\t\tif not has_alife_info(item.info) then\n"
                 + "\t\t\tlocal squad = spawn_story_squad(\n"
-                + "\t\t\t\titem.smart, item.section, nil, nil, true\n"
+                + "\t\t\t\titem.smart, item.section, nil, nil, true, item.section\n"
                 + "\t\t\t)\n"
                 + "\t\t\tif squad and story_objects and story_objects.register then\n"
                 + "\t\t\t\tpcall(function()\n"

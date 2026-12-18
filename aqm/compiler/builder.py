@@ -554,6 +554,7 @@ class ModBuilder:
                 project,
                 script_name=f"{slug}_quests",
                 mod_prefix=slug,
+                squads=squads,
             )
 
             if not isinstance(string_tables, dict):
