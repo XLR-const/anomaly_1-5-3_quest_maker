@@ -438,6 +438,13 @@ def resolve_npc_template(
     try:
         root = ElementTree.fromstring(xml_text)
     except ElementTree.ParseError as exc:
+        db_path = getattr(db, "db_path", None)
+        if (
+            db_row is not None
+            and bool(db_path)
+            and Path(db_path).is_file()
+        ):
+            return _resolved_from_db_row(npc, db_row, template_id)
         raise ValueError(
             f"NPC '{npc.id}': не удалось разобрать шаблон "
             f"'{template_path}': {exc}."
