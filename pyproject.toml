@@ -4,8 +4,9 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "aqm"
+# Core tag: v1.0-stable-core (PEP 440 version 1.0.0)
 version = "1.0.0"
-description = "Конструктор сюжетных квестов для S.T.A.L.K.E.R. Anomaly 1.5.3"
+description = "Конструктор сюжетных квестов для S.T.A.L.K.E.R. Anomaly 1.5.3 (ALL-IN-ONE SDK)"
 readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "MIT" }
@@ -25,9 +26,12 @@ include = ["aqm*"]
 
 [tool.setuptools.package-data]
 aqm = [
-    "data/*.sqlite",
-    "data/vanilla/**/*",
+    "data/anomaly_db.sqlite",
+    "data/vanilla/configs/**/*.xml",
+    "data/vanilla/configs/**/*.ltx",
     "data/vanilla/configs/*.ltx",
-    "data/vanilla/configs/*/*.ltx",
-    "templates/*",
+    "data/unpacked/**/*",          # Включаем полную распаковку (~4216 файлов)!
+    "templates/doc.md",
+    "templates/example_quest.py",
+    "templates/aqm.json",
 ]
