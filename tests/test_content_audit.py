@@ -16,6 +16,7 @@ from aqm.core.models import (  # noqa: E402
     CompleteTask,
     DescrVariant,
     Dialog,
+    DontHasInfo,
     HasInfo,
     HasItem,
     ModProject,
@@ -171,6 +172,19 @@ class TestContentLinterRules(unittest.TestCase):
         )
         report = analyze(make_project([quest], [dialog]))
         self.assertIn("XRAY-DLG-005", codes(report, Severity.WARNING))
+
+    def test_root_info_only_gate_does_not_warn_dlg_005(self) -> None:
+        quest = make_quest()
+        dialog = make_dialog(
+            role="turnin",
+            preconditions=[
+                HasInfo(info="ready"),
+                DontHasInfo(info="done"),
+            ],
+        )
+        report = analyze(make_project([quest], [dialog]))
+        self.assertNotIn("XRAY-DLG-005", codes(report, Severity.WARNING))
+        self.assertNotIn("XRAY-DLG-005", codes(report))
 
     def test_phrase_level_gate_does_not_warn(self) -> None:
         quest = make_quest()

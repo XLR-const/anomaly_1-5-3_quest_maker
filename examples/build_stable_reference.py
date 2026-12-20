@@ -42,7 +42,6 @@ from aqm.core.models import (  # noqa: E402
     DontHasInfo,
     GiveInfo,
     GiveItem,
-    GiveMoney,
     GiveTask,
     HasInfo,
     HasItem,
@@ -373,9 +372,9 @@ def _create_chapter1() -> ModProject:
         npc_location=GIVER_LOCATION,
         task_id=None,
         role="branch",
-        # Dialog-level HasItem generates _can_take and hides the branch
-        # whenever the player has no bandage.
-        preconditions=[HasItem(item_alias=TRADE_ITEM, count=1)],
+        # Stable core: dialog-level preconditions contain only HasInfo /
+        # DontHasInfo; item checks belong on phrase preconditions.
+        preconditions=[],
         phrases={
             0: Phrase(
                 id=0,
@@ -395,7 +394,6 @@ def _create_chapter1() -> ModProject:
                 text_en="Here is the bandage.",
                 actions=[
                     RemoveItem(item_alias=TRADE_ITEM, count=1),
-                    GiveMoney(amount=250),
                 ],
                 next_phrases=[3],
             ),

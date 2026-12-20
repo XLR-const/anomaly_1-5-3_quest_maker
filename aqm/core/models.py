@@ -1270,7 +1270,7 @@ class CustomNpc(BaseModel):
         default=None,
         description=(
             "Опциональная точка спавна NPC. Поле сериализуется в модели, "
-            "но заморожено и не используется генераторами."
+            "но не используется генераторами."
         ),
     )
     start_dialog: str | None = Field(

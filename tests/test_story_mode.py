@@ -1509,7 +1509,8 @@ class TestStoryRelayIntegration(unittest.TestCase):
                 "local function mymod_relay_02_turnin_accept",
             )
             self.assertIn(
-                "elseif (tsk.stage or 0) < (quest.last_stage or 0) then",
+                "if quest.return_stage < 0 and "
+                "(tsk.stage or 0) < (quest.last_stage or 0) then",
                 turnin_gate,
             )
 

@@ -121,7 +121,6 @@ aqm search wolf --type npc
 - [Полное обоснование и анатомия моделей](#2-полное-обоснование-и-анатомия-моделей-aqmcoremodelspy)
 - [Правила и ограничения сталкерского рантайма](#3-правила-и-ограничения-сталкерского-рантайма-x-ray--gamedata)
 - [Практический шаблон-руководство для сложных сюжетов](#4-практический-шаблон-руководство-для-сложных-сюжетов)
-- [Единый универсальный стандарт проектирования квестов](#5-единый-универсальный-стандарт-проектирования-квестов)
 
 ---
 
@@ -357,13 +356,13 @@ RequiredId: TypeAlias = Annotated[
 |---|---|---|---|---|
 | `GiveInfo` | `"give_info"` | `[Общее]` | `info: RequiredId` | В реплике — `<give_info>info</give_info>`. В квесте/этапе — Lua `db.actor:give_info_portion(info)`. |
 | `RemoveInfo` | `"remove_info"` | `[Общее]` | `info: RequiredId` | Lua `db.actor:disable_info_portion(info)`. |
-| `SpawnSquad` | `"spawn_squad"` | `[Общее]`; `mode="warfare"` — `[Warfare]`, `mode="story"` — `[Story]` | `squad_alias: str`, `smart_alias: str`, `mode: "warfare" \| "story" = "warfare"` | `warfare`: `SIMBOARD:create_squad` + `sim_squad_warfare.set_target` + заморозка. `story`: `SIMBOARD:create_squad` без `sim_squad_warfare`; `stay_time` ставится только для удержания на точке спавна (`hold=true`), `force_online=true`; марш задаётся `CustomSquad.target_smart` и/или явным `SetTarget`. Каждый `SpawnSquad(mode="story")` в одном списке действий получает отдельный `once_key`, поэтому несколько отрядов в одном этапе спавнятся все. |
-| `SetTarget` | `"set_target"` | `[Общее]` / `[Story]` / `[Warfare]` | `squad_alias: str`, `smart_alias: str` | Находит **уже существующий** отряд (`resolve_alife_object`, без повторного спавна) и назначает цель: в Story — `squad.stay_time = nil`, `squad.scripted_target = smart_alias`, `force_online=true`; в Warfare — `sim_squad_warfare.set_target(squad, smart.id)`. Всегда после `SpawnSquad` для того же отряда. |
+| `SpawnSquad` | `"spawn_squad"` | `[Общее]`; `mode="warfare"` — `[Warfare]`, `mode="story"` — `[Story]` | `squad_alias: str`, `smart_alias: str`, `mode: "warfare" \| "story" = "warfare"` | `warfare`: `SIMBOARD:create_squad` + `sim_squad_warfare.set_target` + заморозка. `story`: `SIMBOARD:create_squad` без `set_target`, `stay_time` и `force_online`; цель берётся из `target_smart` секции отряда. |
+| `SetTarget` | `"set_target"` | `[Warfare]` | `squad_alias: str`, `smart_alias: str` | Lua `sim_squad_warfare.set_target`. |
 | `SpawnNpcItem` | `"spawn_npc_item"` | `[Общее] / [Story]` | `item_alias: str`, `target_alias: str`, `count: int = 1` (`ge=1`) | Lua `spawn_npc_item(...)`: резолвит NPC через `resolve_alife_object`/`get_story_squad`, для отряда берёт `commander_id()` и кладёт предмет в инвентарь командира через `alife_create_item(section, npc)` в цикле `1..count`. Уведомления `news_manager` не выводятся: предмет предназначен для лута. |
-| `GiveItem` | `"give_item"` | `[Общее]` | `item_alias: str`, `count: int = 1` (`ge=1`) | Lua `give_item(...)`: `alife_create_item(section, actor)` по одному и одно уведомление `news_manager.relocate_item(actor, "in", section, count)`. Алиас разрешается в реальную секцию. Из реплики диалога генератор передаёт в хелпер `npc` и использует `dialogs.relocate_item_section_to_actor(actor, npc, section, count)`; вне диалога — fallback на `alife_create_item`. |
+| `GiveItem` | `"give_item"` | `[Общее]` | `item_alias: str`, `count: int = 1` (`ge=1`) | Lua `give_item(...)`: `alife_create_item(section, actor)` по одному и одно уведомление `news_manager.relocate_item(actor, "in", section, count)`. Алиас разрешается в реальную секцию. |
 | `RemoveItem` | `"remove_item"` | `[Общее]` | `item_alias: str`, `count: int = 1` (`ge=1`) | Lua `take_item(...)`: прямое изъятие из инвентаря игрока через `actor:iterate_inventory` + `alife_release`. |
 | `TakeItem` | `"take_item"` | `[Общее]` | `item_alias: str`, `count: int = 1` (`ge=1`) | Семантический алиас `RemoveItem`: та же реализация `take_item`; ровно одно уведомление `news_manager.relocate_item(..., "out", ...)` при `removed > 0`. |
-| `GiveMoney` | `"give_money"` | `[Общее]` | `amount: int` (`ge=0`) | Lua `give_money(...)`: `actor:give_money(amount)` и одно уведомление `news_manager.relocate_money(actor, "in", amount)`. Из реплики диалога генератор передаёт в хелпер `npc` и использует `dialogs.relocate_money_to_actor(actor, npc, amount)`; вне диалога — fallback на `db.actor:give_money`. |
+| `GiveMoney` | `"give_money"` | `[Общее]` | `amount: int` (`ge=0`) | Lua `give_money(...)`: `actor:give_money(amount)` и одно уведомление `news_manager.relocate_money(actor, "in", amount)`. |
 | `TakeMoney` | `"take_money"` | `[Общее]` | `amount: int` (`ge=0`) | Lua `take_money(...)`: списание с ограничением по текущему балансу, без ухода в минус. |
 | `GiveTask` | `"give_task"` | `[Общее]` | `task_id: RequiredId` | Единственное действие реплики — `<action>dialogs.<текущий_dialog_id>_accept</action>`; в Lua — `give_task`. В комбинации с другими действиями сливается в единую `dialogs.<dialog_id>_phrase_<n>_action`. |
 | `CompleteTask` | `"complete_task"` | `[Общее]` | `task_id: RequiredId` | Единственное действие реплики — `<action>dialogs.<текущий_dialog_id>_turn_in</action>`; в Lua — `complete_task`. В комбинации с другими действиями сливается в единую `dialogs.<dialog_id>_phrase_<n>_action`. |
@@ -388,15 +387,12 @@ RequiredId: TypeAlias = Annotated[
 > ```
 
 > **Story-спавн.** `SpawnSquad(mode="story")` — штатный способ создать
-> сюжетный отряд. Действие вызывает `SIMBOARD:create_squad(spawn_smart, section)`
-> и **не** вызывает `sim_squad_warfare.set_target`. Если `CustomSquad.target_smart`
-> пуст или совпадает с точкой спавна, отряд удерживается (`stay_time`); если
-> цель — другой смарт, отряд идёт маршем (`stay_time` не ставится). Во всех
-> случаях выставляется `force_online=true`. Маршрут задаёт `target_smart` секции
-> `squad_descr_<slug>.ltx` и/или явный `SetTarget` после спавна. Спавн
-> идемпотентен и уникален **для каждого действия**: ключи вида
-> `_init_spawn_<n>` / `_story_spawn_<n>`, поэтому несколько разных отрядов в
-> одном `on_start_actions`/`on_init_actions` спавнятся одновременно.
+> сюжетный отряд. Действие вызывает `SIMBOARD:create_squad(spawn_smart, section)`,
+> **не** вызывает `sim_squad_warfare.set_target`, **не** ставит `stay_time` и
+> **не** включает `force_online`. Отряд идёт к `target_smart` из своей секции
+> `squad_descr_<slug>.ltx` и обслуживается `sim_squad_scripted`. Спавн
+> идемпотентен: для `on_init_actions` используется ключ `_init_spawn`, для
+> `Stage.on_start_actions` — `_story_spawn`.
 
 > **`RemoveSquad`.** Story-отряд удаляется через `RemoveSquad(squad_alias=...)`
 > в `Quest.on_fail_actions` (эффекты `on_fail`/`on_cancel`). Действие не
@@ -511,26 +507,6 @@ task_actions = [GiveTask(task_id="my_quest")]  # или CompleteTask(task_id=...
 > стопку. Это показывает стандартные иконки денег/оружия в окне диалога.
 > `GiveItem` всегда получает уже разрешённую секцию (`wpn_val_modern_kobra`), а
 > не алиас из БД, поэтому в КПК отображается переведённое название предмета.
-
-> **Выдача наград из реплик диалога.** Когда `GiveItem`/`GiveMoney` вызываются
-> из `Phrase.actions`, генератор автоматически передаёт в хелперы
-> `give_item`/`give_money` текущий `npc` и опирается на штатные функции Anomaly
-> `dialogs.relocate_item_section_to_actor(actor, npc, section, count)` и
-> `dialogs.relocate_money_to_actor(actor, npc, amount)`. Поэтому награда
-> попадает в инвентарь игрока с уведомлением и звуком независимо от того,
-> кто оказался `first_speaker`, а кто `second_speaker`. Вне диалога (например,
-> в `Quest.on_start_actions`/`on_complete_actions`) используется fallback:
-> `alife_create_item` для предметов и `db.actor:give_money` для денег.
-
-> **Модульная область видимости `local M = {}`.** Если в
-> `<mod_id>_quests.script` объявлено больше 100 верхнеуровневых `local`,
-> генератор автоматически сворачивает внутренние хелперы и таблицы данных в
-> единую локальную таблицу модуля `local M = {}`. Это защита от жёсткого
-> лимита Lua 5.1/LuaJIT в 200 локальных переменных на chunk/функцию, при этом
-> все регистрируемые и вызываемые движком функции (`task_functor`,
-> `task_status_functor`, `xr_effects`, `dialogs`, функции из `tm_*.ltx`)
-> остаются глобальными. Небольшие проекты генерируются без обёртки `M`.
-
 
 > **Семантика `GiveTask`/`CompleteTask` в XML:** если действие в реплике
 > единственное, оно ссылается на **текущий диалог**:
@@ -653,7 +629,7 @@ class Dialog(BaseModel):
 | `npc_id` | `OptionalId` | `None` | Точный `<specific_character id="...">` из `character_desc_<level>.xml`. |
 | `npc_location` | `str \| None` | `None` | Имя локации (`deadcity`, `escape`, `zaton`, ...). Выбирает `character_desc_<level>.xml`. |
 | `task_id` | `OptionalId` | `None` | ID связанного квеста (`Quest.id`) для `GiveTask`/`CompleteTask` и `_can_take`/`_can_turn_in`. |
-| `role` | `str \| None` | `None` | Роль: `take`, `take_assault`, `take_solo`, `turnin`, `turn_in`, `branch`. Влияет на порядок вставки `<actor_dialog>`. Для `take`/`take_*` диалог всегда получает `<precondition>dialogs.<dialog_id>_can_take</precondition>`, который блокирует повторное взятие после выдачи `complete_info`. Для `turnin`/`turn_in` с заданным `task_id` и без ручных не-info условий диалог получает `<precondition>dialogs.<dialog_id>_can_turn_in</precondition>`: доступ проверяется по стадии задачи (`return_to_giver_stage`, иначе последний этап). **Промежуточная сдача этапа** (инфопоршень закрытия этапа, но квест ещё продолжается) оформляется `role="branch"` и info-гейтом на уровне `Dialog.preconditions`; `role="turnin"` — только для финальной сдачи квеста. |
+| `role` | `str \| None` | `None` | Роль: `take`, `take_assault`, `take_solo`, `turnin`, `turn_in`, `branch`. Влияет на порядок вставки `<actor_dialog>`. Для `take`/`take_*` диалог всегда получает `<precondition>dialogs.<dialog_id>_can_take</precondition>`, который блокирует повторное взятие после выдачи `complete_info`. Для `turnin`/`turn_in` с заданным `task_id` и без ручных не-info условий диалог получает `<precondition>dialogs.<dialog_id>_can_turn_in</precondition>`: доступ проверяется по стадии задачи (`tsk.stage >= Quest.return_to_giver_stage`), а не по поршню из `on_start_actions`. |
 | `preconditions` | `list[Condition]` | `[]` | Условия доступности всего диалога. |
 | `phrases` | `dict[int, Phrase]` | `{}` | Карта реплик. Ключ обязан совпадать с `Phrase.id`. |
 
@@ -1845,9 +1821,7 @@ output/<slug>/
     (включая `GiveTask`/`CompleteTask`) исполняются единой функцией
     `dialogs.<dialog_id>_phrase_<n>_action` строго в порядке объявления.
     Второй тег `<action>` движок отбрасывает.
-12. Стартовый диалог кастомного NPC — существующий в игре
-    `dm_hello_dialog` (наследуется из шаблона или подставляется по
-    умолчанию); несуществующий `hello_dialog` не использовать.
+12. Никакого захардкоженного `hello_dialog`: ID всегда приходит из модели.
 13. `Phrase(id=0)` всегда принадлежит Игроку; чётные ID — Игрок, нечётные —
     NPC. Не начинайте `<actor_dialog>` с реплики NPC.
 
@@ -2807,24 +2781,12 @@ envoy = CustomNpc(
   возникает только если `template_npc_id` нет ни в БД, ни в XML.
 * Из шаблона также переносятся базовые диалоги взаимодействия:
   `<start_dialog>` и общие `<actor_dialog>` (`actor_break_dialog`, `dm_*`,
-  `meet_*`); чужие сюжетные диалоги шаблона не копируются.
-  **`<start_dialog>` обязан существовать в игре:** для кастомного NPC это
-  ванильный `dm_hello_dialog` (наследуется из шаблона либо берётся по
-  умолчанию); несуществующий `hello_dialog` ломает открытие окна диалога.
-  В `<specific_character>` всегда добавляется
+  `hello_dialog`, `meet_*`); чужие сюжетные диалоги шаблона не копируются.
+  Если `CustomNpc.start_dialog` не задан, используется шаблонный, иначе
+  `hello_dialog`. В `<specific_character>` всегда добавляется
   `<actor_dialog>actor_break_dialog</actor_dialog>` (кнопка «До встречи»),
   затем общие диалоги шаблона, затем `actor_dialogs` из модели и
   `project.dialogs` — без дублей.
-* **Дежурный диалог кастомного NPC.** Сборщик автоматически регистрирует для
-  каждого `CustomNpc` персональный диалог `<npc.id>_default_talk`
-  (`role="branch"`, `task_id=None`) и добавляет его в `<actor_dialog>`. Его
-  каноническая структура: `phrase id=0` (Игрок) → `<next>1</next>` →
-  `phrase id=1` (NPC); без предусловий и действий. Он гарантирует, что у NPC
-  всегда есть доступный пункт разговора, даже когда все сюжетные диалоги
-  закрыты условиями. Профиль, spawn-секция и `system.ltx` связываются по
-  `CustomNpc.id`/`character_profile`; `character_desc_<slug>.xml` и
-  `npc_profile_<slug>.xml` регистрируются в `[profiles]`, диалоги — в
-  `[dialogs] files`.
 * `immortal=True` генерирует `[<slug>_immunities_immortal]` (все 9 полей +
   `wound_2_immunity` = `0.0`) и `immunities_sect` в spawn-секции.
 * `money_infinitive=True` выставляет `infinitive="1"` у `<money>`; для
@@ -2916,248 +2878,6 @@ trade_dialog = Dialog(
 допустим его `id`), а доступность регулируется `preconditions`/`HasItem`.
 
 ---
-
-# 5. Единый универсальный стандарт проектирования квестов
-
-> **Статус:** обязательный канон для **любого** сюжета — от одного линейного
-> квеста до многоходовой нелинейной цепочки с развилками, промежуточными
-> этапами, переходом между квестодателями и отрядами поддержки. Одинаковый
-> замысел, оформленный по этим правилам, обязан давать одинаковую структуру
-> XML/Lua/LTX и рабочий мод без ручной правки `gamedata`.
->
-> Эталонные проекты: `examples/build_golden_test.py` (Warfare),
-> `examples/build_story_relay.py` (Story-цепочка) и
-> `examples/build_guide_story_pure.py` (связка квестов, кастомные NPC,
-> промежуточная/финальная сдача, отряд поддержки).
-
-## 5.1. Анатомия диалогов и точное размещение условий
-
-### Уровни XML: `<dialog>` и `<phrase>`
-
-| Что проверяется | Где писать в модели | Где рендерится в XML | Зачем |
-|---|---|---|---|
-| `HasInfo` / `DontHasInfo` | **`Dialog.preconditions`** | `<has_info>` / `<dont_has_info>` прямо в `<dialog>` | X-Ray строит **пункт меню разговора** у NPC по условиям уровня `<dialog>`. Только они скрывают/показывают ветку до открытия диалога. |
-| `HasItem` / `HasMoney` / `SmartOwner` | **`Phrase.preconditions`** (реплика-выбор/корень ветки) | `<precondition>dialogs.<dialog_id>_phrase_<n>_precondition</precondition>` + Lua | Условия предметов нельзя ставить в `Dialog.preconditions` у `take`/`turnin`: генератор повесит `_can_take`, который возвращает `false` при активной задаче. |
-| Условия `take` | `Dialog.preconditions` (обычно `DontHasInfo(taken)` + `DontHasInfo(complete/done)`) | info-теги + `<precondition>dialogs.<id>_can_take</precondition>` | Однократное взятие; закрывается после `complete_info`/`done_info`. |
-| Условия финальной сдачи | `Dialog.preconditions` (**только** `HasInfo`/`DontHasInfo`) | info-теги + `<precondition>dialogs.<id>_can_turn_in</precondition>` | Диалог виден только при активной задаче и достижении стадии сдачи. |
-
-**Правило уровня `<dialog>` vs `<phrase>`:** любая info-гейтинговая пара
-`HasInfo(taken)` + `DontHasInfo(closing/ready)` для диалога сдачи обязана
-стоять в `Dialog.preconditions`. Условия на `<phrase>` фильтруют только
-реплики уже открытого диалога и **не** убирают пункт меню у NPC. Поэтому
-раньше реплика сдачи оставалась видимой после выдачи закрывающего
-инфопоршня или появлялась до взятия квеста. Итог: `HasItem` — на `<phrase>`,
-`HasInfo`/`DontHasInfo` — на `<dialog>` (и при необходимости продублированы
-на корневой реплике для читаемости, но не вместо `<dialog>`).
-
-### Пять канонических типов диалогов
-
-1. **Взятие квеста (`role="take"`)**  
-   `Dialog.task_id = Quest.id`; `Dialog.preconditions` — `DontHasInfo(taken_info)`
-   и `DontHasInfo(complete_info/done_info)` (и внешние `HasInfo`-гейты этапа).
-   Реплики: `0` Игрок → `1` NPC → `2` Игрок (`GiveInfo(taken_info)` +
-   `GiveTask(quest_id)`) → `3` NPC; `4` Игрок — отказ. `CompleteTask` в
-   take-диалоге запрещён (`XRAY-REWARD-003`).
-2. **Промежуточная сдача этапа (`role="branch"`)**  
-   Используется, когда реплика закрывает **этап** инфопоршнем, но квест
-   продолжается (следующий этап/новый квестодатель). `Dialog.preconditions`:
-   `HasInfo(taken_info)` + `DontHasInfo(stage_closed_info)` (или
-   `[HasInfo(prev_info), DontHasInfo(next_taken)]`). `CompleteTask` здесь **не
-   ставится**: переход этапа выполняется через `transfer_conditions` по
-   `HasInfo(stage_closed_info)`. `role="branch"` не получает `_can_turn_in`,
-   поэтому диалог доступен на нужном промежуточном этапе, а не только на
-   последнем. Если этап требует предметов, `HasItem(item, count)` ставится на
-   реплике-передаче (чётный ID, например `2`), там же `RemoveItem`/`TakeItem`
-   и `GiveInfo(stage_closed_info)`.
-3. **Финальная сдача квеста (`role="turnin"`)**  
-   `Dialog.task_id = Quest.id`, `Dialog.preconditions` — только `HasInfo`/
-   `DontHasInfo` (например `HasInfo(ready)` / `HasInfo(taken)` +
-   `DontHasInfo(done)`). Для финальной сдачи на последнем этапе
-   `return_to_giver_stage` можно не задавать (гейт по `last_stage`); если
-   финальная сдача происходит раньше последнего этапа — задайте
-   `Quest.return_to_giver_stage`. На реплике-передаче: `HasItem` (если
-   предмет нужен), `RemoveItem`/`TakeItem`, `GiveInfo` (если нужен) и ровно
-   один `CompleteTask` в комбинации (генератор сольёт в одну
-   `dialogs.<dialog_id>_phrase_<n>_action`). Награда финального квеста —
-   в `Quest.reward_money`/`reward_item_alias`/`on_complete_actions`
-   (`_reward`), а не дублируется в реплике.
-4. **Свободный/побочный диалог (`task_id=None`, `role="branch"` или `""`)**  
-   Привязка только через `npc_id` + `npc_location` (или `CustomNpc.id`).
-   Не входит в `Quest.dialog_id`/`Quest.dialog_ids`. Условия и действия —
-   по смыслу (`HasItem`/`HasMoney` на репликах, `RemoveItem`, `GiveItem`,
-   `GiveMoney`, `GiveInfo`). Не создаёт `GiveTask`/`CompleteTask`.
-5. **Дежурный диалог кастомного NPC (`<npc.id>_default_talk`)**  
-   Генерируется автоматически для каждого `CustomNpc`; добавляется в
-   `<actor_dialog>`. Структура строго `phrase 0` (Игрок) → `<next>1</next>` →
-   `phrase 1` (NPC); `role="branch"`, `task_id=None`, без предусловий и
-   действий. Гарантирует, что у NPC всегда есть доступный пункт разговора.
-
-### Обязательный порядок тегов и действий
-
-- В `<dialog>`: сначала `<precondition>` (Lua-условие), затем
-  `<has_info>`/`<dont_has_info>`, затем `<phrase_list>`.
-- В `<phrase>`: `<text>` → `<next>*` → `<precondition>` (если нужно) →
-  `<has_info>`/`<dont_has_info>*` → `<give_info>*` → ровно **один**
-  `<action>`.
-- `GiveInfo` остаётся нативным `<give_info>` и в Lua-слияние не входит.
-- Ровно одно действие — короткая ссылка:
-  `dialogs.<dialog_id>_accept` (`GiveTask`), `dialogs.<dialog_id>_turn_in`
-  (`CompleteTask`). Два и более Lua-действий (включая `CompleteTask` +
-  `RemoveItem`/`GiveMoney`/`GiveInfo`) сливаются в одну функцию
-  `dialogs.<dialog_id>_phrase_<n>_action`, исполняющую действия строго в
-  порядке объявления.
-- Чётные ID реплик — Игрок, нечётные — NPC; `phrase id=0` всегда Игрок,
-  `next_phrases` идут только к существующим ID с чередующейся чётностью.
-- `Dialog.preconditions` принимает `HasItem` только у свободных/торговых
-  диалогов; у `take`/`turnin` это ломает `_can_take`/`_can_turn_in`
-  (`XRAY-DLG-005`). Валидатор также выдаёт `XRAY-DIALOG-002` (WARNING), если
-  у диалога сдачи нет info-гейта на уровне `<dialog>`.
-
-## 5.2. Канон квестов, этапов и связки квестодателей
-
-1. **ID и имена:** `<mod_slug>_<quest>_<role>`; квесты/диалоги/инфопоршни/
-   `story_id` не пересекаются по пространствам имён (`XRAY-NAME-001`).
-2. **Этапы:** `stages` — непрерывно `0..N-1`; `Stage.id == ключ`; в каждом
-   этапе есть `title_ru/en`, `descr_ru/en`, `target_alias` (или
-   `target_variants`); переход этапа — `transfer_conditions[stage]["complete"]`
-   (и `"fail"` при необходимости). Финальное завершение — либо `CompleteTask`
-   в финальном turnin-диалоге, либо `extra_condlists` для бездиалогового
-   квеста. Временные поршни, выдаваемые на этапах, перечисляйте в
-   `on_start_actions`/`cleanup_infos` — генератор сам добавит этапные
-   `GiveInfo` в очистку, но явный `cleanup_infos` надёжнее для
-   семантических маркеров.
-3. **Инфопоршни квеста:** `taken_info` — выдаётся `_start` при `GiveTask`;
-   `complete_info` — выдаётся `_reward`; `cleanup_infos` снимается в
-   `_reward`/`_cleanup`; `taken_info` снимает только `_cleanup`
-   (провал/отмена). Не кладите `taken_info`/`complete_info` в `cleanup_infos`.
-4. **Промежуточная сдача этапа:** реплика/диалог с `role="branch"` (не
-   `turnin`) с info-гейтом `HasInfo(taken)` + `DontHasInfo(stage_closed)` на
-   `<dialog>`; действие реплики — `RemoveItem`/`GiveInfo(stage_closed)` (без
-   `CompleteTask`); `transfer_conditions[stage]["complete"]` содержит
-   `HasInfo(stage_closed)`. После выдачи `stage_closed` диалог обязан
-   исчезнуть у NPC.
-5. **Финальная сдача:** `role="turnin"`, info-гейт на `<dialog>`, при
-   необходимости предметный `HasItem` на реплике-передаче, `CompleteTask` —
-   ровно один; награда — в `Quest.reward_*`/`on_complete_actions`.
-6. **Переход между квестодателями (bridge):**
-   - Квест A: промежуточная сдача у NPC-A закрывает этап `0` поршнем
-     `INFO_A_REPORTED` и переводит `transfer_conditions[0]` на этап `1`
-     с `target_alias = NPC_B` (маркер ведёт к новому квестодателю).
-   - Диалог взятия квеста B у NPC-B (`role="take"`):
-     `preconditions=[HasInfo(INFO_A_REPORTED), DontHasInfo(INFO_B_TAKEN),
-     DontHasInfo(INFO_B_DONE)]`; фраза принятия —
-     `GiveInfo(INFO_B_TAKEN)` + `GiveTask(Q_B)`.
-   - Завершение квеста A выполняется **в `Quest(Q_B).on_init_actions`**:
-     `[CompleteTask(task_id=Q_A)]` (а не в take-диалоге B — иначе
-     `XRAY-REWARD-003`). Так задача A закрывается ровно в момент взятия B,
-     награда A уходит через `_reward` A, а `taken_info` B выставлен.
-   - Обратный порядок запрещён: `GiveTask` B в turnin-диалоге A ломает
-     привязку и правила ролей.
-7. **Ветвления:** варианты взятия — разные диалоги `role="take_assault"` /
-   `role="take_solo"` (порядок в `<actor_dialog>`: take → take_assault →
-   take_solo → turnin → branch), взаимоисключающие поршни вариантов
-   снимайте в `cleanup_infos`, общую финальную сдачу делайте отдельным
-   `role="turnin"` с проверкой выбранного варианта на реплике.
-
-## 5.3. Канон кастомных NPC
-
-```python
-npc = CustomNpc(
-    id="mymod_envoy",                     # spawn-секция + профиль + story_id
-    faction="stalker",
-    template_npc_id="esc_2_12_stalker_wolf",
-    spawn_smart="esc_smart_terrain_2_12", # авто-спавн solo-отряда
-    story_id="mymod_envoy",               # уникальный story_id
-    immortal=True,
-    name_ru="Связной", name_en="Envoy",
-    start_dialog="dm_hello_dialog",       # или наследуется из шаблона
-)
-```
-
-- Сборщик создаёт `spawn_sections_<slug>.ltx`, `npc_profile_<slug>.xml`,
-  `character_desc_<slug>.xml`, solo-отряд `<id>_solo_squad`, регистрирует
-  `npc_profile_<slug>` и `character_desc_<slug>` в `system.ltx` и
-  `#include spawn_sections_<slug>.ltx`; диалоги с `npc_id == CustomNpc.id`
-  автоматически попадают в `<actor_dialog>` этого профиля.
-- `<start_dialog>` обязан быть существующим диалогом: `dm_hello_dialog`
-  (не `hello_dialog`). Отсутствующий стартовый диалог = у NPC не
-  открывается окно разговора, даже если есть `default_talk` и сюжетные
-  ветки.
-- В `<actor_dialog>` идут `actor_break_dialog`, общие `dm_*` шаблона,
-  `<npc.id>_default_talk`, затем сюжетные диалоги без дублей. Профиль
-  `character_profile` в spawn-секции и `<specific_character id>` обязаны
-  совпадать с `CustomNpc.id`/`character_profile`.
-- После спавна solo-отряда `story_objects.register(член_отряда.id, story_id)`
-  привязывает story-ID к персонажу (маркер и `get_story_object` находят NPC,
-  а не центр смарта). Спавн идемпотентен по инфопоршню
-  `<mod_slug>_npc_<npc_id>_spawned`.
-- Для диалога кастомного NPC не требуется ванильный патч
-  `character_desc_<level>.xml`; он генерируется в `character_desc_<slug>.xml`.
-
-## 5.4. Канон отрядов поддержки и `SetTarget`
-
-```python
-CustomSquad(
-    id="mymod_loners_help", faction="stalker",
-    template_squad_id="stalker_sim_squad_advanced",
-    npc_in_squad=[3, 3],
-    target_smart="esc_smart_terrain_7_11",  # цель марша/удержания
-    story_id="mymod_loners_help",           # обязателен для адресации
-)
-```
-
-Порядок действий в `Stage.on_start_actions` (или `Quest.on_init_actions`):
-
-```python
-on_start_actions=[
-    ClearSmart(smart_alias="esc_smart_terrain_7_11", faction="killer"),
-    SpawnSquad(squad_alias="mymod_mercs", smart_alias="esc_smart_terrain_7_11",
-               mode="story"),
-    SpawnSquad(squad_alias="mymod_loners_help",
-               smart_alias="esc_smart_terrain_2_12", mode="story"),
-    SetTarget(squad_alias="mymod_loners_help",
-              smart_alias="esc_smart_terrain_7_11"),
-    SpawnNpcItem(item_alias="itm_pda_common", target_alias="mymod_mercs",
-                 count=1),
-]
-```
-
-- `ClearSmart` — строго **до** `SpawnSquad`; `SpawnNpcItem` — строго **после**
-  `SpawnSquad` целевого отряда. `SetTarget` — строго **после** `SpawnSquad`
-  того же отряда (`XRAY-SQUAD-002`).
-- В одном списке действий можно спавнить несколько разных Story-отрядов:
-  ключ идемпотентности уникален для каждого `SpawnSquad` (`_story_spawn_<n>`
-  / `_init_spawn_<n>`), поэтому второй и последующие отряды не пропадают.
-- `SetTarget` никогда не спавнит дубль: он находит существующий отряд по
-  `story_id`/секции и в Story-режиме выставляет `stay_time=nil`,
-  `scripted_target=smart_alias`, `force_online=true`; в Warfare — вызывает
-  `sim_squad_warfare.set_target`. После этого отряд идёт на АТП/смарт-цель.
-- `CustomSquad.death_infos` задаёт `on_death = %+info%`; смерть отряда
-  ловится в `transfer_conditions`/`QuestCondlist` (`HasInfo(death_info)`), а
-  `cleanup_infos` обязан снимать этот поршень при завершении/повторе.
-- Для удаления Story-отряда при провале — `RemoveSquad(squad_alias=...)` в
-  `on_fail_actions`; `story_id` обязателен.
-
-## 5.5. Обязательный чек-лист соответствия стандарту
-
-- [ ] Каждый диалог взятия: `role="take"`, info-гейт на `<dialog>`,
-      `GiveInfo(taken)` + `GiveTask` в реплике принятия, без `CompleteTask`.
-- [ ] Каждая промежуточная сдача этапа: `role="branch"`, info-гейт на
-      `<dialog>`, закрывающий info в действиях, переход этапа через
-      `transfer_conditions`, без `CompleteTask`.
-- [ ] Каждая финальная сдача: `role="turnin"`, info-гейт на `<dialog>`,
-      `HasItem` только на реплике, ровно один `CompleteTask`.
-- [ ] Каждый кастомный NPC: `story_id`, `spawn_smart`, `dm_hello_dialog`,
-      `default_talk` 0→1, привязка диалогов через `npc_id`.
-- [ ] Каждый Story-отряд: `story_id`, `target_smart` (цель, не точка
-      спавна), `SpawnSquad(mode="story")` + при марше `SetTarget` после него,
-      `SpawnNpcItem` после `SpawnSquad`.
-- [ ] Связка квестов A→B: промежуточная сдача A даёт info-поршень и маркер
-      на B; take-диалог B требует этот поршень; `CompleteTask(A)` стоит в
-      `Quest(B).on_init_actions`.
-- [ ] `build_project(project, validate=True)` даёт **0 ERROR**; все
-      автотесты `venv\Scripts\python.exe -m unittest discover -s tests -v`
-      проходят; в XML нет info-гейтов сдачи только на `<phrase>`.
 
 ## Приложение. Минимальная шпаргалка по импортам
 

@@ -638,6 +638,11 @@ class XrayLinter:
         ``<phrase>`` фильтруют только реплики уже открытого диалога, поэтому
         сдача без info-гейта на уровне диалога остаётся видимой до взятия
         квеста или после выдачи закрывающего инфопоршня.
+
+        Args:
+            dialog (Dialog): Модель диалога.
+            dialog_id (str): Идентификатор диалога для отчёта.
+            role (str): Нормализованная роль диалога.
         """
         is_turnin = role in ("turnin", "turn_in") or any(
             isinstance(action, CompleteTask)
@@ -668,7 +673,11 @@ class XrayLinter:
         )
 
     def _check_set_target_order(self, quest: Quest) -> None:
-        """``XRAY-SQUAD-002``: SetTarget не должен идти раньше SpawnSquad."""
+        """``XRAY-SQUAD-002``: SetTarget не должен идти раньше SpawnSquad.
+
+        Args:
+            quest (Quest): Модель проверяемого квеста.
+        """
         for owner, actions in self._quest_action_lists(quest):
             spawned: set[str] = set()
             for index, action in enumerate(actions):

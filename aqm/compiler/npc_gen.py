@@ -104,12 +104,26 @@ def _mod_slug(project: ModProject) -> str:
 
 
 def default_talk_dialog_id(npc: CustomNpc) -> str:
-    """Возвращает персональный ID диалога-затычки кастомного NPC."""
+    """Возвращает персональный ID диалога-затычки кастомного NPC.
+
+    Args:
+        npc (CustomNpc): Модель кастомного NPC.
+
+    Returns:
+        str: Идентификатор ``<npc.id>_default_talk``.
+    """
     return f"{npc.id}_default_talk"
 
 
 def default_talk_dialog_ids(project: ModProject) -> set[str]:
-    """Возвращает ID всех персональных диалогов-затычек проекта."""
+    """Возвращает ID всех персональных диалогов-затычек проекта.
+
+    Args:
+        project (ModProject): Проект мода.
+
+    Returns:
+        set[str]: Множество ID ``<npc.id>_default_talk`` для всех NPC.
+    """
     return {
         default_talk_dialog_id(npc)
         for npc in (getattr(project, "npcs", None) or {}).values()
@@ -118,7 +132,18 @@ def default_talk_dialog_ids(project: ModProject) -> set[str]:
 
 
 def build_default_talk_dialog(npc: CustomNpc) -> Dialog:
-    """Создаёт персональный автономный диалог ``<npc.id>_default_talk``."""
+    """Создаёт персональный автономный диалог ``<npc.id>_default_talk``.
+
+    Диалог состоит из двух реплик (чётная — игрок, нечётная — NPC) и не
+    требует квеста. Он даёт кастомному NPC безопасную точку входа, если
+    автор не описал собственный стартовый диалог.
+
+    Args:
+        npc (CustomNpc): Модель кастомного NPC.
+
+    Returns:
+        Dialog: Готовый диалог-затычка с двумя фразами.
+    """
     return Dialog(
         id=default_talk_dialog_id(npc),
         role="branch",
@@ -139,7 +164,15 @@ def build_default_talk_dialog(npc: CustomNpc) -> Dialog:
 
 
 def ensure_default_talk_dialogs(project: ModProject) -> list[str]:
-    """Регистрирует ``<npc.id>_default_talk`` для каждого кастомного NPC."""
+    """Регистрирует ``<npc.id>_default_talk`` для каждого кастомного NPC.
+
+    Args:
+        project (ModProject): Проект мода; словарь ``dialogs`` дополняется
+            недостающими диалогами-затычками.
+
+    Returns:
+        list[str]: Список ID добавленных диалогов.
+    """
     added: list[str] = []
     dialogs = getattr(project, "dialogs", None)
     if not isinstance(dialogs, dict):
@@ -509,6 +542,13 @@ def resolve_npc_template(
     try:
         root = ElementTree.fromstring(xml_text)
     except ElementTree.ParseError as exc:
+        db_path = getattr(db, "db_path", None)
+        if (
+            db_row is not None
+            and bool(db_path)
+            and Path(db_path).is_file()
+        ):
+            return _resolved_from_db_row(npc, db_row, template_id)
         raise ValueError(
             f"NPC '{npc.id}': не удалось разобрать шаблон "
             f"'{template_path}': {exc}."

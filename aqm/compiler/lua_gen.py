@@ -717,6 +717,9 @@ class LuaGenerator:
                 сохраняет совместимость с :class:`aqm.core.validator`.
         """
         self.db_client = db_client
+        self._legacy_aliases = False
+        self._modern_output = True
+        self._modern_story = True
 
     # ------------------------------------------------------------------
     # Публичная точка входа
@@ -757,8 +760,8 @@ class LuaGenerator:
             raise TypeError("Проект должен содержать словари quests и dialogs.")
 
         # Карта отрядов нужна _action_spec, чтобы понять, удерживать ли
-        # Story-отряд на точке спавна или он должен идти к target_smart, а
-        # также взять story_id отряда для регистрации в story_objects.
+        # Story-отряд на точке спавна или он должен идти к target_smart,
+        # а также взять story_id отряда для регистрации в story_objects.
         self._project_squads = (
             squads
             if squads is not None
@@ -785,6 +788,9 @@ class LuaGenerator:
             getattr(dialog, "npc_alias", None)
             for dialog in dialogs.values()
         )
+        self._legacy_aliases = legacy_aliases
+        self._modern_output = not legacy_aliases
+        self._modern_story = (not legacy_aliases) or bool(custom_npc_spawns)
 
         quest_data: dict[str, dict[str, Any]] = {}
         registrations: list[tuple[str, str, str]] = []
@@ -800,6 +806,7 @@ class LuaGenerator:
                     has_turnin=(
                         quest_id in turnin_quests and not legacy_aliases
                     ),
+                    modern=not legacy_aliases,
                 )
                 quest_data[quest_id] = data
             except Exception as exc:  # noqa: BLE001 - изоляция одного квеста
@@ -900,6 +907,13 @@ class LuaGenerator:
         переносятся в ``local M = {}``, а публичные функции (``task_functor``,
         ``xr_effects``, ``dialogs``, ``tm_*.ltx``) остаются глобальными.
         Небольшие проекты возвращаются без изменений.
+
+        Args:
+            script (str): Полный текст Lua-скрипта.
+            public_names (set[str]): Имена функций, регистрируемых в движке.
+
+        Returns:
+            str: Скрипт с модульной областью видимости или без изменений.
         """
         if len(re.findall(r"(?m)^local\s", script)) <= MODULE_SCOPE_LOCAL_LIMIT:
             return script
@@ -1125,7 +1139,15 @@ class LuaGenerator:
     def _project_uses_set_target(
         quests: dict[str, Any], dialogs: dict[str, Any]
     ) -> bool:
-        """True, если проект содержит действие :class:`SetTarget`."""
+        """True, если проект содержит действие :class:`SetTarget`.
+
+        Args:
+            quests (dict[str, Any]): Словарь квестов проекта.
+            dialogs (dict[str, Any]): Словарь диалогов проекта.
+
+        Returns:
+            bool: Есть ли ``SetTarget`` в действиях квестов или реплик.
+        """
         for quest in quests.values():
             action_lists = [
                 getattr(quest, "on_init_actions", None) or [],
@@ -1154,6 +1176,13 @@ class LuaGenerator:
 
         Проверяются действия реплик, а также награды квестов: именно из
         диалогового callback-а приходят first_speaker/second_speaker.
+
+        Args:
+            quests (dict[str, Any]): Словарь квестов проекта.
+            dialogs (dict[str, Any]): Словарь диалогов проекта.
+
+        Returns:
+            bool: Нужны ли хелперы ``dialogs.relocate_*``.
         """
         for dialog in dialogs.values():
             for phrase in (getattr(dialog, "phrases", None) or {}).values():
@@ -1176,6 +1205,13 @@ class LuaGenerator:
         В X-Ray callback такой реплики первым аргументом приходит NPC,
         поэтому только для таких проектов включается нормализация на
         ``db.actor`` (старые проекты остаются байт-идентичными).
+
+        Args:
+            quests (dict[str, Any]): Словарь квестов проекта.
+            dialogs (dict[str, Any]): Словарь диалогов проекта.
+
+        Returns:
+            bool: Нужна ли нормализация актора для предметных проверок NPC.
         """
         for dialog in dialogs.values():
             for phrase_id, phrase in (
@@ -1445,16 +1481,17 @@ class LuaGenerator:
                 # Иначе Story-отряд обязан дойти до target_smart маршем.
                 hold = not target_smart or target_smart == spawn_smart
                 section = self._resolve_squad_section(action.squad_alias)
-                story_id = str(
-                    getattr(squad, "story_id", None) or section
-                ).strip()
-                return {
+                spec = {
                     "kind": "spawn_story_squad",
                     "squad": section,
                     "smart": action.smart_alias,
                     "hold": hold,
-                    "story_id": story_id,
                 }
+                if getattr(self, "_modern_story", True):
+                    spec["story_id"] = str(
+                        getattr(squad, "story_id", None) or section
+                    ).strip()
+                return spec
             return {
                 "kind": "spawn_squad",
                 "squad": action.squad_alias,
@@ -1527,6 +1564,7 @@ class LuaGenerator:
         quest: "Quest",
         mod_prefix: str,
         has_turnin: bool = False,
+        modern: bool = False,
     ) -> dict[str, Any]:
         """Сериализует модель квеста в структуру для ``local QUESTS``.
 
@@ -1534,6 +1572,11 @@ class LuaGenerator:
             quest_id (str): ID квеста (ключ карты и секция LTX).
             quest (Quest): Модель квеста.
             mod_prefix (str): Префикс pstor-ключей.
+            has_turnin (bool): Есть ли у квеста turnin-диалог (современная
+                семантика ранней сдачи).
+            modern (bool): Включать ли поля ``complete_stage`` и
+                ``turnin_dialog``. Для legacy-проектов с ``npc_alias`` поля
+                не сериализуются, чтобы сохранить байтовый эталон.
 
         Returns:
             dict[str, Any]: Данные, пригодные для :meth:`_to_lua`.
@@ -1669,15 +1712,21 @@ class LuaGenerator:
                 if quest.return_to_giver_stage is not None
                 else -1
             ),
-            # Этап, на котором реально открывается диалог сдачи. Связующий
-            # этап может быть последним в квесте, но диалог сдачи привязан
-            # к более раннему этапу возврата.
-            "complete_stage": (
-                quest.return_to_giver_stage
-                if quest.return_to_giver_stage is not None
-                else -1
+            **(
+                {
+                    # Этап, на котором реально открывается диалог сдачи.
+                    # Связующий этап может быть последним в квесте, но диалог
+                    # сдачи привязан к более раннему этапу возврата.
+                    "complete_stage": (
+                        quest.return_to_giver_stage
+                        if quest.return_to_giver_stage is not None
+                        else -1
+                    ),
+                    "turnin_dialog": bool(has_turnin),
+                }
+                if modern
+                else {}
             ),
-            "turnin_dialog": bool(has_turnin),
             "return_distance": quest.return_distance,
             "last_stage": max(quest.stages) if quest.stages else 0,
             "world": any(
@@ -1759,6 +1808,13 @@ class LuaGenerator:
                 (``SpawnSquad(mode="story")`` или ``RemoveSquad``).
             needs_npc_item (bool): Проект использует ``SpawnNpcItem``.
             needs_clear_smart (bool): Проект использует ``ClearSmart``.
+            needs_custom_npc_spawn (bool): Есть ли NPC с ``spawn_smart``.
+            custom_npc_spawns (Sequence[dict[str, str]]): Строки solo-спавна.
+            needs_dialog_rewards (bool): Включить хелперы
+                ``dialogs.relocate_*`` для наград из диалогов.
+            needs_actor_item_fix (bool): Включить нормализацию актора для
+                предметных условий/действий на нечётных репликах NPC.
+            needs_set_target (bool): Включить хелпер ``set_squad_target``.
 
         Returns:
             str: Lua-код generic-хелперов.
@@ -1844,7 +1900,7 @@ end
 
 -- Spawns a story squad. When hold is true the squad is pinned to the spawn
 -- smart; otherwise its LTX target_smart drives the march.
-local function spawn_story_squad(base_name, section, quest_id, once_key, hold, story_id)
+local function spawn_story_squad(base_name, section, quest_id, once_key, hold)
 	if once_key and vget(once_key, 0) == 1 then
 		return
 	end
@@ -1865,11 +1921,6 @@ local function spawn_story_squad(base_name, section, quest_id, once_key, hold, s
 
 	mark_task_squad(squad)
 	register_story_squad(quest_id, squad)
-	if story_id and story_id ~= "" and story_objects and story_objects.register then
-		pcall(function()
-			story_objects.register(squad.id, story_id)
-		end)
-	end
 	-- force_online keeps A-Life from re-assigning a freshly created story
 	-- squad to another smart while it is still offline. stay_time is set only
 	-- for squads that must hold the spawn point, so marching squads still move.
@@ -1904,6 +1955,23 @@ local function remove_story_squad(alias_or_section)
 end"""
                 + "\n\n"
             )
+            if getattr(self, "_modern_story", True):
+                story_helpers = story_helpers.replace(
+                    "local function spawn_story_squad("
+                    "base_name, section, quest_id, once_key, hold)",
+                    "local function spawn_story_squad("
+                    "base_name, section, quest_id, once_key, hold, story_id)",
+                ).replace(
+                    "\tregister_story_squad(quest_id, squad)\n",
+                    "\tregister_story_squad(quest_id, squad)\n"
+                    "\tif story_id and story_id ~= \"\" and story_objects "
+                    "and story_objects.register then\n"
+                    "\t\tpcall(function()\n"
+                    "\t\t\tstory_objects.register(squad.id, story_id)\n"
+                    "\t\tend)\n"
+                    "\tend\n",
+                    1,
+                )
             story_unmark = (
                 "\t-- Story squads: separate namespace so freeze_dyn_squads "
                 "never touches them.\n"
@@ -1920,26 +1988,46 @@ end"""
                 "can spawn again.\n"
                 '\tvset(q.key_prefix .. "_init_spawn", 0)\n'
             )
-            story_branches = (
-                '\t\telseif kind == "spawn_story_squad" then\n'
-                "\t\t\tlocal quest = QUESTS[quest_id]\n"
-                "\t\t\tlocal once_key\n"
-                "\t\t\tif quest then\n"
-                "\t\t\t\tif stage_idx and stage_idx >= 0 then\n"
-                '\t\t\t\t\tonce_key = stage_key(quest, stage_idx, '
-                '"story_spawn")\n'
-                '\t\t\t\t\t\t.. "_" .. tostring(action_index)\n'
-                "\t\t\t\telse\n"
-                '\t\t\t\t\tonce_key = quest.key_prefix .. '
-                '"_init_spawn"\n'
-                '\t\t\t\t\t\t.. "_" .. tostring(action_index)\n'
-                "\t\t\t\tend\n"
-                "\t\t\tend\n"
-                "\t\t\tspawn_story_squad(spec.smart, spec.squad, "
-                "quest_id, once_key, spec.hold, spec.story_id)\n"
-                '\t\telseif kind == "remove_squad" then\n'
-                "\t\t\tremove_story_squad(spec.squad)\n"
-            )
+            if getattr(self, "_modern_story", True):
+                story_branches = (
+                    '\t\telseif kind == "spawn_story_squad" then\n'
+                    "\t\t\tlocal quest = QUESTS[quest_id]\n"
+                    "\t\t\tlocal once_key\n"
+                    "\t\t\tif quest then\n"
+                    "\t\t\t\tif stage_idx and stage_idx >= 0 then\n"
+                    '\t\t\t\t\tonce_key = stage_key(quest, stage_idx, '
+                    '"story_spawn")\n'
+                    '\t\t\t\t\t\t.. "_" .. tostring(action_index)\n'
+                    "\t\t\t\telse\n"
+                    '\t\t\t\t\tonce_key = quest.key_prefix .. '
+                    '"_init_spawn"\n'
+                    '\t\t\t\t\t\t.. "_" .. tostring(action_index)\n'
+                    "\t\t\t\tend\n"
+                    "\t\t\tend\n"
+                    "\t\t\tspawn_story_squad(spec.smart, spec.squad, "
+                    "quest_id, once_key, spec.hold, spec.story_id)\n"
+                    '\t\telseif kind == "remove_squad" then\n'
+                    "\t\t\tremove_story_squad(spec.squad)\n"
+                )
+            else:
+                story_branches = (
+                    '\t\telseif kind == "spawn_story_squad" then\n'
+                    "\t\t\tlocal quest = QUESTS[quest_id]\n"
+                    "\t\t\tif quest then\n"
+                    "\t\t\t\tlocal once_key\n"
+                    "\t\t\t\tif stage_idx and stage_idx >= 0 then\n"
+                    '\t\t\t\t\tonce_key = stage_key(quest, stage_idx, '
+                    '"story_spawn")\n'
+                    "\t\t\t\telse\n"
+                    '\t\t\t\t\tonce_key = quest.key_prefix .. '
+                    '"_init_spawn"\n'
+                    "\t\t\t\tend\n"
+                    "\t\t\t\tspawn_story_squad(spec.smart, spec.squad, "
+                    "quest_id, once_key, spec.hold)\n"
+                    "\t\t\tend\n"
+                    '\t\telseif kind == "remove_squad" then\n'
+                    "\t\t\tremove_story_squad(spec.squad)\n"
+                )
             story_run_args = ", stage_idx"
             if not needs_story:
                 story_unmark = ""
@@ -2120,7 +2208,7 @@ end"""
                 + "end\n"
                 + "\n"
                 + "-- FROZEN: safe custom NPC spawn with fake_start protection.\n"
-                + "-- Kept in generated helpers for future integration, but NOT\n"
+                + "-- Kept in generated helpers for compatibility, but NOT\n"
                 + "-- called from on_game_start/on_game_load/actor_on_first_update.\n"
                 + "-- The release spawn_custom_npc_squads() remains the active path.\n"
                 + "local function spawn_custom_npc_squads_safe()\n"
@@ -2148,7 +2236,7 @@ end"""
         if needs_dialog_rewards:
             dialog_reward_helpers = (
                 "\n"
-                + r"""-- Qt Studio dialog rewards: use the vanilla relocation helpers so
+                + r"""-- Dialog rewards: use the vanilla relocation helpers so
 -- first_speaker/second_speaker inversion is handled by the engine and the
 -- item/money lands in the actor inventory with icon and PDA sound.
 local function give_money_dialog(amount, actor, npc)
@@ -2222,7 +2310,7 @@ end"""
             .replace("__REWARD_ITEM_NPC__", reward_item_npc)
             .strip()
         )
-        if needs_story:
+        if needs_story and getattr(self, "_modern_story", True):
             helpers = helpers.replace(
                 "for _, spec in ipairs(actions) do",
                 "for action_index, spec in ipairs(actions) do",
@@ -2318,22 +2406,28 @@ end""".replace("__SCRIPT_NAME__", script_name)
         keys: list[tuple[str, str, str]] = []
         stage_arg = ", stage" if needs_story else ""
         extra_arg = ", -1" if needs_story else ""
-        story_reset = (
-            '\t\tvset(stage_key(quest, stage, "story_spawn"), 0)\n'
-            '\t\tfor i = 1, #(stage_data.start_actions or {}) do\n'
-            '\t\t\tvset(stage_key(quest, stage, "story_spawn") .. "_" .. '
-            'tostring(i), 0)\n'
-            "\t\tend\n"
-            if needs_story
-            else ""
-        )
-        init_story_reset = (
-            '\tfor i = 1, #(quest.init_actions or {}) do\n'
-            '\t\tvset(quest.key_prefix .. "_init_spawn_" .. tostring(i), 0)\n'
-            "\tend\n"
-            if needs_story
-            else ""
-        )
+        modern_story = getattr(self, "_modern_story", True)
+        if needs_story and modern_story:
+            story_reset = (
+                '\t\tvset(stage_key(quest, stage, "story_spawn"), 0)\n'
+                '\t\tfor i = 1, #(stage_data.start_actions or {}) do\n'
+                '\t\t\tvset(stage_key(quest, stage, "story_spawn") .. '
+                '"_" .. tostring(i), 0)\n'
+                "\t\tend\n"
+            )
+            init_story_reset = (
+                "\tfor i = 1, #(quest.init_actions or {}) do\n"
+                '\t\tvset(quest.key_prefix .. "_init_spawn_" .. '
+                "tostring(i), 0)\n"
+                "\tend\n"
+            )
+        else:
+            story_reset = (
+                '\t\tvset(stage_key(quest, stage, "story_spawn"), 0)\n'
+                if needs_story
+                else ""
+            )
+            init_story_reset = ""
 
         # SpawnNpcItem из on_start_actions повторяется, пока командир отряда
         # не будет доступен: результат вызова фиксируется отдельными
@@ -2455,6 +2549,17 @@ local function {quest_id}_descr(task_id, field, p, tsk)
 end"""
 
         advance = self._build_advance_code(quest_id, data)
+        modern_output = getattr(self, "_modern_output", True)
+        if modern_output:
+            return_gate = (
+                "\tif quest.return_stage >= 0 and not quest.turnin_dialog\n"
+                "\t\tand stage == quest.return_stage then\n"
+            )
+        else:
+            return_gate = (
+                "\tif quest.return_stage >= 0 "
+                "and stage == quest.return_stage then\n"
+            )
         status = f"""\
 -- Quest status: stage transitions and completion.
 local function {quest_id}_status(tsk, task_id)
@@ -2512,9 +2617,7 @@ local function {quest_id}_status(tsk, task_id)
 {advance}		end
 	end
 
-	if quest.return_stage >= 0 and not quest.turnin_dialog
-		and stage == quest.return_stage then
-		if reached_giver(quest, tsk) then
+{return_gate}		if reached_giver(quest, tsk) then
 			return "complete"
 		end
 	end
@@ -2708,18 +2811,30 @@ end"""
         # диалог сдачи не должен открываться до полного прохождения квеста,
         # даже если у него есть собственный HasInfo (``taken`` — признак
         # выдачи, а не готовности).
-        stage_guards = (
-            "\tlocal complete_stage = quest.complete_stage or -1\n"
-            "\tif complete_stage < 0 then "
-            "complete_stage = quest.return_stage or -1 end\n"
-            "\tif complete_stage >= 0 then\n"
-            "\t\tif (tsk.stage or 0) < complete_stage then\n"
-            "\t\t\treturn false\n"
-            "\t\tend\n"
-            "\telseif (tsk.stage or 0) < (quest.last_stage or 0) then\n"
-            "\t\treturn false\n"
-            "\tend\n"
-        )
+        if getattr(self, "_modern_output", True):
+            stage_guards = (
+                "\tlocal complete_stage = quest.complete_stage or -1\n"
+                "\tif complete_stage < 0 then "
+                "complete_stage = quest.return_stage or -1 end\n"
+                "\tif complete_stage >= 0 then\n"
+                "\t\tif (tsk.stage or 0) < complete_stage then\n"
+                "\t\t\treturn false\n"
+                "\t\tend\n"
+                "\telseif (tsk.stage or 0) < (quest.last_stage or 0) then\n"
+                "\t\treturn false\n"
+                "\tend\n"
+            )
+        else:
+            stage_guards = (
+                "\tif quest.return_stage >= 0 and "
+                "(tsk.stage or 0) < quest.return_stage then\n"
+                "\t\treturn false\n"
+                "\tend\n"
+                "\tif quest.return_stage < 0 and "
+                "(tsk.stage or 0) < (quest.last_stage or 0) then\n"
+                "\t\treturn false\n"
+                "\tend\n"
+            )
 
         can_take = f"""\
 -- Dialog availability: all dialog-level conditions plus "task not given".
@@ -2849,15 +2964,12 @@ end"""
                     [self._action_spec(action) for action in lua_actions],
                     indent=1,
                 )
-                action_body = (
-                    f"\trun_actions({specs}, actor or db.actor, npc, "
-                    f"{linked}{extra_arg})\n"
-                )
                 blocks.append(
                     f"""\
 -- Phrase {phrase_id} action: merged actions of the phrase.
 local function {prefix}_action(actor, npc, p)
-{action_body}end"""
+	run_actions({specs}, actor or db.actor, npc, {linked}{extra_arg})
+end"""
                 )
                 keys.append(
                     ("dialogs", f"{prefix}_action", f"{prefix}_action")
@@ -2954,6 +3066,13 @@ local function {prefix}_action(actor, npc, p)
 
         Строковые литералы (``kind = "give_item"``) и комментарии должны
         оставаться нетронутыми, иначе диспетчеризация действий ломается.
+
+        Args:
+            body (str): Тело Lua-скрипта без шапки-комментария.
+            names (set[str]): Имена внутренних хелперов для замены на ``M.*``.
+
+        Returns:
+            str: Текст с переименованными обращениями к хелперам модуля.
         """
         out: list[str] = []
         index = 0

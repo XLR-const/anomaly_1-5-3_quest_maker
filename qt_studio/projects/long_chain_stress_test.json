@@ -1,0 +1,4693 @@
+{
+  "version": 1,
+  "workspace_name": "long_chain_stress_test",
+  "palette": {
+    "smarts": [
+      {
+        "id": "esc_smart_terrain_2_12",
+        "label": "Деревня новичков"
+      },
+      {
+        "id": "esc_smart_terrain_3_16",
+        "label": "Южный блокпост"
+      },
+      {
+        "id": "esc_smart_terrain_3_7",
+        "label": "Костёр в лесу"
+      },
+      {
+        "id": "esc_smart_terrain_5_2",
+        "label": "Дальний блокпост"
+      },
+      {
+        "id": "esc_smart_terrain_5_4",
+        "label": "Костёр у дороги"
+      },
+      {
+        "id": "esc_smart_terrain_5_7",
+        "label": "Старая ферма"
+      },
+      {
+        "id": "esc_smart_terrain_5_9",
+        "label": "Элеватор"
+      },
+      {
+        "id": "esc_smart_terrain_6_8",
+        "label": "Блокпост под мостом"
+      },
+      {
+        "id": "esc_smart_terrain_7_11",
+        "label": "АТП"
+      },
+      {
+        "id": "north_blockpost",
+        "label": "Северный блокпост"
+      }
+    ],
+    "npcs": [
+      {
+        "id": "esc_2_12_stalker_wolf",
+        "label": "Волк"
+      },
+      {
+        "id": "esc_3_16_military_trader",
+        "label": "Майор Журов"
+      }
+    ],
+    "squads": [
+      {
+        "id": "army_sim_squad_advanced",
+        "label": "army_sim_squad_advanced (army, advanced)"
+      },
+      {
+        "id": "bandit_sim_squad_advanced",
+        "label": "bandit_sim_squad_advanced (bandit, advanced)"
+      },
+      {
+        "id": "custom_ch1_bandits_dead",
+        "label": "[Custom] custom_ch1_bandits_dead"
+      },
+      {
+        "id": "custom_ch2_scouts_dead",
+        "label": "[Custom] custom_ch2_scouts_dead"
+      },
+      {
+        "id": "custom_ch2_sub_radio_dead",
+        "label": "[Custom] custom_ch2_sub_radio_dead"
+      },
+      {
+        "id": "custom_ch2_sub_tracks_dead",
+        "label": "[Custom] custom_ch2_sub_tracks_dead"
+      },
+      {
+        "id": "custom_ch3_courier_dead",
+        "label": "[Custom] custom_ch3_courier_dead"
+      },
+      {
+        "id": "custom_ch4a_blockpost_dead",
+        "label": "[Custom] custom_ch4a_blockpost_dead"
+      },
+      {
+        "id": "custom_ch4a_sub_ammo_dead",
+        "label": "[Custom] custom_ch4a_sub_ammo_dead"
+      },
+      {
+        "id": "custom_ch4a_sub_cache_dead",
+        "label": "[Custom] custom_ch4a_sub_cache_dead"
+      },
+      {
+        "id": "custom_ch4b_patrol_dead",
+        "label": "[Custom] custom_ch4b_patrol_dead"
+      },
+      {
+        "id": "custom_ch4b_sub_guide_dead",
+        "label": "[Custom] custom_ch4b_sub_guide_dead"
+      },
+      {
+        "id": "custom_ch5_guard_dead",
+        "label": "[Custom] custom_ch5_guard_dead"
+      },
+      {
+        "id": "custom_ch6_comm_dead",
+        "label": "[Custom] custom_ch6_comm_dead"
+      },
+      {
+        "id": "custom_ch6_sub_generator_dead",
+        "label": "[Custom] custom_ch6_sub_generator_dead"
+      },
+      {
+        "id": "custom_ch6_sub_medkit_dead",
+        "label": "[Custom] custom_ch6_sub_medkit_dead"
+      },
+      {
+        "id": "custom_ch7_guard_dead",
+        "label": "[Custom] custom_ch7_guard_dead"
+      },
+      {
+        "id": "custom_ch8_commander_dead",
+        "label": "[Custom] custom_ch8_commander_dead"
+      }
+    ],
+    "items": [
+      {
+        "id": "ammo_5.45x39_ap",
+        "label": "Патроны 5,45x39 мм БП"
+      },
+      {
+        "id": "ammo_5.45x39_fmj",
+        "label": "Патроны 5,45x39 мм ПС"
+      },
+      {
+        "id": "ammo_7.62x39_fmj",
+        "label": "Патроны 7,62x39 мм FMJ"
+      },
+      {
+        "id": "bandage",
+        "label": "Бинт"
+      },
+      {
+        "id": "itm_pda_common",
+        "label": "КПК"
+      },
+      {
+        "id": "medkit",
+        "label": "Аптечка первой помощи"
+      },
+      {
+        "id": "medkit_army",
+        "label": "Армейская аптечка"
+      }
+    ]
+  },
+  "info_portions": [
+    "ch1_arrival_taken",
+    "ch1_arrival_done",
+    "ch2_recon_taken",
+    "ch2_recon_done",
+    "ch3_intercept_taken",
+    "ch3_intercept_done",
+    "ch4a_assault_taken",
+    "ch4a_assault_done",
+    "ch4b_stealth_taken",
+    "ch4b_stealth_done",
+    "ch5_hq_taken",
+    "ch5_hq_done",
+    "ch6_breakthrough_taken",
+    "ch6_breakthrough_done",
+    "ch7_lab_taken",
+    "ch7_lab_done",
+    "ch8_final_taken",
+    "ch8_final_done",
+    "ch2_sub_radio_taken",
+    "ch2_sub_radio_done",
+    "ch2_sub_tracks_taken",
+    "ch2_sub_tracks_done",
+    "ch4a_sub_ammo_taken",
+    "ch4a_sub_ammo_done",
+    "ch4a_sub_cache_taken",
+    "ch4a_sub_cache_done",
+    "ch4b_sub_guide_taken",
+    "ch4b_sub_guide_done",
+    "ch6_sub_generator_taken",
+    "ch6_sub_generator_done",
+    "ch6_sub_medkit_taken",
+    "ch6_sub_medkit_done",
+    "ch1_arrival_report_done",
+    "ch2_recon_report_done",
+    "ch3_intercept_report_done",
+    "ch4a_assault_report_done",
+    "ch4b_stealth_report_done",
+    "ch5_hq_report_done",
+    "ch6_breakthrough_report_done",
+    "ch7_lab_report_done",
+    "ch8_final_report_done",
+    "ch2_sub_radio_report_done",
+    "ch2_sub_tracks_report_done",
+    "ch4a_sub_ammo_report_done",
+    "ch4a_sub_cache_report_done",
+    "ch4b_sub_guide_report_done",
+    "ch6_sub_generator_report_done",
+    "ch6_sub_medkit_report_done",
+    "major_pda_taken",
+    "major_pda_done",
+    "major_supply_done"
+  ],
+  "custom_npcs": [],
+  "custom_squads": [
+    {
+      "id": "custom_ch1_bandits_dead",
+      "faction": "bandit",
+      "template_squad_id": "bandit_sim_squad_advanced",
+      "target_smart": "esc_smart_terrain_3_16",
+      "death_infos": [
+        "ch1_bandits_dead"
+      ]
+    },
+    {
+      "id": "custom_ch2_scouts_dead",
+      "faction": "bandit",
+      "template_squad_id": "bandit_sim_squad_advanced",
+      "target_smart": "esc_smart_terrain_2_12",
+      "death_infos": [
+        "ch2_scouts_dead"
+      ]
+    },
+    {
+      "id": "custom_ch3_courier_dead",
+      "faction": "army",
+      "template_squad_id": "army_sim_squad_advanced",
+      "target_smart": "esc_smart_terrain_3_7",
+      "death_infos": [
+        "ch3_courier_dead"
+      ]
+    },
+    {
+      "id": "custom_ch4a_blockpost_dead",
+      "faction": "army",
+      "template_squad_id": "army_sim_squad_advanced",
+      "target_smart": "north_blockpost",
+      "death_infos": [
+        "ch4a_blockpost_dead"
+      ]
+    },
+    {
+      "id": "custom_ch4b_patrol_dead",
+      "faction": "bandit",
+      "template_squad_id": "bandit_sim_squad_advanced",
+      "target_smart": "esc_smart_terrain_6_8",
+      "death_infos": [
+        "ch4b_patrol_dead"
+      ]
+    },
+    {
+      "id": "custom_ch5_guard_dead",
+      "faction": "army",
+      "template_squad_id": "army_sim_squad_advanced",
+      "target_smart": "esc_smart_terrain_5_7",
+      "death_infos": [
+        "ch5_guard_dead"
+      ]
+    },
+    {
+      "id": "custom_ch6_comm_dead",
+      "faction": "bandit",
+      "template_squad_id": "bandit_sim_squad_advanced",
+      "target_smart": "esc_smart_terrain_7_11",
+      "death_infos": [
+        "ch6_comm_dead"
+      ]
+    },
+    {
+      "id": "custom_ch7_guard_dead",
+      "faction": "army",
+      "template_squad_id": "army_sim_squad_advanced",
+      "target_smart": "esc_smart_terrain_5_9",
+      "death_infos": [
+        "ch7_guard_dead"
+      ]
+    },
+    {
+      "id": "custom_ch8_commander_dead",
+      "faction": "army",
+      "template_squad_id": "army_sim_squad_advanced",
+      "target_smart": "esc_smart_terrain_5_2",
+      "death_infos": [
+        "ch8_commander_dead"
+      ]
+    },
+    {
+      "id": "custom_ch2_sub_radio_dead",
+      "faction": "bandit",
+      "template_squad_id": "bandit_sim_squad_advanced",
+      "target_smart": "esc_smart_terrain_5_4",
+      "death_infos": [
+        "ch2_sub_radio_dead"
+      ]
+    },
+    {
+      "id": "custom_ch2_sub_tracks_dead",
+      "faction": "bandit",
+      "template_squad_id": "bandit_sim_squad_advanced",
+      "target_smart": "esc_smart_terrain_5_4",
+      "death_infos": [
+        "ch2_sub_tracks_dead"
+      ]
+    },
+    {
+      "id": "custom_ch4a_sub_ammo_dead",
+      "faction": "bandit",
+      "template_squad_id": "bandit_sim_squad_advanced",
+      "target_smart": "esc_smart_terrain_5_4",
+      "death_infos": [
+        "ch4a_sub_ammo_dead"
+      ]
+    },
+    {
+      "id": "custom_ch4a_sub_cache_dead",
+      "faction": "bandit",
+      "template_squad_id": "bandit_sim_squad_advanced",
+      "target_smart": "esc_smart_terrain_5_4",
+      "death_infos": [
+        "ch4a_sub_cache_dead"
+      ]
+    },
+    {
+      "id": "custom_ch4b_sub_guide_dead",
+      "faction": "bandit",
+      "template_squad_id": "bandit_sim_squad_advanced",
+      "target_smart": "esc_smart_terrain_5_4",
+      "death_infos": [
+        "ch4b_sub_guide_dead"
+      ]
+    },
+    {
+      "id": "custom_ch6_sub_generator_dead",
+      "faction": "bandit",
+      "template_squad_id": "bandit_sim_squad_advanced",
+      "target_smart": "esc_smart_terrain_5_4",
+      "death_infos": [
+        "ch6_sub_generator_dead"
+      ]
+    },
+    {
+      "id": "custom_ch6_sub_medkit_dead",
+      "faction": "bandit",
+      "template_squad_id": "bandit_sim_squad_advanced",
+      "target_smart": "esc_smart_terrain_5_4",
+      "death_infos": [
+        "ch6_sub_medkit_dead"
+      ]
+    }
+  ],
+  "vanilla_root": "",
+  "active_quest_index": 0,
+  "active_step_index": 2,
+  "quests": [
+    {
+      "id": "ch1_arrival",
+      "title_ru": "Глава 1: Прибытие",
+      "title_en": "",
+      "descr_ru": "Прибыть на Кордон, представиться майору Журову и зачистить бандитов у южного блокпоста.",
+      "descr_en": "",
+      "giver_npc": "esc_3_16_military_trader",
+      "reward_money": 2500,
+      "reward_item": "",
+      "reward_item_count": 1,
+      "is_storyline": true,
+      "requires_warfare": false,
+      "take_dialog": {
+        "id": "ch1_arrival_take",
+        "npc_id": "esc_3_16_military_trader",
+        "preconditions": [
+          {
+            "type": "dont_has_info",
+            "info": "ch1_arrival_taken"
+          },
+          {
+            "type": "dont_has_info",
+            "info": "ch1_arrival_done"
+          }
+        ],
+        "phrases": [
+          {
+            "id": "p0",
+            "speaker": "actor",
+            "text_ru": "Товарищ майор, прибыл в ваше распоряжение. Какие будут указания?",
+            "text_en": "",
+            "conditions": [
+              {
+                "type": "dont_has_info",
+                "info": "ch1_arrival_taken"
+              },
+              {
+                "type": "dont_has_info",
+                "info": "ch1_arrival_done"
+              }
+            ],
+            "actions": [],
+            "children": [
+              {
+                "id": "p1",
+                "speaker": "npc",
+                "text_ru": "Наконец-то подмога. Бандиты обнаглели: жмут сталкеров у южного блокпоста. Наведи порядок.",
+                "text_en": "",
+                "conditions": [],
+                "actions": [],
+                "children": [
+                  {
+                    "id": "p2",
+                    "speaker": "actor",
+                    "text_ru": "Принял. Выдвигаюсь к блокпосту.",
+                    "text_en": "",
+                    "conditions": [],
+                    "actions": [
+                      {
+                        "type": "give_task",
+                        "task_id": "ch1_arrival"
+                      },
+                      {
+                        "type": "give_info",
+                        "info": "ch1_arrival_taken"
+                      }
+                    ],
+                    "children": []
+                  },
+                  {
+                    "id": "p3",
+                    "speaker": "actor",
+                    "text_ru": "Пока не готов. Позже.",
+                    "text_en": "",
+                    "conditions": [],
+                    "actions": [],
+                    "children": []
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "mode": "repeatable",
+        "max_completions": 0,
+        "task_title_ru": "",
+        "task_descr_ru": "",
+        "task_target_alias": ""
+      },
+      "stages": [
+        {
+          "id": "s1",
+          "title_ru": "Зачистить южный блокпост",
+          "title_en": "",
+          "descr_ru": "Уничтожить бандитский отряд у южного блокпоста Кордона.",
+          "descr_en": "",
+          "target_alias": "esc_smart_terrain_3_16",
+          "target_squad_id": "",
+          "start_actions": [
+            {
+              "type": "spawn_squad",
+              "squad_alias": "custom_ch1_bandits_dead",
+              "smart_alias": "esc_smart_terrain_3_16",
+              "mode": "story"
+            }
+          ],
+          "dialogs": [],
+          "transition_conditions": [
+            {
+              "type": "has_info",
+              "info": "ch1_bandits_dead"
+            }
+          ],
+          "fail_conditions": [],
+          "descr_variants": [],
+          "target_variants": [],
+          "warfare_capture": null,
+          "msg_complete_ru": "",
+          "msg_complete_en": ""
+        },
+        {
+          "id": "s_return",
+          "title_ru": "Вернуться к майору Журову с докладом",
+          "title_en": "Report back to esc_3_16_military_trader",
+          "descr_ru": "Вернуться к майору Журову (esc_smart_terrain_3_16) и доложить о выполнении задания.",
+          "descr_en": "Вернуться к майору Журову (esc_smart_terrain_3_16) и доложить о выполнении задания.",
+          "target_alias": "esc_3_16_military_trader",
+          "target_squad_id": "",
+          "start_actions": [],
+          "dialogs": [
+            {
+              "id": "ch1_arrival_turnin",
+              "npc_id": "esc_3_16_military_trader",
+              "preconditions": [
+                {
+                  "type": "has_info",
+                  "info": "ch1_arrival_taken"
+                },
+                {
+                  "type": "dont_has_info",
+                  "info": "ch1_arrival_done"
+                },
+                {
+                  "type": "has_info",
+                  "info": "ch1_bandits_dead"
+                },
+                {
+                  "type": "dont_has_info",
+                  "info": "ch1_arrival_report_done"
+                }
+              ],
+              "phrases": [
+                {
+                  "id": "p0",
+                  "speaker": "actor",
+                  "text_ru": "Товарищ майор, блокпост зачищен. Докладываю о выполнении.",
+                  "text_en": "",
+                  "conditions": [
+                    {
+                      "type": "has_info",
+                      "info": "ch1_arrival_taken"
+                    },
+                    {
+                      "type": "dont_has_info",
+                      "info": "ch1_arrival_done"
+                    },
+                    {
+                      "type": "has_info",
+                      "info": "ch1_bandits_dead"
+                    },
+                    {
+                      "type": "dont_has_info",
+                      "info": "ch1_arrival_report_done"
+                    }
+                  ],
+                  "actions": [
+                    {
+                      "type": "complete_task",
+                      "task_id": "ch1_arrival"
+                    },
+                    {
+                      "type": "give_money",
+                      "amount": 2500
+                    },
+                    {
+                      "type": "give_item",
+                      "item_alias": "ammo_5.45x39_fmj",
+                      "count": 60
+                    },
+                    {
+                      "type": "start_next_quest",
+                      "target_quest_id": "ch2_recon",
+                      "link_role": "main_next"
+                    },
+                    {
+                      "type": "give_info",
+                      "info": "ch1_arrival_report_done"
+                    }
+                  ],
+                  "children": [
+                    {
+                      "id": "p1",
+                      "speaker": "npc",
+                      "text_ru": "Работа принята. Вот твоя доля и патроны. Дальше — разведка.",
+                      "text_en": "",
+                      "conditions": [],
+                      "actions": [],
+                      "children": []
+                    }
+                  ]
+                }
+              ],
+              "mode": "repeatable",
+              "max_completions": 0,
+              "task_title_ru": "",
+              "task_descr_ru": "",
+              "task_target_alias": ""
+            }
+          ],
+          "transition_conditions": [],
+          "fail_conditions": [],
+          "descr_variants": [],
+          "target_variants": [],
+          "warfare_capture": null,
+          "msg_complete_ru": "",
+          "msg_complete_en": ""
+        }
+      ],
+      "on_init_actions": [],
+      "on_complete_actions": [],
+      "on_fail_actions": [],
+      "taken_info": "ch1_arrival_taken",
+      "complete_info": "ch1_arrival_done",
+      "available_info": "",
+      "done_info": "",
+      "cleanup_infos": [
+        "ch1_arrival_ready"
+      ],
+      "extra_condlists": []
+    },
+    {
+      "id": "ch2_recon",
+      "title_ru": "Глава 2: Разведка",
+      "title_en": "",
+      "descr_ru": "Провести разведку южных подходов и добыть вражеский ПДА.",
+      "descr_en": "",
+      "giver_npc": "esc_3_16_military_trader",
+      "reward_money": 0,
+      "reward_item": "",
+      "reward_item_count": 1,
+      "is_storyline": true,
+      "requires_warfare": false,
+      "take_dialog": {
+        "id": "ch2_recon_take",
+        "npc_id": "esc_3_16_military_trader",
+        "preconditions": [
+          {
+            "type": "has_info",
+            "info": "ch1_arrival_bridge_ready"
+          },
+          {
+            "type": "dont_has_info",
+            "info": "ch2_recon_taken"
+          },
+          {
+            "type": "dont_has_info",
+            "info": "ch2_recon_done"
+          }
+        ],
+        "phrases": [
+          {
+            "id": "p0",
+            "speaker": "actor",
+            "text_ru": "Товарищ майор, готов выдвинуться на разведку.",
+            "text_en": "",
+            "conditions": [
+              {
+                "type": "has_info",
+                "info": "ch1_arrival_bridge_ready"
+              },
+              {
+                "type": "dont_has_info",
+                "info": "ch2_recon_taken"
+              },
+              {
+                "type": "dont_has_info",
+                "info": "ch2_recon_done"
+              }
+            ],
+            "actions": [],
+            "children": [
+              {
+                "id": "p1",
+                "speaker": "npc",
+                "text_ru": "Сначала зачисти наблюдателей, затем найди их ПДА у сталкера Волка.",
+                "text_en": "",
+                "conditions": [],
+                "actions": [],
+                "children": [
+                  {
+                    "id": "p2",
+                    "speaker": "actor",
+                    "text_ru": "Задачу понял. Приступаю.",
+                    "text_en": "",
+                    "conditions": [],
+                    "actions": [
+                      {
+                        "type": "give_task",
+                        "task_id": "ch2_recon"
+                      },
+                      {
+                        "type": "give_info",
+                        "info": "ch2_recon_taken"
+                      }
+                    ],
+                    "children": []
+                  },
+                  {
+                    "id": "p3",
+                    "speaker": "actor",
+                    "text_ru": "Пока не готов. Позже.",
+                    "text_en": "",
+                    "conditions": [],
+                    "actions": [],
+                    "children": []
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "mode": "repeatable",
+        "max_completions": 0,
+        "task_title_ru": "",
+        "task_descr_ru": "",
+        "task_target_alias": ""
+      },
+      "stages": [
+        {
+          "id": "s1",
+          "title_ru": "Ликвидировать наблюдателей",
+          "title_en": "",
+          "descr_ru": "Уничтожить бандитский разведдозор на южном склоне.",
+          "descr_en": "",
+          "target_alias": "esc_smart_terrain_2_12",
+          "target_squad_id": "",
+          "start_actions": [
+            {
+              "type": "spawn_squad",
+              "squad_alias": "custom_ch2_scouts_dead",
+              "smart_alias": "esc_smart_terrain_2_12",
+              "mode": "story"
+            }
+          ],
+          "dialogs": [],
+          "transition_conditions": [
+            {
+              "type": "has_info",
+              "info": "ch2_scouts_dead"
+            }
+          ],
+          "fail_conditions": [],
+          "descr_variants": [],
+          "target_variants": [],
+          "warfare_capture": null,
+          "msg_complete_ru": "",
+          "msg_complete_en": ""
+        },
+        {
+          "id": "s2",
+          "title_ru": "Добыть вражеский ПДА",
+          "title_en": "",
+          "descr_ru": "Забрать ПДА у сталкера Волка после разведки.",
+          "descr_en": "",
+          "target_alias": "esc_2_12_stalker_wolf",
+          "target_squad_id": "",
+          "start_actions": [
+            {
+              "type": "spawn_npc_item",
+              "item_alias": "itm_pda_common",
+              "target_alias": "esc_2_12_stalker_wolf",
+              "count": 1
+            }
+          ],
+          "dialogs": [],
+          "transition_conditions": [
+            {
+              "type": "has_item",
+              "item_alias": "itm_pda_common",
+              "count": 1
+            }
+          ],
+          "fail_conditions": [],
+          "descr_variants": [],
+          "target_variants": [],
+          "warfare_capture": null,
+          "msg_complete_ru": "",
+          "msg_complete_en": ""
+        },
+        {
+          "id": "s_return",
+          "title_ru": "Вернуться к майору Журову с докладом",
+          "title_en": "Report back to esc_3_16_military_trader",
+          "descr_ru": "Вернуться к майору Журову (esc_smart_terrain_3_16) и доложить о выполнении задания.",
+          "descr_en": "Вернуться к майору Журову (esc_smart_terrain_3_16) и доложить о выполнении задания.",
+          "target_alias": "esc_3_16_military_trader",
+          "target_squad_id": "",
+          "start_actions": [],
+          "dialogs": [
+            {
+              "id": "ch2_recon_turnin",
+              "npc_id": "esc_3_16_military_trader",
+              "preconditions": [
+                {
+                  "type": "has_info",
+                  "info": "ch2_recon_taken"
+                },
+                {
+                  "type": "dont_has_info",
+                  "info": "ch2_recon_done"
+                },
+                {
+                  "type": "has_item",
+                  "item_alias": "itm_pda_common",
+                  "count": 1
+                },
+                {
+                  "type": "dont_has_info",
+                  "info": "ch2_recon_report_done"
+                }
+              ],
+              "phrases": [
+                {
+                  "id": "p0",
+                  "speaker": "actor",
+                  "text_ru": "Товарищ майор, ПДА у меня. Сведения подтверждены.",
+                  "text_en": "",
+                  "conditions": [
+                    {
+                      "type": "has_info",
+                      "info": "ch2_recon_taken"
+                    },
+                    {
+                      "type": "dont_has_info",
+                      "info": "ch2_recon_done"
+                    },
+                    {
+                      "type": "has_item",
+                      "item_alias": "itm_pda_common",
+                      "count": 1
+                    },
+                    {
+                      "type": "dont_has_info",
+                      "info": "ch2_recon_report_done"
+                    }
+                  ],
+                  "actions": [
+                    {
+                      "type": "complete_task",
+                      "task_id": "ch2_recon"
+                    },
+                    {
+                      "type": "take_item",
+                      "item_alias": "itm_pda_common",
+                      "count": 1
+                    },
+                    {
+                      "type": "give_money",
+                      "amount": 3000
+                    },
+                    {
+                      "type": "give_item",
+                      "item_alias": "medkit",
+                      "count": 2
+                    },
+                    {
+                      "type": "give_item",
+                      "item_alias": "ammo_5.45x39_fmj",
+                      "count": 60
+                    },
+                    {
+                      "type": "start_next_quest",
+                      "target_quest_id": "ch3_intercept",
+                      "link_role": "main_next"
+                    },
+                    {
+                      "type": "start_next_quest",
+                      "target_quest_id": "ch2_sub_radio",
+                      "link_role": "subquest"
+                    },
+                    {
+                      "type": "start_next_quest",
+                      "target_quest_id": "ch2_sub_tracks",
+                      "link_role": "subquest"
+                    },
+                    {
+                      "type": "give_info",
+                      "info": "ch2_recon_report_done"
+                    }
+                  ],
+                  "children": [
+                    {
+                      "id": "p1",
+                      "speaker": "npc",
+                      "text_ru": "Отлично. Перехват назначен. Держи аптечки и патроны.",
+                      "text_en": "",
+                      "conditions": [],
+                      "actions": [],
+                      "children": []
+                    }
+                  ]
+                }
+              ],
+              "mode": "repeatable",
+              "max_completions": 0,
+              "task_title_ru": "",
+              "task_descr_ru": "",
+              "task_target_alias": ""
+            }
+          ],
+          "transition_conditions": [],
+          "fail_conditions": [],
+          "descr_variants": [],
+          "target_variants": [],
+          "warfare_capture": null,
+          "msg_complete_ru": "",
+          "msg_complete_en": ""
+        }
+      ],
+      "on_init_actions": [],
+      "on_complete_actions": [],
+      "on_fail_actions": [],
+      "taken_info": "ch2_recon_taken",
+      "complete_info": "ch2_recon_done",
+      "available_info": "",
+      "done_info": "",
+      "cleanup_infos": [
+        "ch2_recon_ready"
+      ],
+      "extra_condlists": []
+    },
+    {
+      "id": "ch3_intercept",
+      "title_ru": "Глава 3: Перехват",
+      "title_en": "",
+      "descr_ru": "Перехватить курьера группировки и захватить шифрограмму.",
+      "descr_en": "",
+      "giver_npc": "esc_3_16_military_trader",
+      "reward_money": 3500,
+      "reward_item": "",
+      "reward_item_count": 1,
+      "is_storyline": true,
+      "requires_warfare": false,
+      "take_dialog": {
+        "id": "ch3_intercept_take",
+        "npc_id": "esc_3_16_military_trader",
+        "preconditions": [
+          {
+            "type": "has_info",
+            "info": "ch2_recon_bridge_ready"
+          },
+          {
+            "type": "dont_has_info",
+            "info": "ch3_intercept_taken"
+          },
+          {
+            "type": "dont_has_info",
+            "info": "ch3_intercept_done"
+          }
+        ],
+        "phrases": [
+          {
+            "id": "p0",
+            "speaker": "actor",
+            "text_ru": "Товарищ майор, разведка завершена. Какие указания?",
+            "text_en": "",
+            "conditions": [
+              {
+                "type": "has_info",
+                "info": "ch2_recon_bridge_ready"
+              },
+              {
+                "type": "dont_has_info",
+                "info": "ch3_intercept_taken"
+              },
+              {
+                "type": "dont_has_info",
+                "info": "ch3_intercept_done"
+              }
+            ],
+            "actions": [],
+            "children": [
+              {
+                "id": "p1",
+                "speaker": "npc",
+                "text_ru": "Курьер пойдёт через овраг. Перехвати его и забери шифрограмму.",
+                "text_en": "",
+                "conditions": [],
+                "actions": [],
+                "children": [
+                  {
+                    "id": "p2",
+                    "speaker": "actor",
+                    "text_ru": "Так точно. Выдвигаюсь на перехват.",
+                    "text_en": "",
+                    "conditions": [],
+                    "actions": [
+                      {
+                        "type": "give_task",
+                        "task_id": "ch3_intercept"
+                      },
+                      {
+                        "type": "give_info",
+                        "info": "ch3_intercept_taken"
+                      }
+                    ],
+                    "children": []
+                  },
+                  {
+                    "id": "p3",
+                    "speaker": "actor",
+                    "text_ru": "Пока не готов. Позже.",
+                    "text_en": "",
+                    "conditions": [],
+                    "actions": [],
+                    "children": []
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "mode": "repeatable",
+        "max_completions": 0,
+        "task_title_ru": "",
+        "task_descr_ru": "",
+        "task_target_alias": ""
+      },
+      "stages": [
+        {
+          "id": "s1",
+          "title_ru": "Перехватить курьера",
+          "title_en": "",
+          "descr_ru": "Уничтожить отряд курьера и забрать шифрограмму.",
+          "descr_en": "",
+          "target_alias": "esc_smart_terrain_3_7",
+          "target_squad_id": "",
+          "start_actions": [
+            {
+              "type": "spawn_squad",
+              "squad_alias": "custom_ch3_courier_dead",
+              "smart_alias": "esc_smart_terrain_3_7",
+              "mode": "story"
+            }
+          ],
+          "dialogs": [],
+          "transition_conditions": [
+            {
+              "type": "has_info",
+              "info": "ch3_courier_dead"
+            }
+          ],
+          "fail_conditions": [],
+          "descr_variants": [],
+          "target_variants": [],
+          "warfare_capture": null,
+          "msg_complete_ru": "",
+          "msg_complete_en": ""
+        },
+        {
+          "id": "s_return",
+          "title_ru": "Вернуться к майору Журову с докладом",
+          "title_en": "Report back to esc_3_16_military_trader",
+          "descr_ru": "Вернуться к майору Журову (esc_smart_terrain_3_16) и доложить о выполнении задания.",
+          "descr_en": "Вернуться к майору Журову (esc_smart_terrain_3_16) и доложить о выполнении задания.",
+          "target_alias": "esc_3_16_military_trader",
+          "target_squad_id": "",
+          "start_actions": [],
+          "dialogs": [
+            {
+              "id": "ch3_intercept_turnin",
+              "npc_id": "esc_3_16_military_trader",
+              "preconditions": [
+                {
+                  "type": "has_info",
+                  "info": "ch3_intercept_taken"
+                },
+                {
+                  "type": "dont_has_info",
+                  "info": "ch3_intercept_done"
+                },
+                {
+                  "type": "has_info",
+                  "info": "ch3_courier_dead"
+                },
+                {
+                  "type": "dont_has_info",
+                  "info": "ch3_intercept_report_done"
+                }
+              ],
+              "phrases": [
+                {
+                  "id": "p0",
+                  "speaker": "actor",
+                  "text_ru": "Товарищ майор, курьер ликвидирован. Шифрограмма у меня.",
+                  "text_en": "",
+                  "conditions": [
+                    {
+                      "type": "has_info",
+                      "info": "ch3_intercept_taken"
+                    },
+                    {
+                      "type": "dont_has_info",
+                      "info": "ch3_intercept_done"
+                    },
+                    {
+                      "type": "has_info",
+                      "info": "ch3_courier_dead"
+                    },
+                    {
+                      "type": "dont_has_info",
+                      "info": "ch3_intercept_report_done"
+                    }
+                  ],
+                  "actions": [
+                    {
+                      "type": "complete_task",
+                      "task_id": "ch3_intercept"
+                    },
+                    {
+                      "type": "give_money",
+                      "amount": 3500
+                    },
+                    {
+                      "type": "give_item",
+                      "item_alias": "bandage",
+                      "count": 4
+                    },
+                    {
+                      "type": "start_next_quest",
+                      "target_quest_id": "ch4a_assault",
+                      "link_role": "main_next"
+                    },
+                    {
+                      "type": "start_next_quest",
+                      "target_quest_id": "ch4b_stealth",
+                      "link_role": "main_next"
+                    },
+                    {
+                      "type": "give_info",
+                      "info": "ch3_intercept_report_done"
+                    }
+                  ],
+                  "children": [
+                    {
+                      "id": "p1",
+                      "speaker": "npc",
+                      "text_ru": "Значит, у нас два пути: штурм блокпоста или скрытный обход. Выбирай.",
+                      "text_en": "",
+                      "conditions": [],
+                      "actions": [],
+                      "children": []
+                    }
+                  ]
+                }
+              ],
+              "mode": "repeatable",
+              "max_completions": 0,
+              "task_title_ru": "",
+              "task_descr_ru": "",
+              "task_target_alias": ""
+            }
+          ],
+          "transition_conditions": [],
+          "fail_conditions": [],
+          "descr_variants": [],
+          "target_variants": [],
+          "warfare_capture": null,
+          "msg_complete_ru": "",
+          "msg_complete_en": ""
+        }
+      ],
+      "on_init_actions": [],
+      "on_complete_actions": [],
+      "on_fail_actions": [],
+      "taken_info": "ch3_intercept_taken",
+      "complete_info": "ch3_intercept_done",
+      "available_info": "",
+      "done_info": "",
+      "cleanup_infos": [
+        "ch3_intercept_ready"
+      ],
+      "extra_condlists": []
+    },
+    {
+      "id": "ch4a_assault",
+      "title_ru": "Глава 4А: Штурм блокпоста",
+      "title_en": "",
+      "descr_ru": "Взять блокпост прямым штурмом вместе с отрядом сталкеров.",
+      "descr_en": "",
+      "giver_npc": "esc_3_16_military_trader",
+      "reward_money": 5000,
+      "reward_item": "",
+      "reward_item_count": 1,
+      "is_storyline": true,
+      "requires_warfare": false,
+      "take_dialog": {
+        "id": "ch4a_assault_take",
+        "npc_id": "esc_3_16_military_trader",
+        "preconditions": [
+          {
+            "type": "has_info",
+            "info": "ch3_intercept_bridge_ready"
+          },
+          {
+            "type": "dont_has_info",
+            "info": "ch4a_assault_taken"
+          },
+          {
+            "type": "dont_has_info",
+            "info": "ch4a_assault_done"
+          },
+          {
+            "type": "dont_has_info",
+            "info": "ch4b_stealth_taken"
+          },
+          {
+            "type": "dont_has_info",
+            "info": "ch4b_stealth_done"
+          }
+        ],
+        "phrases": [
+          {
+            "id": "p0",
+            "speaker": "actor",
+            "text_ru": "Товарищ майор, выбираю штурм блокпоста.",
+            "text_en": "",
+            "conditions": [
+              {
+                "type": "has_info",
+                "info": "ch3_intercept_bridge_ready"
+              },
+              {
+                "type": "dont_has_info",
+                "info": "ch4a_assault_taken"
+              },
+              {
+                "type": "dont_has_info",
+                "info": "ch4a_assault_done"
+              },
+              {
+                "type": "dont_has_info",
+                "info": "ch4b_stealth_taken"
+              },
+              {
+                "type": "dont_has_info",
+                "info": "ch4b_stealth_done"
+              }
+            ],
+            "actions": [],
+            "children": [
+              {
+                "id": "p1",
+                "speaker": "npc",
+                "text_ru": "Держи аптечки. Ударь по блокпосту и выбей бандитов.",
+                "text_en": "",
+                "conditions": [],
+                "actions": [],
+                "children": [
+                  {
+                    "id": "p2",
+                    "speaker": "actor",
+                    "text_ru": "Принял. Иду на штурм.",
+                    "text_en": "",
+                    "conditions": [],
+                    "actions": [
+                      {
+                        "type": "give_task",
+                        "task_id": "ch4a_assault"
+                      },
+                      {
+                        "type": "give_info",
+                        "info": "ch4a_assault_taken"
+                      }
+                    ],
+                    "children": []
+                  },
+                  {
+                    "id": "p3",
+                    "speaker": "actor",
+                    "text_ru": "Пока не готов. Позже.",
+                    "text_en": "",
+                    "conditions": [],
+                    "actions": [],
+                    "children": []
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "mode": "repeatable",
+        "max_completions": 0,
+        "task_title_ru": "",
+        "task_descr_ru": "",
+        "task_target_alias": ""
+      },
+      "stages": [
+        {
+          "id": "s1",
+          "title_ru": "Взять блокпост штурмом",
+          "title_en": "",
+          "descr_ru": "Уничтожить гарнизон блокпоста и удержать позицию.",
+          "descr_en": "",
+          "target_alias": "north_blockpost",
+          "target_squad_id": "",
+          "start_actions": [
+            {
+              "type": "spawn_squad",
+              "squad_alias": "custom_ch4a_blockpost_dead",
+              "smart_alias": "north_blockpost",
+              "mode": "story"
+            }
+          ],
+          "dialogs": [],
+          "transition_conditions": [
+            {
+              "type": "has_info",
+              "info": "ch4a_blockpost_dead"
+            }
+          ],
+          "fail_conditions": [],
+          "descr_variants": [],
+          "target_variants": [],
+          "warfare_capture": null,
+          "msg_complete_ru": "",
+          "msg_complete_en": ""
+        },
+        {
+          "id": "s_return",
+          "title_ru": "Вернуться к майору Журову с докладом",
+          "title_en": "Report back to esc_3_16_military_trader",
+          "descr_ru": "Вернуться к майору Журову (esc_smart_terrain_3_16) и доложить о выполнении задания.",
+          "descr_en": "Вернуться к майору Журову (esc_smart_terrain_3_16) и доложить о выполнении задания.",
+          "target_alias": "esc_3_16_military_trader",
+          "target_squad_id": "",
+          "start_actions": [],
+          "dialogs": [
+            {
+              "id": "ch4a_assault_turnin",
+              "npc_id": "esc_3_16_military_trader",
+              "preconditions": [
+                {
+                  "type": "has_info",
+                  "info": "ch4a_assault_taken"
+                },
+                {
+                  "type": "dont_has_info",
+                  "info": "ch4a_assault_done"
+                },
+                {
+                  "type": "has_info",
+                  "info": "ch4a_blockpost_dead"
+                },
+                {
+                  "type": "dont_has_info",
+                  "info": "ch4a_assault_report_done"
+                }
+              ],
+              "phrases": [
+                {
+                  "id": "p0",
+                  "speaker": "actor",
+                  "text_ru": "Товарищ майор, блокпост взят. Потери минимальны.",
+                  "text_en": "",
+                  "conditions": [
+                    {
+                      "type": "has_info",
+                      "info": "ch4a_assault_taken"
+                    },
+                    {
+                      "type": "dont_has_info",
+                      "info": "ch4a_assault_done"
+                    },
+                    {
+                      "type": "has_info",
+                      "info": "ch4a_blockpost_dead"
+                    },
+                    {
+                      "type": "dont_has_info",
+                      "info": "ch4a_assault_report_done"
+                    }
+                  ],
+                  "actions": [
+                    {
+                      "type": "complete_task",
+                      "task_id": "ch4a_assault"
+                    },
+                    {
+                      "type": "give_money",
+                      "amount": 5000
+                    },
+                    {
+                      "type": "give_item",
+                      "item_alias": "medkit",
+                      "count": 3
+                    },
+                    {
+                      "type": "give_item",
+                      "item_alias": "ammo_5.45x39_fmj",
+                      "count": 90
+                    },
+                    {
+                      "type": "start_next_quest",
+                      "target_quest_id": "ch5_hq",
+                      "link_role": "main_next"
+                    },
+                    {
+                      "type": "give_info",
+                      "info": "ch4b_stealth_bridge_ready"
+                    },
+                    {
+                      "type": "start_next_quest",
+                      "target_quest_id": "ch4a_sub_ammo",
+                      "link_role": "subquest"
+                    },
+                    {
+                      "type": "give_info",
+                      "info": "ch4a_assault_report_done"
+                    }
+                  ],
+                  "children": [
+                    {
+                      "id": "p1",
+                      "speaker": "npc",
+                      "text_ru": "Молодец. Теперь путь к штабу открыт. Забирай награду.",
+                      "text_en": "",
+                      "conditions": [],
+                      "actions": [],
+                      "children": []
+                    }
+                  ]
+                }
+              ],
+              "mode": "repeatable",
+              "max_completions": 0,
+              "task_title_ru": "",
+              "task_descr_ru": "",
+              "task_target_alias": ""
+            }
+          ],
+          "transition_conditions": [],
+          "fail_conditions": [],
+          "descr_variants": [],
+          "target_variants": [],
+          "warfare_capture": null,
+          "msg_complete_ru": "",
+          "msg_complete_en": ""
+        }
+      ],
+      "on_init_actions": [],
+      "on_complete_actions": [],
+      "on_fail_actions": [],
+      "taken_info": "ch4a_assault_taken",
+      "complete_info": "ch4a_assault_done",
+      "available_info": "",
+      "done_info": "",
+      "cleanup_infos": [
+        "ch4a_assault_ready"
+      ],
+      "extra_condlists": []
+    },
+    {
+      "id": "ch4b_stealth",
+      "title_ru": "Глава 4Б: Скрытный обход",
+      "title_en": "",
+      "descr_ru": "Обойти блокпост по болотам и выйти в тыл гарнизона.",
+      "descr_en": "",
+      "giver_npc": "esc_3_16_military_trader",
+      "reward_money": 4500,
+      "reward_item": "",
+      "reward_item_count": 1,
+      "is_storyline": true,
+      "requires_warfare": false,
+      "take_dialog": {
+        "id": "ch4b_stealth_take",
+        "npc_id": "esc_3_16_military_trader",
+        "preconditions": [
+          {
+            "type": "has_info",
+            "info": "ch3_intercept_bridge_ready"
+          },
+          {
+            "type": "dont_has_info",
+            "info": "ch4b_stealth_taken"
+          },
+          {
+            "type": "dont_has_info",
+            "info": "ch4b_stealth_done"
+          },
+          {
+            "type": "dont_has_info",
+            "info": "ch4a_assault_taken"
+          },
+          {
+            "type": "dont_has_info",
+            "info": "ch4a_assault_done"
+          }
+        ],
+        "phrases": [
+          {
+            "id": "p0",
+            "speaker": "actor",
+            "text_ru": "Товарищ майор, выбираю скрытный обход.",
+            "text_en": "",
+            "conditions": [
+              {
+                "type": "has_info",
+                "info": "ch3_intercept_bridge_ready"
+              },
+              {
+                "type": "dont_has_info",
+                "info": "ch4b_stealth_taken"
+              },
+              {
+                "type": "dont_has_info",
+                "info": "ch4b_stealth_done"
+              },
+              {
+                "type": "dont_has_info",
+                "info": "ch4a_assault_taken"
+              },
+              {
+                "type": "dont_has_info",
+                "info": "ch4a_assault_done"
+              }
+            ],
+            "actions": [],
+            "children": [
+              {
+                "id": "p1",
+                "speaker": "npc",
+                "text_ru": "Возьми бинты и маскировку. Обойди блокпост по болотам.",
+                "text_en": "",
+                "conditions": [],
+                "actions": [],
+                "children": [
+                  {
+                    "id": "p2",
+                    "speaker": "actor",
+                    "text_ru": "Принял. Работаю тихо.",
+                    "text_en": "",
+                    "conditions": [],
+                    "actions": [
+                      {
+                        "type": "give_task",
+                        "task_id": "ch4b_stealth"
+                      },
+                      {
+                        "type": "give_info",
+                        "info": "ch4b_stealth_taken"
+                      }
+                    ],
+                    "children": []
+                  },
+                  {
+                    "id": "p3",
+                    "speaker": "actor",
+                    "text_ru": "Пока не готов. Позже.",
+                    "text_en": "",
+                    "conditions": [],
+                    "actions": [],
+                    "children": []
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "mode": "repeatable",
+        "max_completions": 0,
+        "task_title_ru": "",
+        "task_descr_ru": "",
+        "task_target_alias": ""
+      },
+      "stages": [
+        {
+          "id": "s1",
+          "title_ru": "Обойти блокпост",
+          "title_en": "",
+          "descr_ru": "Уничтожить тыловой патруль и проникнуть на блокпост.",
+          "descr_en": "",
+          "target_alias": "esc_smart_terrain_6_8",
+          "target_squad_id": "",
+          "start_actions": [
+            {
+              "type": "spawn_squad",
+              "squad_alias": "custom_ch4b_patrol_dead",
+              "smart_alias": "esc_smart_terrain_6_8",
+              "mode": "story"
+            }
+          ],
+          "dialogs": [],
+          "transition_conditions": [
+            {
+              "type": "has_info",
+              "info": "ch4b_patrol_dead"
+            }
+          ],
+          "fail_conditions": [],
+          "descr_variants": [],
+          "target_variants": [],
+          "warfare_capture": null,
+          "msg_complete_ru": "",
+          "msg_complete_en": ""
+        },
+        {
+          "id": "s_return",
+          "title_ru": "Вернуться к майору Журову с докладом",
+          "title_en": "Report back to esc_3_16_military_trader",
+          "descr_ru": "Вернуться к майору Журову (esc_smart_terrain_3_16) и доложить о выполнении задания.",
+          "descr_en": "Вернуться к майору Журову (esc_smart_terrain_3_16) и доложить о выполнении задания.",
+          "target_alias": "esc_3_16_military_trader",
+          "target_squad_id": "",
+          "start_actions": [],
+          "dialogs": [
+            {
+              "id": "ch4b_stealth_turnin",
+              "npc_id": "esc_3_16_military_trader",
+              "preconditions": [
+                {
+                  "type": "has_info",
+                  "info": "ch4b_stealth_taken"
+                },
+                {
+                  "type": "dont_has_info",
+                  "info": "ch4b_stealth_done"
+                },
+                {
+                  "type": "has_info",
+                  "info": "ch4b_patrol_dead"
+                },
+                {
+                  "type": "dont_has_info",
+                  "info": "ch4b_stealth_report_done"
+                }
+              ],
+              "phrases": [
+                {
+                  "id": "p0",
+                  "speaker": "actor",
+                  "text_ru": "Товарищ майор, блокпост обойдён. Тыловой патруль снят.",
+                  "text_en": "",
+                  "conditions": [
+                    {
+                      "type": "has_info",
+                      "info": "ch4b_stealth_taken"
+                    },
+                    {
+                      "type": "dont_has_info",
+                      "info": "ch4b_stealth_done"
+                    },
+                    {
+                      "type": "has_info",
+                      "info": "ch4b_patrol_dead"
+                    },
+                    {
+                      "type": "dont_has_info",
+                      "info": "ch4b_stealth_report_done"
+                    }
+                  ],
+                  "actions": [
+                    {
+                      "type": "complete_task",
+                      "task_id": "ch4b_stealth"
+                    },
+                    {
+                      "type": "give_money",
+                      "amount": 4500
+                    },
+                    {
+                      "type": "give_item",
+                      "item_alias": "bandage",
+                      "count": 6
+                    },
+                    {
+                      "type": "give_item",
+                      "item_alias": "itm_pda_common",
+                      "count": 1
+                    },
+                    {
+                      "type": "start_next_quest",
+                      "target_quest_id": "ch5_hq",
+                      "link_role": "main_next"
+                    },
+                    {
+                      "type": "give_info",
+                      "info": "ch4a_assault_bridge_ready"
+                    },
+                    {
+                      "type": "start_next_quest",
+                      "target_quest_id": "ch4b_sub_guide",
+                      "link_role": "subquest"
+                    },
+                    {
+                      "type": "give_info",
+                      "info": "ch4b_stealth_report_done"
+                    }
+                  ],
+                  "children": [
+                    {
+                      "id": "p1",
+                      "speaker": "npc",
+                      "text_ru": "Чистая работа. Путь к штабу открыт. Забирай награду.",
+                      "text_en": "",
+                      "conditions": [],
+                      "actions": [],
+                      "children": []
+                    }
+                  ]
+                }
+              ],
+              "mode": "repeatable",
+              "max_completions": 0,
+              "task_title_ru": "",
+              "task_descr_ru": "",
+              "task_target_alias": ""
+            }
+          ],
+          "transition_conditions": [],
+          "fail_conditions": [],
+          "descr_variants": [],
+          "target_variants": [],
+          "warfare_capture": null,
+          "msg_complete_ru": "",
+          "msg_complete_en": ""
+        }
+      ],
+      "on_init_actions": [],
+      "on_complete_actions": [],
+      "on_fail_actions": [],
+      "taken_info": "ch4b_stealth_taken",
+      "complete_info": "ch4b_stealth_done",
+      "available_info": "",
+      "done_info": "",
+      "cleanup_infos": [
+        "ch4b_stealth_ready"
+      ],
+      "extra_condlists": []
+    },
+    {
+      "id": "ch5_hq",
+      "title_ru": "Глава 5: Штаб группировки",
+      "title_en": "",
+      "descr_ru": "Выйти к штабу группировки и уничтожить охрану периметра.",
+      "descr_en": "",
+      "giver_npc": "esc_3_16_military_trader",
+      "reward_money": 6000,
+      "reward_item": "",
+      "reward_item_count": 1,
+      "is_storyline": true,
+      "requires_warfare": false,
+      "take_dialog": {
+        "id": "ch5_hq_take",
+        "npc_id": "esc_3_16_military_trader",
+        "preconditions": [
+          {
+            "type": "has_info",
+            "info": "ch4a_assault_bridge_ready"
+          },
+          {
+            "type": "has_info",
+            "info": "ch4b_stealth_bridge_ready"
+          },
+          {
+            "type": "dont_has_info",
+            "info": "ch5_hq_taken"
+          },
+          {
+            "type": "dont_has_info",
+            "info": "ch5_hq_done"
+          }
+        ],
+        "phrases": [
+          {
+            "id": "p0",
+            "speaker": "actor",
+            "text_ru": "Товарищ майор, блокпост пройден. Готов к выходу к штабу.",
+            "text_en": "",
+            "conditions": [
+              {
+                "type": "has_info",
+                "info": "ch4a_assault_bridge_ready"
+              },
+              {
+                "type": "has_info",
+                "info": "ch4b_stealth_bridge_ready"
+              },
+              {
+                "type": "dont_has_info",
+                "info": "ch5_hq_taken"
+              },
+              {
+                "type": "dont_has_info",
+                "info": "ch5_hq_done"
+              }
+            ],
+            "actions": [],
+            "children": [
+              {
+                "id": "p1",
+                "speaker": "npc",
+                "text_ru": "Штаб хорошо охраняется. Пробейся внутрь и уничтожь охрану.",
+                "text_en": "",
+                "conditions": [],
+                "actions": [],
+                "children": [
+                  {
+                    "id": "p2",
+                    "speaker": "actor",
+                    "text_ru": "Принял. Выдвигаюсь к штабу.",
+                    "text_en": "",
+                    "conditions": [],
+                    "actions": [
+                      {
+                        "type": "give_task",
+                        "task_id": "ch5_hq"
+                      },
+                      {
+                        "type": "give_info",
+                        "info": "ch5_hq_taken"
+                      }
+                    ],
+                    "children": []
+                  },
+                  {
+                    "id": "p3",
+                    "speaker": "actor",
+                    "text_ru": "Пока не готов. Позже.",
+                    "text_en": "",
+                    "conditions": [],
+                    "actions": [],
+                    "children": []
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "mode": "repeatable",
+        "max_completions": 0,
+        "task_title_ru": "",
+        "task_descr_ru": "",
+        "task_target_alias": ""
+      },
+      "stages": [
+        {
+          "id": "s1",
+          "title_ru": "Пробиться к штабу",
+          "title_en": "",
+          "descr_ru": "Уничтожить охранение штаба группировки.",
+          "descr_en": "",
+          "target_alias": "esc_smart_terrain_5_7",
+          "target_squad_id": "",
+          "start_actions": [
+            {
+              "type": "spawn_squad",
+              "squad_alias": "custom_ch5_guard_dead",
+              "smart_alias": "esc_smart_terrain_5_7",
+              "mode": "story"
+            }
+          ],
+          "dialogs": [],
+          "transition_conditions": [
+            {
+              "type": "has_info",
+              "info": "ch5_guard_dead"
+            }
+          ],
+          "fail_conditions": [],
+          "descr_variants": [],
+          "target_variants": [],
+          "warfare_capture": null,
+          "msg_complete_ru": "",
+          "msg_complete_en": ""
+        },
+        {
+          "id": "s_return",
+          "title_ru": "Вернуться к майору Журову с докладом",
+          "title_en": "Report back to esc_3_16_military_trader",
+          "descr_ru": "Вернуться к майору Журову (esc_smart_terrain_3_16) и доложить о выполнении задания.",
+          "descr_en": "Вернуться к майору Журову (esc_smart_terrain_3_16) и доложить о выполнении задания.",
+          "target_alias": "esc_3_16_military_trader",
+          "target_squad_id": "",
+          "start_actions": [],
+          "dialogs": [
+            {
+              "id": "ch5_hq_turnin",
+              "npc_id": "esc_3_16_military_trader",
+              "preconditions": [
+                {
+                  "type": "has_info",
+                  "info": "ch5_hq_taken"
+                },
+                {
+                  "type": "dont_has_info",
+                  "info": "ch5_hq_done"
+                },
+                {
+                  "type": "has_info",
+                  "info": "ch5_guard_dead"
+                },
+                {
+                  "type": "dont_has_info",
+                  "info": "ch5_hq_report_done"
+                }
+              ],
+              "phrases": [
+                {
+                  "id": "p0",
+                  "speaker": "actor",
+                  "text_ru": "Товарищ майор, охрана штаба уничтожена. Внутрь можно входить.",
+                  "text_en": "",
+                  "conditions": [
+                    {
+                      "type": "has_info",
+                      "info": "ch5_hq_taken"
+                    },
+                    {
+                      "type": "dont_has_info",
+                      "info": "ch5_hq_done"
+                    },
+                    {
+                      "type": "has_info",
+                      "info": "ch5_guard_dead"
+                    },
+                    {
+                      "type": "dont_has_info",
+                      "info": "ch5_hq_report_done"
+                    }
+                  ],
+                  "actions": [
+                    {
+                      "type": "complete_task",
+                      "task_id": "ch5_hq"
+                    },
+                    {
+                      "type": "give_money",
+                      "amount": 6000
+                    },
+                    {
+                      "type": "give_item",
+                      "item_alias": "medkit",
+                      "count": 3
+                    },
+                    {
+                      "type": "give_item",
+                      "item_alias": "ammo_7.62x39_fmj",
+                      "count": 90
+                    },
+                    {
+                      "type": "start_next_quest",
+                      "target_quest_id": "ch6_breakthrough",
+                      "link_role": "main_next"
+                    },
+                    {
+                      "type": "give_info",
+                      "info": "ch5_hq_report_done"
+                    }
+                  ],
+                  "children": [
+                    {
+                      "id": "p1",
+                      "speaker": "npc",
+                      "text_ru": "Отлично. В штабе данные о прорыве. Готовься к следующей главе.",
+                      "text_en": "",
+                      "conditions": [],
+                      "actions": [],
+                      "children": []
+                    }
+                  ]
+                }
+              ],
+              "mode": "repeatable",
+              "max_completions": 0,
+              "task_title_ru": "",
+              "task_descr_ru": "",
+              "task_target_alias": ""
+            }
+          ],
+          "transition_conditions": [],
+          "fail_conditions": [],
+          "descr_variants": [],
+          "target_variants": [],
+          "warfare_capture": null,
+          "msg_complete_ru": "",
+          "msg_complete_en": ""
+        }
+      ],
+      "on_init_actions": [],
+      "on_complete_actions": [],
+      "on_fail_actions": [],
+      "taken_info": "ch5_hq_taken",
+      "complete_info": "ch5_hq_done",
+      "available_info": "",
+      "done_info": "",
+      "cleanup_infos": [
+        "ch5_hq_ready"
+      ],
+      "extra_condlists": []
+    },
+    {
+      "id": "ch6_breakthrough",
+      "title_ru": "Глава 6: Прорыв",
+      "title_en": "",
+      "descr_ru": "Прорвать периметр и захватить узел связи.",
+      "descr_en": "",
+      "giver_npc": "esc_3_16_military_trader",
+      "reward_money": 7000,
+      "reward_item": "",
+      "reward_item_count": 1,
+      "is_storyline": true,
+      "requires_warfare": false,
+      "take_dialog": {
+        "id": "ch6_breakthrough_take",
+        "npc_id": "esc_3_16_military_trader",
+        "preconditions": [
+          {
+            "type": "has_info",
+            "info": "ch5_hq_bridge_ready"
+          },
+          {
+            "type": "dont_has_info",
+            "info": "ch6_breakthrough_taken"
+          },
+          {
+            "type": "dont_has_info",
+            "info": "ch6_breakthrough_done"
+          }
+        ],
+        "phrases": [
+          {
+            "id": "p0",
+            "speaker": "actor",
+            "text_ru": "Товарищ майор, штаб захвачен. Жду дальнейших указаний.",
+            "text_en": "",
+            "conditions": [
+              {
+                "type": "has_info",
+                "info": "ch5_hq_bridge_ready"
+              },
+              {
+                "type": "dont_has_info",
+                "info": "ch6_breakthrough_taken"
+              },
+              {
+                "type": "dont_has_info",
+                "info": "ch6_breakthrough_done"
+              }
+            ],
+            "actions": [],
+            "children": [
+              {
+                "id": "p1",
+                "speaker": "npc",
+                "text_ru": "Нужно прорвать периметр и взять узел связи. Не подведи.",
+                "text_en": "",
+                "conditions": [],
+                "actions": [],
+                "children": [
+                  {
+                    "id": "p2",
+                    "speaker": "actor",
+                    "text_ru": "Принял. Иду на прорыв.",
+                    "text_en": "",
+                    "conditions": [],
+                    "actions": [
+                      {
+                        "type": "give_task",
+                        "task_id": "ch6_breakthrough"
+                      },
+                      {
+                        "type": "give_info",
+                        "info": "ch6_breakthrough_taken"
+                      }
+                    ],
+                    "children": []
+                  },
+                  {
+                    "id": "p3",
+                    "speaker": "actor",
+                    "text_ru": "Пока не готов. Позже.",
+                    "text_en": "",
+                    "conditions": [],
+                    "actions": [],
+                    "children": []
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "mode": "repeatable",
+        "max_completions": 0,
+        "task_title_ru": "",
+        "task_descr_ru": "",
+        "task_target_alias": ""
+      },
+      "stages": [
+        {
+          "id": "s1",
+          "title_ru": "Захватить узел связи",
+          "title_en": "",
+          "descr_ru": "Уничтожить охрану узла связи и удержать его.",
+          "descr_en": "",
+          "target_alias": "esc_smart_terrain_7_11",
+          "target_squad_id": "",
+          "start_actions": [
+            {
+              "type": "spawn_squad",
+              "squad_alias": "custom_ch6_comm_dead",
+              "smart_alias": "esc_smart_terrain_7_11",
+              "mode": "story"
+            }
+          ],
+          "dialogs": [],
+          "transition_conditions": [
+            {
+              "type": "has_info",
+              "info": "ch6_comm_dead"
+            }
+          ],
+          "fail_conditions": [],
+          "descr_variants": [],
+          "target_variants": [],
+          "warfare_capture": null,
+          "msg_complete_ru": "",
+          "msg_complete_en": ""
+        },
+        {
+          "id": "s_return",
+          "title_ru": "Вернуться к майору Журову с докладом",
+          "title_en": "Report back to esc_3_16_military_trader",
+          "descr_ru": "Вернуться к майору Журову (esc_smart_terrain_3_16) и доложить о выполнении задания.",
+          "descr_en": "Вернуться к майору Журову (esc_smart_terrain_3_16) и доложить о выполнении задания.",
+          "target_alias": "esc_3_16_military_trader",
+          "target_squad_id": "",
+          "start_actions": [],
+          "dialogs": [
+            {
+              "id": "ch6_breakthrough_turnin",
+              "npc_id": "esc_3_16_military_trader",
+              "preconditions": [
+                {
+                  "type": "has_info",
+                  "info": "ch6_breakthrough_taken"
+                },
+                {
+                  "type": "dont_has_info",
+                  "info": "ch6_breakthrough_done"
+                },
+                {
+                  "type": "has_info",
+                  "info": "ch6_comm_dead"
+                },
+                {
+                  "type": "dont_has_info",
+                  "info": "ch6_breakthrough_report_done"
+                }
+              ],
+              "phrases": [
+                {
+                  "id": "p0",
+                  "speaker": "actor",
+                  "text_ru": "Товарищ майор, узел связи под контролем.",
+                  "text_en": "",
+                  "conditions": [
+                    {
+                      "type": "has_info",
+                      "info": "ch6_breakthrough_taken"
+                    },
+                    {
+                      "type": "dont_has_info",
+                      "info": "ch6_breakthrough_done"
+                    },
+                    {
+                      "type": "has_info",
+                      "info": "ch6_comm_dead"
+                    },
+                    {
+                      "type": "dont_has_info",
+                      "info": "ch6_breakthrough_report_done"
+                    }
+                  ],
+                  "actions": [
+                    {
+                      "type": "complete_task",
+                      "task_id": "ch6_breakthrough"
+                    },
+                    {
+                      "type": "give_money",
+                      "amount": 7000
+                    },
+                    {
+                      "type": "give_item",
+                      "item_alias": "medkit",
+                      "count": 4
+                    },
+                    {
+                      "type": "give_item",
+                      "item_alias": "ammo_5.45x39_fmj",
+                      "count": 120
+                    },
+                    {
+                      "type": "start_next_quest",
+                      "target_quest_id": "ch7_lab",
+                      "link_role": "main_next"
+                    },
+                    {
+                      "type": "start_next_quest",
+                      "target_quest_id": "ch6_sub_generator",
+                      "link_role": "subquest"
+                    },
+                    {
+                      "type": "start_next_quest",
+                      "target_quest_id": "ch6_sub_medkit",
+                      "link_role": "subquest"
+                    },
+                    {
+                      "type": "give_info",
+                      "info": "ch6_breakthrough_report_done"
+                    }
+                  ],
+                  "children": [
+                    {
+                      "id": "p1",
+                      "speaker": "npc",
+                      "text_ru": "Хорошо. Теперь лаборатория. Возьми патроны и аптечки.",
+                      "text_en": "",
+                      "conditions": [],
+                      "actions": [],
+                      "children": []
+                    }
+                  ]
+                }
+              ],
+              "mode": "repeatable",
+              "max_completions": 0,
+              "task_title_ru": "",
+              "task_descr_ru": "",
+              "task_target_alias": ""
+            }
+          ],
+          "transition_conditions": [],
+          "fail_conditions": [],
+          "descr_variants": [],
+          "target_variants": [],
+          "warfare_capture": null,
+          "msg_complete_ru": "",
+          "msg_complete_en": ""
+        }
+      ],
+      "on_init_actions": [],
+      "on_complete_actions": [],
+      "on_fail_actions": [],
+      "taken_info": "ch6_breakthrough_taken",
+      "complete_info": "ch6_breakthrough_done",
+      "available_info": "",
+      "done_info": "",
+      "cleanup_infos": [
+        "ch6_breakthrough_ready"
+      ],
+      "extra_condlists": []
+    },
+    {
+      "id": "ch7_lab",
+      "title_ru": "Глава 7: Лаборатория",
+      "title_en": "",
+      "descr_ru": "Спуститься в лабораторию, найти данные и уничтожить охрану.",
+      "descr_en": "",
+      "giver_npc": "esc_3_16_military_trader",
+      "reward_money": 0,
+      "reward_item": "",
+      "reward_item_count": 1,
+      "is_storyline": true,
+      "requires_warfare": false,
+      "take_dialog": {
+        "id": "ch7_lab_take",
+        "npc_id": "esc_3_16_military_trader",
+        "preconditions": [
+          {
+            "type": "has_info",
+            "info": "ch6_breakthrough_bridge_ready"
+          },
+          {
+            "type": "dont_has_info",
+            "info": "ch7_lab_taken"
+          },
+          {
+            "type": "dont_has_info",
+            "info": "ch7_lab_done"
+          }
+        ],
+        "phrases": [
+          {
+            "id": "p0",
+            "speaker": "actor",
+            "text_ru": "Товарищ майор, готов к спуску в лабораторию.",
+            "text_en": "",
+            "conditions": [
+              {
+                "type": "has_info",
+                "info": "ch6_breakthrough_bridge_ready"
+              },
+              {
+                "type": "dont_has_info",
+                "info": "ch7_lab_taken"
+              },
+              {
+                "type": "dont_has_info",
+                "info": "ch7_lab_done"
+              }
+            ],
+            "actions": [],
+            "children": [
+              {
+                "id": "p1",
+                "speaker": "npc",
+                "text_ru": "В лаборатории эксперименты. Найди терминал и уничтожь охрану.",
+                "text_en": "",
+                "conditions": [],
+                "actions": [],
+                "children": [
+                  {
+                    "id": "p2",
+                    "speaker": "actor",
+                    "text_ru": "Принял. Спускаюсь.",
+                    "text_en": "",
+                    "conditions": [],
+                    "actions": [
+                      {
+                        "type": "give_task",
+                        "task_id": "ch7_lab"
+                      },
+                      {
+                        "type": "give_info",
+                        "info": "ch7_lab_taken"
+                      },
+                      {
+                        "type": "give_item",
+                        "item_alias": "itm_pda_common",
+                        "count": 1
+                      }
+                    ],
+                    "children": []
+                  },
+                  {
+                    "id": "p3",
+                    "speaker": "actor",
+                    "text_ru": "Пока не готов. Позже.",
+                    "text_en": "",
+                    "conditions": [],
+                    "actions": [],
+                    "children": []
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "mode": "repeatable",
+        "max_completions": 0,
+        "task_title_ru": "",
+        "task_descr_ru": "",
+        "task_target_alias": ""
+      },
+      "stages": [
+        {
+          "id": "s1",
+          "title_ru": "Уничтожить охрану лаборатории",
+          "title_en": "",
+          "descr_ru": "Ликвидировать охранение на входе в лабораторию.",
+          "descr_en": "",
+          "target_alias": "esc_smart_terrain_5_9",
+          "target_squad_id": "",
+          "start_actions": [
+            {
+              "type": "spawn_squad",
+              "squad_alias": "custom_ch7_guard_dead",
+              "smart_alias": "esc_smart_terrain_5_9",
+              "mode": "story"
+            }
+          ],
+          "dialogs": [],
+          "transition_conditions": [
+            {
+              "type": "has_info",
+              "info": "ch7_guard_dead"
+            }
+          ],
+          "fail_conditions": [],
+          "descr_variants": [],
+          "target_variants": [],
+          "warfare_capture": null,
+          "msg_complete_ru": "",
+          "msg_complete_en": ""
+        },
+        {
+          "id": "s2",
+          "title_ru": "Скачать данные с терминала",
+          "title_en": "",
+          "descr_ru": "Использовать ПДА у терминала лаборатории.",
+          "descr_en": "",
+          "target_alias": "esc_smart_terrain_5_9",
+          "target_squad_id": "",
+          "start_actions": [
+            {
+              "type": "give_item",
+              "item_alias": "itm_pda_common",
+              "count": 1
+            }
+          ],
+          "dialogs": [],
+          "transition_conditions": [
+            {
+              "type": "has_item",
+              "item_alias": "itm_pda_common",
+              "count": 1
+            }
+          ],
+          "fail_conditions": [],
+          "descr_variants": [],
+          "target_variants": [],
+          "warfare_capture": null,
+          "msg_complete_ru": "",
+          "msg_complete_en": ""
+        },
+        {
+          "id": "s_return",
+          "title_ru": "Вернуться к майору Журову с докладом",
+          "title_en": "Report back to esc_3_16_military_trader",
+          "descr_ru": "Вернуться к майору Журову (esc_smart_terrain_3_16) и доложить о выполнении задания.",
+          "descr_en": "Вернуться к майору Журову (esc_smart_terrain_3_16) и доложить о выполнении задания.",
+          "target_alias": "esc_3_16_military_trader",
+          "target_squad_id": "",
+          "start_actions": [],
+          "dialogs": [
+            {
+              "id": "ch7_lab_turnin",
+              "npc_id": "esc_3_16_military_trader",
+              "preconditions": [
+                {
+                  "type": "has_info",
+                  "info": "ch7_lab_taken"
+                },
+                {
+                  "type": "dont_has_info",
+                  "info": "ch7_lab_done"
+                },
+                {
+                  "type": "has_item",
+                  "item_alias": "itm_pda_common",
+                  "count": 1
+                },
+                {
+                  "type": "dont_has_info",
+                  "info": "ch7_lab_report_done"
+                }
+              ],
+              "phrases": [
+                {
+                  "id": "p0",
+                  "speaker": "actor",
+                  "text_ru": "Товарищ майор, данные с терминала скопированы.",
+                  "text_en": "",
+                  "conditions": [
+                    {
+                      "type": "has_info",
+                      "info": "ch7_lab_taken"
+                    },
+                    {
+                      "type": "dont_has_info",
+                      "info": "ch7_lab_done"
+                    },
+                    {
+                      "type": "has_item",
+                      "item_alias": "itm_pda_common",
+                      "count": 1
+                    },
+                    {
+                      "type": "dont_has_info",
+                      "info": "ch7_lab_report_done"
+                    }
+                  ],
+                  "actions": [
+                    {
+                      "type": "complete_task",
+                      "task_id": "ch7_lab"
+                    },
+                    {
+                      "type": "take_item",
+                      "item_alias": "itm_pda_common",
+                      "count": 1
+                    },
+                    {
+                      "type": "give_money",
+                      "amount": 9000
+                    },
+                    {
+                      "type": "give_item",
+                      "item_alias": "medkit_army",
+                      "count": 2
+                    },
+                    {
+                      "type": "give_item",
+                      "item_alias": "ammo_5.45x39_ap",
+                      "count": 120
+                    },
+                    {
+                      "type": "start_next_quest",
+                      "target_quest_id": "ch8_final",
+                      "link_role": "main_next"
+                    },
+                    {
+                      "type": "give_info",
+                      "info": "ch7_lab_report_done"
+                    }
+                  ],
+                  "children": [
+                    {
+                      "id": "p1",
+                      "speaker": "npc",
+                      "text_ru": "Это последний шаг. Финал уже близко. Держи лучшее снаряжение.",
+                      "text_en": "",
+                      "conditions": [],
+                      "actions": [],
+                      "children": []
+                    }
+                  ]
+                }
+              ],
+              "mode": "repeatable",
+              "max_completions": 0,
+              "task_title_ru": "",
+              "task_descr_ru": "",
+              "task_target_alias": ""
+            }
+          ],
+          "transition_conditions": [],
+          "fail_conditions": [],
+          "descr_variants": [],
+          "target_variants": [],
+          "warfare_capture": null,
+          "msg_complete_ru": "",
+          "msg_complete_en": ""
+        }
+      ],
+      "on_init_actions": [],
+      "on_complete_actions": [],
+      "on_fail_actions": [],
+      "taken_info": "ch7_lab_taken",
+      "complete_info": "ch7_lab_done",
+      "available_info": "",
+      "done_info": "",
+      "cleanup_infos": [
+        "ch7_lab_ready"
+      ],
+      "extra_condlists": []
+    },
+    {
+      "id": "ch8_final",
+      "title_ru": "Глава 8: Финал",
+      "title_en": "",
+      "descr_ru": "Уничтожить командира группировки и завершить кампанию.",
+      "descr_en": "",
+      "giver_npc": "esc_3_16_military_trader",
+      "reward_money": 15000,
+      "reward_item": "",
+      "reward_item_count": 1,
+      "is_storyline": true,
+      "requires_warfare": false,
+      "take_dialog": {
+        "id": "ch8_final_take",
+        "npc_id": "esc_3_16_military_trader",
+        "preconditions": [
+          {
+            "type": "has_info",
+            "info": "ch7_lab_bridge_ready"
+          },
+          {
+            "type": "dont_has_info",
+            "info": "ch8_final_taken"
+          },
+          {
+            "type": "dont_has_info",
+            "info": "ch8_final_done"
+          }
+        ],
+        "phrases": [
+          {
+            "id": "p0",
+            "speaker": "actor",
+            "text_ru": "Товарищ майор, данные у меня. Готов к финалу.",
+            "text_en": "",
+            "conditions": [
+              {
+                "type": "has_info",
+                "info": "ch7_lab_bridge_ready"
+              },
+              {
+                "type": "dont_has_info",
+                "info": "ch8_final_taken"
+              },
+              {
+                "type": "dont_has_info",
+                "info": "ch8_final_done"
+              }
+            ],
+            "actions": [],
+            "children": [
+              {
+                "id": "p1",
+                "speaker": "npc",
+                "text_ru": "Командир группировки ждёт нас у старой станции. Покончи с ним.",
+                "text_en": "",
+                "conditions": [],
+                "actions": [],
+                "children": [
+                  {
+                    "id": "p2",
+                    "speaker": "actor",
+                    "text_ru": "Принял. Это конец.",
+                    "text_en": "",
+                    "conditions": [],
+                    "actions": [
+                      {
+                        "type": "give_task",
+                        "task_id": "ch8_final"
+                      },
+                      {
+                        "type": "give_info",
+                        "info": "ch8_final_taken"
+                      }
+                    ],
+                    "children": []
+                  },
+                  {
+                    "id": "p3",
+                    "speaker": "actor",
+                    "text_ru": "Пока не готов. Позже.",
+                    "text_en": "",
+                    "conditions": [],
+                    "actions": [],
+                    "children": []
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "mode": "repeatable",
+        "max_completions": 0,
+        "task_title_ru": "",
+        "task_descr_ru": "",
+        "task_target_alias": ""
+      },
+      "stages": [
+        {
+          "id": "s1",
+          "title_ru": "Уничтожить командира группировки",
+          "title_en": "",
+          "descr_ru": "Ликвидировать командира и остатки его охраны.",
+          "descr_en": "",
+          "target_alias": "esc_smart_terrain_5_2",
+          "target_squad_id": "",
+          "start_actions": [
+            {
+              "type": "spawn_squad",
+              "squad_alias": "custom_ch8_commander_dead",
+              "smart_alias": "esc_smart_terrain_5_2",
+              "mode": "story"
+            }
+          ],
+          "dialogs": [],
+          "transition_conditions": [
+            {
+              "type": "has_info",
+              "info": "ch8_commander_dead"
+            }
+          ],
+          "fail_conditions": [],
+          "descr_variants": [],
+          "target_variants": [],
+          "warfare_capture": null,
+          "msg_complete_ru": "",
+          "msg_complete_en": ""
+        },
+        {
+          "id": "s_return",
+          "title_ru": "Вернуться к майору Журову с докладом",
+          "title_en": "Report back to esc_3_16_military_trader",
+          "descr_ru": "Вернуться к майору Журову (esc_smart_terrain_3_16) и доложить о выполнении задания.",
+          "descr_en": "Вернуться к майору Журову (esc_smart_terrain_3_16) и доложить о выполнении задания.",
+          "target_alias": "esc_3_16_military_trader",
+          "target_squad_id": "",
+          "start_actions": [],
+          "dialogs": [
+            {
+              "id": "ch8_final_turnin",
+              "npc_id": "esc_3_16_military_trader",
+              "preconditions": [
+                {
+                  "type": "has_info",
+                  "info": "ch8_final_taken"
+                },
+                {
+                  "type": "dont_has_info",
+                  "info": "ch8_final_done"
+                },
+                {
+                  "type": "has_info",
+                  "info": "ch8_commander_dead"
+                },
+                {
+                  "type": "dont_has_info",
+                  "info": "ch8_final_report_done"
+                }
+              ],
+              "phrases": [
+                {
+                  "id": "p0",
+                  "speaker": "actor",
+                  "text_ru": "Товарищ майор, командир группировки ликвидирован. Задание выполнено.",
+                  "text_en": "",
+                  "conditions": [
+                    {
+                      "type": "has_info",
+                      "info": "ch8_final_taken"
+                    },
+                    {
+                      "type": "dont_has_info",
+                      "info": "ch8_final_done"
+                    },
+                    {
+                      "type": "has_info",
+                      "info": "ch8_commander_dead"
+                    },
+                    {
+                      "type": "dont_has_info",
+                      "info": "ch8_final_report_done"
+                    }
+                  ],
+                  "actions": [
+                    {
+                      "type": "complete_task",
+                      "task_id": "ch8_final"
+                    },
+                    {
+                      "type": "give_money",
+                      "amount": 15000
+                    },
+                    {
+                      "type": "give_item",
+                      "item_alias": "medkit_army",
+                      "count": 3
+                    },
+                    {
+                      "type": "give_info",
+                      "info": "ch8_final_done"
+                    },
+                    {
+                      "type": "give_info",
+                      "info": "ch8_final_report_done"
+                    }
+                  ],
+                  "children": [
+                    {
+                      "id": "p1",
+                      "speaker": "npc",
+                      "text_ru": "Спасибо за службу, сталкер. Кордон снова наш.",
+                      "text_en": "",
+                      "conditions": [],
+                      "actions": [],
+                      "children": []
+                    }
+                  ]
+                }
+              ],
+              "mode": "repeatable",
+              "max_completions": 0,
+              "task_title_ru": "",
+              "task_descr_ru": "",
+              "task_target_alias": ""
+            }
+          ],
+          "transition_conditions": [],
+          "fail_conditions": [],
+          "descr_variants": [],
+          "target_variants": [],
+          "warfare_capture": null,
+          "msg_complete_ru": "",
+          "msg_complete_en": ""
+        }
+      ],
+      "on_init_actions": [],
+      "on_complete_actions": [],
+      "on_fail_actions": [],
+      "taken_info": "ch8_final_taken",
+      "complete_info": "ch8_final_done",
+      "available_info": "",
+      "done_info": "",
+      "cleanup_infos": [
+        "ch8_final_ready"
+      ],
+      "extra_condlists": []
+    },
+    {
+      "id": "ch2_sub_radio",
+      "title_ru": "Звено: Радиоперехват",
+      "title_en": "",
+      "descr_ru": "Уничтожить радиста противника на южном склоне.",
+      "descr_en": "",
+      "giver_npc": "esc_3_16_military_trader",
+      "reward_money": 1200,
+      "reward_item": "",
+      "reward_item_count": 1,
+      "is_storyline": false,
+      "requires_warfare": false,
+      "take_dialog": {
+        "id": "ch2_sub_radio_take",
+        "npc_id": "esc_3_16_military_trader",
+        "preconditions": [
+          {
+            "type": "has_info",
+            "info": "ch2_recon_bridge_ready"
+          },
+          {
+            "type": "dont_has_info",
+            "info": "ch2_sub_radio_taken"
+          },
+          {
+            "type": "dont_has_info",
+            "info": "ch2_sub_radio_done"
+          }
+        ],
+        "phrases": [
+          {
+            "id": "p0",
+            "speaker": "actor",
+            "text_ru": "Товарищ майор, нужна дополнительная работа.",
+            "text_en": "",
+            "conditions": [
+              {
+                "type": "has_info",
+                "info": "ch2_recon_bridge_ready"
+              },
+              {
+                "type": "dont_has_info",
+                "info": "ch2_sub_radio_taken"
+              },
+              {
+                "type": "dont_has_info",
+                "info": "ch2_sub_radio_done"
+              }
+            ],
+            "actions": [],
+            "children": [
+              {
+                "id": "p1",
+                "speaker": "npc",
+                "text_ru": "Есть радист. Сними его, и мы узнаем их частоты.",
+                "text_en": "",
+                "conditions": [],
+                "actions": [],
+                "children": [
+                  {
+                    "id": "p2",
+                    "speaker": "actor",
+                    "text_ru": "Принял. Выполню.",
+                    "text_en": "",
+                    "conditions": [],
+                    "actions": [
+                      {
+                        "type": "give_task",
+                        "task_id": "ch2_sub_radio"
+                      },
+                      {
+                        "type": "give_info",
+                        "info": "ch2_sub_radio_taken"
+                      }
+                    ],
+                    "children": []
+                  },
+                  {
+                    "id": "p3",
+                    "speaker": "actor",
+                    "text_ru": "Пока не готов. Позже.",
+                    "text_en": "",
+                    "conditions": [],
+                    "actions": [],
+                    "children": []
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "mode": "repeatable",
+        "max_completions": 0,
+        "task_title_ru": "",
+        "task_descr_ru": "",
+        "task_target_alias": ""
+      },
+      "stages": [
+        {
+          "id": "s1",
+          "title_ru": "Уничтожить противника",
+          "title_en": "",
+          "descr_ru": "Уничтожить радиста противника на южном склоне.",
+          "descr_en": "",
+          "target_alias": "esc_smart_terrain_5_4",
+          "target_squad_id": "",
+          "start_actions": [
+            {
+              "type": "spawn_squad",
+              "squad_alias": "custom_ch2_sub_radio_dead",
+              "smart_alias": "esc_smart_terrain_5_4",
+              "mode": "story"
+            }
+          ],
+          "dialogs": [],
+          "transition_conditions": [
+            {
+              "type": "has_info",
+              "info": "ch2_sub_radio_dead"
+            }
+          ],
+          "fail_conditions": [],
+          "descr_variants": [],
+          "target_variants": [],
+          "warfare_capture": null,
+          "msg_complete_ru": "",
+          "msg_complete_en": ""
+        },
+        {
+          "id": "s_ret",
+          "title_ru": "Вернуться к майору Журову с докладом",
+          "title_en": "Report back to esc_3_16_military_trader",
+          "descr_ru": "Вернуться к майору Журову (esc_smart_terrain_3_16) и доложить о выполнении задания.",
+          "descr_en": "Вернуться к майору Журову (esc_smart_terrain_3_16) и доложить о выполнении задания.",
+          "target_alias": "esc_3_16_military_trader",
+          "target_squad_id": "",
+          "start_actions": [],
+          "dialogs": [
+            {
+              "id": "ch2_sub_radio_turnin",
+              "npc_id": "esc_3_16_military_trader",
+              "preconditions": [
+                {
+                  "type": "has_info",
+                  "info": "ch2_sub_radio_taken"
+                },
+                {
+                  "type": "dont_has_info",
+                  "info": "ch2_sub_radio_done"
+                },
+                {
+                  "type": "has_info",
+                  "info": "ch2_sub_radio_dead"
+                },
+                {
+                  "type": "dont_has_info",
+                  "info": "ch2_sub_radio_report_done"
+                }
+              ],
+              "phrases": [
+                {
+                  "id": "p0",
+                  "speaker": "actor",
+                  "text_ru": "Товарищ майор, задание выполнено. Докладываю.",
+                  "text_en": "",
+                  "conditions": [
+                    {
+                      "type": "has_info",
+                      "info": "ch2_sub_radio_taken"
+                    },
+                    {
+                      "type": "dont_has_info",
+                      "info": "ch2_sub_radio_done"
+                    },
+                    {
+                      "type": "has_info",
+                      "info": "ch2_sub_radio_dead"
+                    },
+                    {
+                      "type": "dont_has_info",
+                      "info": "ch2_sub_radio_report_done"
+                    }
+                  ],
+                  "actions": [
+                    {
+                      "type": "complete_task",
+                      "task_id": "ch2_sub_radio"
+                    },
+                    {
+                      "type": "give_money",
+                      "amount": 1200
+                    },
+                    {
+                      "type": "give_item",
+                      "item_alias": "medkit",
+                      "count": 2
+                    },
+                    {
+                      "type": "give_info",
+                      "info": "ch2_sub_radio_done"
+                    },
+                    {
+                      "type": "give_info",
+                      "info": "ch2_sub_radio_report_done"
+                    }
+                  ],
+                  "children": [
+                    {
+                      "id": "p1",
+                      "speaker": "npc",
+                      "text_ru": "Хорошая работа. Награда и благодарность отряда.",
+                      "text_en": "",
+                      "conditions": [],
+                      "actions": [],
+                      "children": []
+                    }
+                  ]
+                }
+              ],
+              "mode": "repeatable",
+              "max_completions": 0,
+              "task_title_ru": "",
+              "task_descr_ru": "",
+              "task_target_alias": ""
+            }
+          ],
+          "transition_conditions": [],
+          "fail_conditions": [],
+          "descr_variants": [],
+          "target_variants": [],
+          "warfare_capture": null,
+          "msg_complete_ru": "",
+          "msg_complete_en": ""
+        }
+      ],
+      "on_init_actions": [],
+      "on_complete_actions": [],
+      "on_fail_actions": [],
+      "taken_info": "ch2_sub_radio_taken",
+      "complete_info": "ch2_sub_radio_done",
+      "available_info": "",
+      "done_info": "",
+      "cleanup_infos": [],
+      "extra_condlists": []
+    },
+    {
+      "id": "ch2_sub_tracks",
+      "title_ru": "Звено: Свежие следы",
+      "title_en": "",
+      "descr_ru": "Проверить свежие следы у оврага и уничтожить засаду.",
+      "descr_en": "",
+      "giver_npc": "esc_3_16_military_trader",
+      "reward_money": 1000,
+      "reward_item": "",
+      "reward_item_count": 1,
+      "is_storyline": false,
+      "requires_warfare": false,
+      "take_dialog": {
+        "id": "ch2_sub_tracks_take",
+        "npc_id": "esc_3_16_military_trader",
+        "preconditions": [
+          {
+            "type": "has_info",
+            "info": "ch2_recon_bridge_ready"
+          },
+          {
+            "type": "dont_has_info",
+            "info": "ch2_sub_tracks_taken"
+          },
+          {
+            "type": "dont_has_info",
+            "info": "ch2_sub_tracks_done"
+          }
+        ],
+        "phrases": [
+          {
+            "id": "p0",
+            "speaker": "actor",
+            "text_ru": "Товарищ майор, хочу проверить следы у оврага.",
+            "text_en": "",
+            "conditions": [
+              {
+                "type": "has_info",
+                "info": "ch2_recon_bridge_ready"
+              },
+              {
+                "type": "dont_has_info",
+                "info": "ch2_sub_tracks_taken"
+              },
+              {
+                "type": "dont_has_info",
+                "info": "ch2_sub_tracks_done"
+              }
+            ],
+            "actions": [],
+            "children": [
+              {
+                "id": "p1",
+                "speaker": "npc",
+                "text_ru": "Осторожно: там могли оставить засаду.",
+                "text_en": "",
+                "conditions": [],
+                "actions": [],
+                "children": [
+                  {
+                    "id": "p2",
+                    "speaker": "actor",
+                    "text_ru": "Принял. Выполню.",
+                    "text_en": "",
+                    "conditions": [],
+                    "actions": [
+                      {
+                        "type": "give_task",
+                        "task_id": "ch2_sub_tracks"
+                      },
+                      {
+                        "type": "give_info",
+                        "info": "ch2_sub_tracks_taken"
+                      }
+                    ],
+                    "children": []
+                  },
+                  {
+                    "id": "p3",
+                    "speaker": "actor",
+                    "text_ru": "Пока не готов. Позже.",
+                    "text_en": "",
+                    "conditions": [],
+                    "actions": [],
+                    "children": []
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "mode": "repeatable",
+        "max_completions": 0,
+        "task_title_ru": "",
+        "task_descr_ru": "",
+        "task_target_alias": ""
+      },
+      "stages": [
+        {
+          "id": "s1",
+          "title_ru": "Уничтожить противника",
+          "title_en": "",
+          "descr_ru": "Проверить свежие следы у оврага и уничтожить засаду.",
+          "descr_en": "",
+          "target_alias": "esc_smart_terrain_5_4",
+          "target_squad_id": "",
+          "start_actions": [
+            {
+              "type": "spawn_squad",
+              "squad_alias": "custom_ch2_sub_tracks_dead",
+              "smart_alias": "esc_smart_terrain_5_4",
+              "mode": "story"
+            }
+          ],
+          "dialogs": [],
+          "transition_conditions": [
+            {
+              "type": "has_info",
+              "info": "ch2_sub_tracks_dead"
+            }
+          ],
+          "fail_conditions": [],
+          "descr_variants": [],
+          "target_variants": [],
+          "warfare_capture": null,
+          "msg_complete_ru": "",
+          "msg_complete_en": ""
+        },
+        {
+          "id": "s_ret",
+          "title_ru": "Вернуться к майору Журову с докладом",
+          "title_en": "Report back to esc_3_16_military_trader",
+          "descr_ru": "Вернуться к майору Журову (esc_smart_terrain_3_16) и доложить о выполнении задания.",
+          "descr_en": "Вернуться к майору Журову (esc_smart_terrain_3_16) и доложить о выполнении задания.",
+          "target_alias": "esc_3_16_military_trader",
+          "target_squad_id": "",
+          "start_actions": [],
+          "dialogs": [
+            {
+              "id": "ch2_sub_tracks_turnin",
+              "npc_id": "esc_3_16_military_trader",
+              "preconditions": [
+                {
+                  "type": "has_info",
+                  "info": "ch2_sub_tracks_taken"
+                },
+                {
+                  "type": "dont_has_info",
+                  "info": "ch2_sub_tracks_done"
+                },
+                {
+                  "type": "has_info",
+                  "info": "ch2_sub_tracks_dead"
+                },
+                {
+                  "type": "dont_has_info",
+                  "info": "ch2_sub_tracks_report_done"
+                }
+              ],
+              "phrases": [
+                {
+                  "id": "p0",
+                  "speaker": "actor",
+                  "text_ru": "Товарищ майор, задание выполнено. Докладываю.",
+                  "text_en": "",
+                  "conditions": [
+                    {
+                      "type": "has_info",
+                      "info": "ch2_sub_tracks_taken"
+                    },
+                    {
+                      "type": "dont_has_info",
+                      "info": "ch2_sub_tracks_done"
+                    },
+                    {
+                      "type": "has_info",
+                      "info": "ch2_sub_tracks_dead"
+                    },
+                    {
+                      "type": "dont_has_info",
+                      "info": "ch2_sub_tracks_report_done"
+                    }
+                  ],
+                  "actions": [
+                    {
+                      "type": "complete_task",
+                      "task_id": "ch2_sub_tracks"
+                    },
+                    {
+                      "type": "give_money",
+                      "amount": 1000
+                    },
+                    {
+                      "type": "give_item",
+                      "item_alias": "medkit",
+                      "count": 2
+                    },
+                    {
+                      "type": "give_info",
+                      "info": "ch2_sub_tracks_done"
+                    },
+                    {
+                      "type": "give_info",
+                      "info": "ch2_sub_tracks_report_done"
+                    }
+                  ],
+                  "children": [
+                    {
+                      "id": "p1",
+                      "speaker": "npc",
+                      "text_ru": "Хорошая работа. Награда и благодарность отряда.",
+                      "text_en": "",
+                      "conditions": [],
+                      "actions": [],
+                      "children": []
+                    }
+                  ]
+                }
+              ],
+              "mode": "repeatable",
+              "max_completions": 0,
+              "task_title_ru": "",
+              "task_descr_ru": "",
+              "task_target_alias": ""
+            }
+          ],
+          "transition_conditions": [],
+          "fail_conditions": [],
+          "descr_variants": [],
+          "target_variants": [],
+          "warfare_capture": null,
+          "msg_complete_ru": "",
+          "msg_complete_en": ""
+        }
+      ],
+      "on_init_actions": [],
+      "on_complete_actions": [],
+      "on_fail_actions": [],
+      "taken_info": "ch2_sub_tracks_taken",
+      "complete_info": "ch2_sub_tracks_done",
+      "available_info": "",
+      "done_info": "",
+      "cleanup_infos": [],
+      "extra_condlists": []
+    },
+    {
+      "id": "ch4a_sub_ammo",
+      "title_ru": "Звено: Боеприпасы",
+      "title_en": "",
+      "descr_ru": "Найти и выбить боеприпасы у бандитов за блокпостом.",
+      "descr_en": "",
+      "giver_npc": "esc_3_16_military_trader",
+      "reward_money": 1500,
+      "reward_item": "",
+      "reward_item_count": 1,
+      "is_storyline": false,
+      "requires_warfare": false,
+      "take_dialog": {
+        "id": "ch4a_sub_ammo_take",
+        "npc_id": "esc_3_16_military_trader",
+        "preconditions": [
+          {
+            "type": "has_info",
+            "info": "ch4a_assault_bridge_ready"
+          },
+          {
+            "type": "dont_has_info",
+            "info": "ch4a_sub_ammo_taken"
+          },
+          {
+            "type": "dont_has_info",
+            "info": "ch4a_sub_ammo_done"
+          }
+        ],
+        "phrases": [
+          {
+            "id": "p0",
+            "speaker": "actor",
+            "text_ru": "Товарищ майор, нужны дополнительные боеприпасы.",
+            "text_en": "",
+            "conditions": [
+              {
+                "type": "has_info",
+                "info": "ch4a_assault_bridge_ready"
+              },
+              {
+                "type": "dont_has_info",
+                "info": "ch4a_sub_ammo_taken"
+              },
+              {
+                "type": "dont_has_info",
+                "info": "ch4a_sub_ammo_done"
+              }
+            ],
+            "actions": [],
+            "children": [
+              {
+                "id": "p1",
+                "speaker": "npc",
+                "text_ru": "За блокпостом есть склад. Зачисти его.",
+                "text_en": "",
+                "conditions": [],
+                "actions": [],
+                "children": [
+                  {
+                    "id": "p2",
+                    "speaker": "actor",
+                    "text_ru": "Принял. Выполню.",
+                    "text_en": "",
+                    "conditions": [],
+                    "actions": [
+                      {
+                        "type": "give_task",
+                        "task_id": "ch4a_sub_ammo"
+                      },
+                      {
+                        "type": "give_info",
+                        "info": "ch4a_sub_ammo_taken"
+                      }
+                    ],
+                    "children": []
+                  },
+                  {
+                    "id": "p3",
+                    "speaker": "actor",
+                    "text_ru": "Пока не готов. Позже.",
+                    "text_en": "",
+                    "conditions": [],
+                    "actions": [],
+                    "children": []
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "mode": "repeatable",
+        "max_completions": 0,
+        "task_title_ru": "",
+        "task_descr_ru": "",
+        "task_target_alias": ""
+      },
+      "stages": [
+        {
+          "id": "s1",
+          "title_ru": "Уничтожить противника",
+          "title_en": "",
+          "descr_ru": "Найти и выбить боеприпасы у бандитов за блокпостом.",
+          "descr_en": "",
+          "target_alias": "esc_smart_terrain_5_4",
+          "target_squad_id": "",
+          "start_actions": [
+            {
+              "type": "spawn_squad",
+              "squad_alias": "custom_ch4a_sub_ammo_dead",
+              "smart_alias": "esc_smart_terrain_5_4",
+              "mode": "story"
+            }
+          ],
+          "dialogs": [],
+          "transition_conditions": [
+            {
+              "type": "has_info",
+              "info": "ch4a_sub_ammo_dead"
+            }
+          ],
+          "fail_conditions": [],
+          "descr_variants": [],
+          "target_variants": [],
+          "warfare_capture": null,
+          "msg_complete_ru": "",
+          "msg_complete_en": ""
+        },
+        {
+          "id": "s_ret",
+          "title_ru": "Вернуться к майору Журову с докладом",
+          "title_en": "Report back to esc_3_16_military_trader",
+          "descr_ru": "Вернуться к майору Журову (esc_smart_terrain_3_16) и доложить о выполнении задания.",
+          "descr_en": "Вернуться к майору Журову (esc_smart_terrain_3_16) и доложить о выполнении задания.",
+          "target_alias": "esc_3_16_military_trader",
+          "target_squad_id": "",
+          "start_actions": [],
+          "dialogs": [
+            {
+              "id": "ch4a_sub_ammo_turnin",
+              "npc_id": "esc_3_16_military_trader",
+              "preconditions": [
+                {
+                  "type": "has_info",
+                  "info": "ch4a_sub_ammo_taken"
+                },
+                {
+                  "type": "dont_has_info",
+                  "info": "ch4a_sub_ammo_done"
+                },
+                {
+                  "type": "has_info",
+                  "info": "ch4a_sub_ammo_dead"
+                },
+                {
+                  "type": "dont_has_info",
+                  "info": "ch4a_sub_ammo_report_done"
+                }
+              ],
+              "phrases": [
+                {
+                  "id": "p0",
+                  "speaker": "actor",
+                  "text_ru": "Товарищ майор, задание выполнено. Докладываю.",
+                  "text_en": "",
+                  "conditions": [
+                    {
+                      "type": "has_info",
+                      "info": "ch4a_sub_ammo_taken"
+                    },
+                    {
+                      "type": "dont_has_info",
+                      "info": "ch4a_sub_ammo_done"
+                    },
+                    {
+                      "type": "has_info",
+                      "info": "ch4a_sub_ammo_dead"
+                    },
+                    {
+                      "type": "dont_has_info",
+                      "info": "ch4a_sub_ammo_report_done"
+                    }
+                  ],
+                  "actions": [
+                    {
+                      "type": "complete_task",
+                      "task_id": "ch4a_sub_ammo"
+                    },
+                    {
+                      "type": "give_money",
+                      "amount": 1500
+                    },
+                    {
+                      "type": "give_item",
+                      "item_alias": "medkit",
+                      "count": 2
+                    },
+                    {
+                      "type": "give_info",
+                      "info": "ch4a_sub_ammo_done"
+                    },
+                    {
+                      "type": "give_info",
+                      "info": "ch4a_sub_ammo_report_done"
+                    }
+                  ],
+                  "children": [
+                    {
+                      "id": "p1",
+                      "speaker": "npc",
+                      "text_ru": "Хорошая работа. Награда и благодарность отряда.",
+                      "text_en": "",
+                      "conditions": [],
+                      "actions": [],
+                      "children": []
+                    }
+                  ]
+                }
+              ],
+              "mode": "repeatable",
+              "max_completions": 0,
+              "task_title_ru": "",
+              "task_descr_ru": "",
+              "task_target_alias": ""
+            }
+          ],
+          "transition_conditions": [],
+          "fail_conditions": [],
+          "descr_variants": [],
+          "target_variants": [],
+          "warfare_capture": null,
+          "msg_complete_ru": "",
+          "msg_complete_en": ""
+        }
+      ],
+      "on_init_actions": [],
+      "on_complete_actions": [
+        {
+          "type": "start_next_quest",
+          "target_quest_id": "ch4a_sub_cache",
+          "link_role": "subquest"
+        }
+      ],
+      "on_fail_actions": [],
+      "taken_info": "ch4a_sub_ammo_taken",
+      "complete_info": "ch4a_sub_ammo_done",
+      "available_info": "",
+      "done_info": "",
+      "cleanup_infos": [],
+      "extra_condlists": []
+    },
+    {
+      "id": "ch4a_sub_cache",
+      "title_ru": "Звено: Тайник",
+      "title_en": "",
+      "descr_ru": "Проверить тайник второго колена за блокпостом.",
+      "descr_en": "",
+      "giver_npc": "esc_3_16_military_trader",
+      "reward_money": 1800,
+      "reward_item": "",
+      "reward_item_count": 1,
+      "is_storyline": false,
+      "requires_warfare": false,
+      "take_dialog": {
+        "id": "ch4a_sub_cache_take",
+        "npc_id": "esc_3_16_military_trader",
+        "preconditions": [
+          {
+            "type": "has_info",
+            "info": "ch4a_sub_ammo_done"
+          },
+          {
+            "type": "dont_has_info",
+            "info": "ch4a_sub_cache_taken"
+          },
+          {
+            "type": "dont_has_info",
+            "info": "ch4a_sub_cache_done"
+          }
+        ],
+        "phrases": [
+          {
+            "id": "p0",
+            "speaker": "actor",
+            "text_ru": "Товарищ майор, разведка нашла тайник.",
+            "text_en": "",
+            "conditions": [
+              {
+                "type": "has_info",
+                "info": "ch4a_sub_ammo_done"
+              },
+              {
+                "type": "dont_has_info",
+                "info": "ch4a_sub_cache_taken"
+              },
+              {
+                "type": "dont_has_info",
+                "info": "ch4a_sub_cache_done"
+              }
+            ],
+            "actions": [],
+            "children": [
+              {
+                "id": "p1",
+                "speaker": "npc",
+                "text_ru": "Проверь тайник. Там может быть ценное снаряжение.",
+                "text_en": "",
+                "conditions": [],
+                "actions": [],
+                "children": [
+                  {
+                    "id": "p2",
+                    "speaker": "actor",
+                    "text_ru": "Принял. Выполню.",
+                    "text_en": "",
+                    "conditions": [],
+                    "actions": [
+                      {
+                        "type": "give_task",
+                        "task_id": "ch4a_sub_cache"
+                      },
+                      {
+                        "type": "give_info",
+                        "info": "ch4a_sub_cache_taken"
+                      }
+                    ],
+                    "children": []
+                  },
+                  {
+                    "id": "p3",
+                    "speaker": "actor",
+                    "text_ru": "Пока не готов. Позже.",
+                    "text_en": "",
+                    "conditions": [],
+                    "actions": [],
+                    "children": []
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "mode": "repeatable",
+        "max_completions": 0,
+        "task_title_ru": "",
+        "task_descr_ru": "",
+        "task_target_alias": ""
+      },
+      "stages": [
+        {
+          "id": "s1",
+          "title_ru": "Уничтожить противника",
+          "title_en": "",
+          "descr_ru": "Проверить тайник второго колена за блокпостом.",
+          "descr_en": "",
+          "target_alias": "esc_smart_terrain_5_4",
+          "target_squad_id": "",
+          "start_actions": [
+            {
+              "type": "spawn_squad",
+              "squad_alias": "custom_ch4a_sub_cache_dead",
+              "smart_alias": "esc_smart_terrain_5_4",
+              "mode": "story"
+            }
+          ],
+          "dialogs": [],
+          "transition_conditions": [
+            {
+              "type": "has_info",
+              "info": "ch4a_sub_cache_dead"
+            }
+          ],
+          "fail_conditions": [],
+          "descr_variants": [],
+          "target_variants": [],
+          "warfare_capture": null,
+          "msg_complete_ru": "",
+          "msg_complete_en": ""
+        },
+        {
+          "id": "s_ret",
+          "title_ru": "Вернуться к майору Журову с докладом",
+          "title_en": "Report back to esc_3_16_military_trader",
+          "descr_ru": "Вернуться к майору Журову (esc_smart_terrain_3_16) и доложить о выполнении задания.",
+          "descr_en": "Вернуться к майору Журову (esc_smart_terrain_3_16) и доложить о выполнении задания.",
+          "target_alias": "esc_3_16_military_trader",
+          "target_squad_id": "",
+          "start_actions": [],
+          "dialogs": [
+            {
+              "id": "ch4a_sub_cache_turnin",
+              "npc_id": "esc_3_16_military_trader",
+              "preconditions": [
+                {
+                  "type": "has_info",
+                  "info": "ch4a_sub_cache_taken"
+                },
+                {
+                  "type": "dont_has_info",
+                  "info": "ch4a_sub_cache_done"
+                },
+                {
+                  "type": "has_info",
+                  "info": "ch4a_sub_cache_dead"
+                },
+                {
+                  "type": "dont_has_info",
+                  "info": "ch4a_sub_cache_report_done"
+                }
+              ],
+              "phrases": [
+                {
+                  "id": "p0",
+                  "speaker": "actor",
+                  "text_ru": "Товарищ майор, задание выполнено. Докладываю.",
+                  "text_en": "",
+                  "conditions": [
+                    {
+                      "type": "has_info",
+                      "info": "ch4a_sub_cache_taken"
+                    },
+                    {
+                      "type": "dont_has_info",
+                      "info": "ch4a_sub_cache_done"
+                    },
+                    {
+                      "type": "has_info",
+                      "info": "ch4a_sub_cache_dead"
+                    },
+                    {
+                      "type": "dont_has_info",
+                      "info": "ch4a_sub_cache_report_done"
+                    }
+                  ],
+                  "actions": [
+                    {
+                      "type": "complete_task",
+                      "task_id": "ch4a_sub_cache"
+                    },
+                    {
+                      "type": "give_money",
+                      "amount": 1800
+                    },
+                    {
+                      "type": "give_item",
+                      "item_alias": "medkit",
+                      "count": 2
+                    },
+                    {
+                      "type": "give_info",
+                      "info": "ch4a_sub_cache_done"
+                    },
+                    {
+                      "type": "give_info",
+                      "info": "ch4a_sub_cache_report_done"
+                    }
+                  ],
+                  "children": [
+                    {
+                      "id": "p1",
+                      "speaker": "npc",
+                      "text_ru": "Хорошая работа. Награда и благодарность отряда.",
+                      "text_en": "",
+                      "conditions": [],
+                      "actions": [],
+                      "children": []
+                    }
+                  ]
+                }
+              ],
+              "mode": "repeatable",
+              "max_completions": 0,
+              "task_title_ru": "",
+              "task_descr_ru": "",
+              "task_target_alias": ""
+            }
+          ],
+          "transition_conditions": [],
+          "fail_conditions": [],
+          "descr_variants": [],
+          "target_variants": [],
+          "warfare_capture": null,
+          "msg_complete_ru": "",
+          "msg_complete_en": ""
+        }
+      ],
+      "on_init_actions": [],
+      "on_complete_actions": [],
+      "on_fail_actions": [],
+      "taken_info": "ch4a_sub_cache_taken",
+      "complete_info": "ch4a_sub_cache_done",
+      "available_info": "",
+      "done_info": "",
+      "cleanup_infos": [],
+      "extra_condlists": []
+    },
+    {
+      "id": "ch4b_sub_guide",
+      "title_ru": "Звено: Проводник",
+      "title_en": "",
+      "descr_ru": "Найти проводника по болотам и вывести его к Кордону.",
+      "descr_en": "",
+      "giver_npc": "esc_3_16_military_trader",
+      "reward_money": 1400,
+      "reward_item": "",
+      "reward_item_count": 1,
+      "is_storyline": false,
+      "requires_warfare": false,
+      "take_dialog": {
+        "id": "ch4b_sub_guide_take",
+        "npc_id": "esc_3_16_military_trader",
+        "preconditions": [
+          {
+            "type": "has_info",
+            "info": "ch4b_stealth_bridge_ready"
+          },
+          {
+            "type": "dont_has_info",
+            "info": "ch4b_sub_guide_taken"
+          },
+          {
+            "type": "dont_has_info",
+            "info": "ch4b_sub_guide_done"
+          }
+        ],
+        "phrases": [
+          {
+            "id": "p0",
+            "speaker": "actor",
+            "text_ru": "Товарищ майор, нужен проводник по болотам.",
+            "text_en": "",
+            "conditions": [
+              {
+                "type": "has_info",
+                "info": "ch4b_stealth_bridge_ready"
+              },
+              {
+                "type": "dont_has_info",
+                "info": "ch4b_sub_guide_taken"
+              },
+              {
+                "type": "dont_has_info",
+                "info": "ch4b_sub_guide_done"
+              }
+            ],
+            "actions": [],
+            "children": [
+              {
+                "id": "p1",
+                "speaker": "npc",
+                "text_ru": "Найди его у патруля и прикрой отход.",
+                "text_en": "",
+                "conditions": [],
+                "actions": [],
+                "children": [
+                  {
+                    "id": "p2",
+                    "speaker": "actor",
+                    "text_ru": "Принял. Выполню.",
+                    "text_en": "",
+                    "conditions": [],
+                    "actions": [
+                      {
+                        "type": "give_task",
+                        "task_id": "ch4b_sub_guide"
+                      },
+                      {
+                        "type": "give_info",
+                        "info": "ch4b_sub_guide_taken"
+                      }
+                    ],
+                    "children": []
+                  },
+                  {
+                    "id": "p3",
+                    "speaker": "actor",
+                    "text_ru": "Пока не готов. Позже.",
+                    "text_en": "",
+                    "conditions": [],
+                    "actions": [],
+                    "children": []
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "mode": "repeatable",
+        "max_completions": 0,
+        "task_title_ru": "",
+        "task_descr_ru": "",
+        "task_target_alias": ""
+      },
+      "stages": [
+        {
+          "id": "s1",
+          "title_ru": "Уничтожить противника",
+          "title_en": "",
+          "descr_ru": "Найти проводника по болотам и вывести его к Кордону.",
+          "descr_en": "",
+          "target_alias": "esc_smart_terrain_5_4",
+          "target_squad_id": "",
+          "start_actions": [
+            {
+              "type": "spawn_squad",
+              "squad_alias": "custom_ch4b_sub_guide_dead",
+              "smart_alias": "esc_smart_terrain_5_4",
+              "mode": "story"
+            }
+          ],
+          "dialogs": [],
+          "transition_conditions": [
+            {
+              "type": "has_info",
+              "info": "ch4b_sub_guide_dead"
+            }
+          ],
+          "fail_conditions": [],
+          "descr_variants": [],
+          "target_variants": [],
+          "warfare_capture": null,
+          "msg_complete_ru": "",
+          "msg_complete_en": ""
+        },
+        {
+          "id": "s_ret",
+          "title_ru": "Вернуться к майору Журову с докладом",
+          "title_en": "Report back to esc_3_16_military_trader",
+          "descr_ru": "Вернуться к майору Журову (esc_smart_terrain_3_16) и доложить о выполнении задания.",
+          "descr_en": "Вернуться к майору Журову (esc_smart_terrain_3_16) и доложить о выполнении задания.",
+          "target_alias": "esc_3_16_military_trader",
+          "target_squad_id": "",
+          "start_actions": [],
+          "dialogs": [
+            {
+              "id": "ch4b_sub_guide_turnin",
+              "npc_id": "esc_3_16_military_trader",
+              "preconditions": [
+                {
+                  "type": "has_info",
+                  "info": "ch4b_sub_guide_taken"
+                },
+                {
+                  "type": "dont_has_info",
+                  "info": "ch4b_sub_guide_done"
+                },
+                {
+                  "type": "has_info",
+                  "info": "ch4b_sub_guide_dead"
+                },
+                {
+                  "type": "dont_has_info",
+                  "info": "ch4b_sub_guide_report_done"
+                }
+              ],
+              "phrases": [
+                {
+                  "id": "p0",
+                  "speaker": "actor",
+                  "text_ru": "Товарищ майор, задание выполнено. Докладываю.",
+                  "text_en": "",
+                  "conditions": [
+                    {
+                      "type": "has_info",
+                      "info": "ch4b_sub_guide_taken"
+                    },
+                    {
+                      "type": "dont_has_info",
+                      "info": "ch4b_sub_guide_done"
+                    },
+                    {
+                      "type": "has_info",
+                      "info": "ch4b_sub_guide_dead"
+                    },
+                    {
+                      "type": "dont_has_info",
+                      "info": "ch4b_sub_guide_report_done"
+                    }
+                  ],
+                  "actions": [
+                    {
+                      "type": "complete_task",
+                      "task_id": "ch4b_sub_guide"
+                    },
+                    {
+                      "type": "give_money",
+                      "amount": 1400
+                    },
+                    {
+                      "type": "give_item",
+                      "item_alias": "medkit",
+                      "count": 2
+                    },
+                    {
+                      "type": "give_info",
+                      "info": "ch4b_sub_guide_done"
+                    },
+                    {
+                      "type": "give_info",
+                      "info": "ch4b_sub_guide_report_done"
+                    }
+                  ],
+                  "children": [
+                    {
+                      "id": "p1",
+                      "speaker": "npc",
+                      "text_ru": "Хорошая работа. Награда и благодарность отряда.",
+                      "text_en": "",
+                      "conditions": [],
+                      "actions": [],
+                      "children": []
+                    }
+                  ]
+                }
+              ],
+              "mode": "repeatable",
+              "max_completions": 0,
+              "task_title_ru": "",
+              "task_descr_ru": "",
+              "task_target_alias": ""
+            }
+          ],
+          "transition_conditions": [],
+          "fail_conditions": [],
+          "descr_variants": [],
+          "target_variants": [],
+          "warfare_capture": null,
+          "msg_complete_ru": "",
+          "msg_complete_en": ""
+        }
+      ],
+      "on_init_actions": [],
+      "on_complete_actions": [],
+      "on_fail_actions": [],
+      "taken_info": "ch4b_sub_guide_taken",
+      "complete_info": "ch4b_sub_guide_done",
+      "available_info": "",
+      "done_info": "",
+      "cleanup_infos": [],
+      "extra_condlists": []
+    },
+    {
+      "id": "ch6_sub_generator",
+      "title_ru": "Звено: Генератор",
+      "title_en": "",
+      "descr_ru": "Защитить резервный генератор от нападения бандитов.",
+      "descr_en": "",
+      "giver_npc": "esc_3_16_military_trader",
+      "reward_money": 1600,
+      "reward_item": "",
+      "reward_item_count": 1,
+      "is_storyline": false,
+      "requires_warfare": false,
+      "take_dialog": {
+        "id": "ch6_sub_generator_take",
+        "npc_id": "esc_3_16_military_trader",
+        "preconditions": [
+          {
+            "type": "has_info",
+            "info": "ch6_breakthrough_bridge_ready"
+          },
+          {
+            "type": "dont_has_info",
+            "info": "ch6_sub_generator_taken"
+          },
+          {
+            "type": "dont_has_info",
+            "info": "ch6_sub_generator_done"
+          }
+        ],
+        "phrases": [
+          {
+            "id": "p0",
+            "speaker": "actor",
+            "text_ru": "Товарищ майор, проверю резервный генератор.",
+            "text_en": "",
+            "conditions": [
+              {
+                "type": "has_info",
+                "info": "ch6_breakthrough_bridge_ready"
+              },
+              {
+                "type": "dont_has_info",
+                "info": "ch6_sub_generator_taken"
+              },
+              {
+                "type": "dont_has_info",
+                "info": "ch6_sub_generator_done"
+              }
+            ],
+            "actions": [],
+            "children": [
+              {
+                "id": "p1",
+                "speaker": "npc",
+                "text_ru": "Бандиты могут попытаться его отключить. Не дай им.",
+                "text_en": "",
+                "conditions": [],
+                "actions": [],
+                "children": [
+                  {
+                    "id": "p2",
+                    "speaker": "actor",
+                    "text_ru": "Принял. Выполню.",
+                    "text_en": "",
+                    "conditions": [],
+                    "actions": [
+                      {
+                        "type": "give_task",
+                        "task_id": "ch6_sub_generator"
+                      },
+                      {
+                        "type": "give_info",
+                        "info": "ch6_sub_generator_taken"
+                      }
+                    ],
+                    "children": []
+                  },
+                  {
+                    "id": "p3",
+                    "speaker": "actor",
+                    "text_ru": "Пока не готов. Позже.",
+                    "text_en": "",
+                    "conditions": [],
+                    "actions": [],
+                    "children": []
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "mode": "repeatable",
+        "max_completions": 0,
+        "task_title_ru": "",
+        "task_descr_ru": "",
+        "task_target_alias": ""
+      },
+      "stages": [
+        {
+          "id": "s1",
+          "title_ru": "Уничтожить противника",
+          "title_en": "",
+          "descr_ru": "Защитить резервный генератор от нападения бандитов.",
+          "descr_en": "",
+          "target_alias": "esc_smart_terrain_5_4",
+          "target_squad_id": "",
+          "start_actions": [
+            {
+              "type": "spawn_squad",
+              "squad_alias": "custom_ch6_sub_generator_dead",
+              "smart_alias": "esc_smart_terrain_5_4",
+              "mode": "story"
+            }
+          ],
+          "dialogs": [],
+          "transition_conditions": [
+            {
+              "type": "has_info",
+              "info": "ch6_sub_generator_dead"
+            }
+          ],
+          "fail_conditions": [],
+          "descr_variants": [],
+          "target_variants": [],
+          "warfare_capture": null,
+          "msg_complete_ru": "",
+          "msg_complete_en": ""
+        },
+        {
+          "id": "s_ret",
+          "title_ru": "Вернуться к майору Журову с докладом",
+          "title_en": "Report back to esc_3_16_military_trader",
+          "descr_ru": "Вернуться к майору Журову (esc_smart_terrain_3_16) и доложить о выполнении задания.",
+          "descr_en": "Вернуться к майору Журову (esc_smart_terrain_3_16) и доложить о выполнении задания.",
+          "target_alias": "esc_3_16_military_trader",
+          "target_squad_id": "",
+          "start_actions": [],
+          "dialogs": [
+            {
+              "id": "ch6_sub_generator_turnin",
+              "npc_id": "esc_3_16_military_trader",
+              "preconditions": [
+                {
+                  "type": "has_info",
+                  "info": "ch6_sub_generator_taken"
+                },
+                {
+                  "type": "dont_has_info",
+                  "info": "ch6_sub_generator_done"
+                },
+                {
+                  "type": "has_info",
+                  "info": "ch6_sub_generator_dead"
+                },
+                {
+                  "type": "dont_has_info",
+                  "info": "ch6_sub_generator_report_done"
+                }
+              ],
+              "phrases": [
+                {
+                  "id": "p0",
+                  "speaker": "actor",
+                  "text_ru": "Товарищ майор, задание выполнено. Докладываю.",
+                  "text_en": "",
+                  "conditions": [
+                    {
+                      "type": "has_info",
+                      "info": "ch6_sub_generator_taken"
+                    },
+                    {
+                      "type": "dont_has_info",
+                      "info": "ch6_sub_generator_done"
+                    },
+                    {
+                      "type": "has_info",
+                      "info": "ch6_sub_generator_dead"
+                    },
+                    {
+                      "type": "dont_has_info",
+                      "info": "ch6_sub_generator_report_done"
+                    }
+                  ],
+                  "actions": [
+                    {
+                      "type": "complete_task",
+                      "task_id": "ch6_sub_generator"
+                    },
+                    {
+                      "type": "give_money",
+                      "amount": 1600
+                    },
+                    {
+                      "type": "give_item",
+                      "item_alias": "medkit",
+                      "count": 2
+                    },
+                    {
+                      "type": "give_info",
+                      "info": "ch6_sub_generator_done"
+                    },
+                    {
+                      "type": "give_info",
+                      "info": "ch6_sub_generator_report_done"
+                    }
+                  ],
+                  "children": [
+                    {
+                      "id": "p1",
+                      "speaker": "npc",
+                      "text_ru": "Хорошая работа. Награда и благодарность отряда.",
+                      "text_en": "",
+                      "conditions": [],
+                      "actions": [],
+                      "children": []
+                    }
+                  ]
+                }
+              ],
+              "mode": "repeatable",
+              "max_completions": 0,
+              "task_title_ru": "",
+              "task_descr_ru": "",
+              "task_target_alias": ""
+            }
+          ],
+          "transition_conditions": [],
+          "fail_conditions": [],
+          "descr_variants": [],
+          "target_variants": [],
+          "warfare_capture": null,
+          "msg_complete_ru": "",
+          "msg_complete_en": ""
+        }
+      ],
+      "on_init_actions": [],
+      "on_complete_actions": [],
+      "on_fail_actions": [],
+      "taken_info": "ch6_sub_generator_taken",
+      "complete_info": "ch6_sub_generator_done",
+      "available_info": "",
+      "done_info": "",
+      "cleanup_infos": [],
+      "extra_condlists": []
+    },
+    {
+      "id": "ch6_sub_medkit",
+      "title_ru": "Звено: Медикаменты",
+      "title_en": "",
+      "descr_ru": "Отбить у противника партию медикаментов для отряда.",
+      "descr_en": "",
+      "giver_npc": "esc_3_16_military_trader",
+      "reward_money": 1600,
+      "reward_item": "",
+      "reward_item_count": 1,
+      "is_storyline": false,
+      "requires_warfare": false,
+      "take_dialog": {
+        "id": "ch6_sub_medkit_take",
+        "npc_id": "esc_3_16_military_trader",
+        "preconditions": [
+          {
+            "type": "has_info",
+            "info": "ch6_breakthrough_bridge_ready"
+          },
+          {
+            "type": "dont_has_info",
+            "info": "ch6_sub_medkit_taken"
+          },
+          {
+            "type": "dont_has_info",
+            "info": "ch6_sub_medkit_done"
+          }
+        ],
+        "phrases": [
+          {
+            "id": "p0",
+            "speaker": "actor",
+            "text_ru": "Товарищ майор, отряду нужны медикаменты.",
+            "text_en": "",
+            "conditions": [
+              {
+                "type": "has_info",
+                "info": "ch6_breakthrough_bridge_ready"
+              },
+              {
+                "type": "dont_has_info",
+                "info": "ch6_sub_medkit_taken"
+              },
+              {
+                "type": "dont_has_info",
+                "info": "ch6_sub_medkit_done"
+              }
+            ],
+            "actions": [],
+            "children": [
+              {
+                "id": "p1",
+                "speaker": "npc",
+                "text_ru": "Забери их у бандитов на складе.",
+                "text_en": "",
+                "conditions": [],
+                "actions": [],
+                "children": [
+                  {
+                    "id": "p2",
+                    "speaker": "actor",
+                    "text_ru": "Принял. Выполню.",
+                    "text_en": "",
+                    "conditions": [],
+                    "actions": [
+                      {
+                        "type": "give_task",
+                        "task_id": "ch6_sub_medkit"
+                      },
+                      {
+                        "type": "give_info",
+                        "info": "ch6_sub_medkit_taken"
+                      }
+                    ],
+                    "children": []
+                  },
+                  {
+                    "id": "p3",
+                    "speaker": "actor",
+                    "text_ru": "Пока не готов. Позже.",
+                    "text_en": "",
+                    "conditions": [],
+                    "actions": [],
+                    "children": []
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "mode": "repeatable",
+        "max_completions": 0,
+        "task_title_ru": "",
+        "task_descr_ru": "",
+        "task_target_alias": ""
+      },
+      "stages": [
+        {
+          "id": "s1",
+          "title_ru": "Уничтожить противника",
+          "title_en": "",
+          "descr_ru": "Отбить у противника партию медикаментов для отряда.",
+          "descr_en": "",
+          "target_alias": "esc_smart_terrain_5_4",
+          "target_squad_id": "",
+          "start_actions": [
+            {
+              "type": "spawn_squad",
+              "squad_alias": "custom_ch6_sub_medkit_dead",
+              "smart_alias": "esc_smart_terrain_5_4",
+              "mode": "story"
+            }
+          ],
+          "dialogs": [],
+          "transition_conditions": [
+            {
+              "type": "has_info",
+              "info": "ch6_sub_medkit_dead"
+            }
+          ],
+          "fail_conditions": [],
+          "descr_variants": [],
+          "target_variants": [],
+          "warfare_capture": null,
+          "msg_complete_ru": "",
+          "msg_complete_en": ""
+        },
+        {
+          "id": "s_ret",
+          "title_ru": "Вернуться к майору Журову с докладом",
+          "title_en": "Report back to esc_3_16_military_trader",
+          "descr_ru": "Вернуться к майору Журову (esc_smart_terrain_3_16) и доложить о выполнении задания.",
+          "descr_en": "Вернуться к майору Журову (esc_smart_terrain_3_16) и доложить о выполнении задания.",
+          "target_alias": "esc_3_16_military_trader",
+          "target_squad_id": "",
+          "start_actions": [],
+          "dialogs": [
+            {
+              "id": "ch6_sub_medkit_turnin",
+              "npc_id": "esc_3_16_military_trader",
+              "preconditions": [
+                {
+                  "type": "has_info",
+                  "info": "ch6_sub_medkit_taken"
+                },
+                {
+                  "type": "dont_has_info",
+                  "info": "ch6_sub_medkit_done"
+                },
+                {
+                  "type": "has_info",
+                  "info": "ch6_sub_medkit_dead"
+                },
+                {
+                  "type": "dont_has_info",
+                  "info": "ch6_sub_medkit_report_done"
+                }
+              ],
+              "phrases": [
+                {
+                  "id": "p0",
+                  "speaker": "actor",
+                  "text_ru": "Товарищ майор, задание выполнено. Докладываю.",
+                  "text_en": "",
+                  "conditions": [
+                    {
+                      "type": "has_info",
+                      "info": "ch6_sub_medkit_taken"
+                    },
+                    {
+                      "type": "dont_has_info",
+                      "info": "ch6_sub_medkit_done"
+                    },
+                    {
+                      "type": "has_info",
+                      "info": "ch6_sub_medkit_dead"
+                    },
+                    {
+                      "type": "dont_has_info",
+                      "info": "ch6_sub_medkit_report_done"
+                    }
+                  ],
+                  "actions": [
+                    {
+                      "type": "complete_task",
+                      "task_id": "ch6_sub_medkit"
+                    },
+                    {
+                      "type": "give_money",
+                      "amount": 1600
+                    },
+                    {
+                      "type": "give_item",
+                      "item_alias": "medkit",
+                      "count": 2
+                    },
+                    {
+                      "type": "give_info",
+                      "info": "ch6_sub_medkit_done"
+                    },
+                    {
+                      "type": "give_info",
+                      "info": "ch6_sub_medkit_report_done"
+                    }
+                  ],
+                  "children": [
+                    {
+                      "id": "p1",
+                      "speaker": "npc",
+                      "text_ru": "Хорошая работа. Награда и благодарность отряда.",
+                      "text_en": "",
+                      "conditions": [],
+                      "actions": [],
+                      "children": []
+                    }
+                  ]
+                }
+              ],
+              "mode": "repeatable",
+              "max_completions": 0,
+              "task_title_ru": "",
+              "task_descr_ru": "",
+              "task_target_alias": ""
+            }
+          ],
+          "transition_conditions": [],
+          "fail_conditions": [],
+          "descr_variants": [],
+          "target_variants": [],
+          "warfare_capture": null,
+          "msg_complete_ru": "",
+          "msg_complete_en": ""
+        }
+      ],
+      "on_init_actions": [],
+      "on_complete_actions": [],
+      "on_fail_actions": [],
+      "taken_info": "ch6_sub_medkit_taken",
+      "complete_info": "ch6_sub_medkit_done",
+      "available_info": "",
+      "done_info": "",
+      "cleanup_infos": [],
+      "extra_condlists": []
+    }
+  ],
+  "free_dialogs": [
+    {
+      "id": "major_situation",
+      "npc_id": "esc_3_16_military_trader",
+      "preconditions": [],
+      "phrases": [
+        {
+          "id": "p0",
+          "speaker": "actor",
+          "text_ru": "Товарищ майор, какова обстановка на Кордоне?",
+          "text_en": "",
+          "conditions": [],
+          "actions": [],
+          "children": [
+            {
+              "id": "p1",
+              "speaker": "npc",
+              "text_ru": "Неспокойно. Бандиты жмут сталкеров. Держи ухо востро и не ходи один.",
+              "text_en": "",
+              "conditions": [],
+              "actions": [],
+              "children": []
+            }
+          ]
+        }
+      ],
+      "mode": "repeatable",
+      "max_completions": 0,
+      "task_title_ru": "",
+      "task_descr_ru": "",
+      "task_target_alias": ""
+    },
+    {
+      "id": "major_supply",
+      "npc_id": "esc_3_16_military_trader",
+      "preconditions": [],
+      "phrases": [
+        {
+          "id": "p0",
+          "speaker": "actor",
+          "text_ru": "Товарищ майор, выдайте сухпаёк и аптечку.",
+          "text_en": "",
+          "conditions": [],
+          "actions": [
+            {
+              "type": "give_item",
+              "item_alias": "medkit",
+              "count": 1
+            },
+            {
+              "type": "give_item",
+              "item_alias": "bandage",
+              "count": 2
+            }
+          ],
+          "children": [
+            {
+              "id": "p1",
+              "speaker": "npc",
+              "text_ru": "Держи, сталкер. Это в последний раз бесплатно.",
+              "text_en": "",
+              "conditions": [],
+              "actions": [],
+              "children": []
+            }
+          ]
+        }
+      ],
+      "mode": "one_time",
+      "max_completions": 1,
+      "task_title_ru": "",
+      "task_descr_ru": "",
+      "task_target_alias": ""
+    },
+    {
+      "id": "major_pda_side",
+      "npc_id": "esc_3_16_military_trader",
+      "preconditions": [],
+      "phrases": [
+        {
+          "id": "p0",
+          "speaker": "actor",
+          "text_ru": "Товарищ майор, есть мелкая работа для меня?",
+          "text_en": "",
+          "conditions": [
+            {
+              "type": "dont_has_info",
+              "info": "major_pda_taken"
+            },
+            {
+              "type": "has_info",
+              "info": "major_pda_taken"
+            },
+            {
+              "type": "has_item",
+              "item_alias": "itm_pda_common",
+              "count": 1
+            },
+            {
+              "type": "dont_has_info",
+              "info": "major_pda_done"
+            }
+          ],
+          "actions": [],
+          "children": [
+            {
+              "id": "p1",
+              "speaker": "npc",
+              "text_ru": "Найди ПДА у Волка на южном посту и принеси мне.",
+              "text_en": "",
+              "conditions": [],
+              "actions": [],
+              "children": [
+                {
+                  "id": "p2",
+                  "speaker": "actor",
+                  "text_ru": "Возьмусь. ПДА принесу.",
+                  "text_en": "",
+                  "conditions": [],
+                  "actions": [
+                    {
+                      "type": "give_task"
+                    },
+                    {
+                      "type": "give_info",
+                      "info": "major_pda_taken"
+                    },
+                    {
+                      "type": "spawn_npc_item",
+                      "item_alias": "itm_pda_common",
+                      "target_alias": "esc_2_12_stalker_wolf",
+                      "count": 1
+                    }
+                  ],
+                  "children": []
+                }
+              ]
+            },
+            {
+              "id": "p3",
+              "speaker": "npc",
+              "text_ru": "ПДА у тебя? Отлично, давай сюда.",
+              "text_en": "",
+              "conditions": [],
+              "actions": [],
+              "children": [
+                {
+                  "id": "p4",
+                  "speaker": "actor",
+                  "text_ru": "Вот ПДА, товарищ майор.",
+                  "text_en": "",
+                  "conditions": [],
+                  "actions": [
+                    {
+                      "type": "take_item",
+                      "item_alias": "itm_pda_common",
+                      "count": 1
+                    },
+                    {
+                      "type": "complete_task"
+                    },
+                    {
+                      "type": "give_money",
+                      "amount": 2000
+                    },
+                    {
+                      "type": "give_item",
+                      "item_alias": "medkit",
+                      "count": 1
+                    },
+                    {
+                      "type": "give_info",
+                      "info": "major_pda_done"
+                    }
+                  ],
+                  "children": []
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "mode": "side_task_once",
+      "max_completions": 1,
+      "task_title_ru": "Найти ПДА в овраге",
+      "task_descr_ru": "Обыскать овраг у КПК, найти ПДА и вернуться к майору Журову.",
+      "task_target_alias": ""
+    }
+  ]
+}

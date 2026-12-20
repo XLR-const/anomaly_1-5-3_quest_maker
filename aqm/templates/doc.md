@@ -6,7 +6,7 @@
 
 Этот файл описывает **весь публичный контракт** конструктора квестов: модели данных,
 правила генерации игровых файлов, ограничения рантайма X-Ray и эталонный шаблон
-сложного сюжета. Прочитав только `API_v2.md`, можно писать новые Python-скрипты квестов
+сложного сюжета. Прочитав только `doc.md`, можно писать новые Python-скрипты квестов
 без изучения исходников ядра.
 
 ---
@@ -15,15 +15,18 @@
 
 ## Установка пакета
 
-SDK поставляется одним wheel-файлом `aqm-1.0.0-py3-none-any.whl`, внутри которого
-уже лежат SQLite-база ассетов (`aqm/data/anomaly_db.sqlite`) и шаблоны
-(`aqm/templates/*`). Установите wheel в любое виртуальное окружение:
+SDK поставляется одним ALL-IN-ONE wheel-файлом `aqm-1.0.0-py3-none-any.whl`, внутри
+которого уже лежат SQLite-база ассетов (`aqm/data/anomaly_db.sqlite`), шаблоны
+(`aqm/templates/*`), исправленные профили NPC (`aqm/data/vanilla/configs/*`) и полная
+распаковка Anomaly (`aqm/data/unpacked`, ~4216 файлов). Установите wheel в любое
+виртуальное окружение:
 
 ```powershell
 pip install aqm-1.0.0-py3-none-any.whl
 aqm --help
 ```
 
+Зависимости пакета: `pydantic>=2.14`, `PyYAML>=6.0`, `rich>=15.0`, `typer>=0.28`.
 Публичный Python API доступен напрямую из пакета:
 
 ```python
@@ -31,6 +34,28 @@ from aqm import (
     Dialog, ModBuilder, ModProject, Phrase, Quest, Stage,
 )
 ```
+
+## Встроенные данные и порядок поиска конфигов
+
+SDK включает встроенную распаковку Anomaly (`aqm/data/unpacked`).
+Для кастомных NPC используются исправленные профили из `aqm/data/vanilla`.
+
+Порядок поиска исходных конфигов:
+
+1. **`vanilla_root`** — явный аргумент `ModBuilder(vanilla_root=...)`, путь
+   `vanilla_dir` из `aqm.json` или локальная папка `_unpacked` рабочего
+   пространства. Он имеет наивысший приоритет.
+2. **`aqm/data/unpacked`** — встроенная полная распаковка игры (fallback).
+   Благодаря ей SDK самодостаточен: `aqm init` → `aqm build` работает без
+   внешней папки `_unpacked` и без ручной распаковки игры.
+3. Для `CustomNpc(template_npc_id="...")` **исправленные профили из
+   `aqm/data/vanilla` имеют приоритет** над одноимёнными файлами
+   `aqm/data/unpacked` и над данными таблицы `npcs`. Если файла профиля нет
+   ни там, ни там, используются поля строки `npcs` из
+   `aqm/data/anomaly_db.sqlite`.
+
+Итоговая схема загрузки: **`vanilla_root` → `unpacked`**, а для шаблонов
+кастомных NPC поверх этого действует приоритет `aqm/data/vanilla`.
 
 ## Инициализация рабочего пространства
 
@@ -59,15 +84,16 @@ my_story_mod/
 ```
 
 * `db_path: null` — используется вшитая в пакет `aqm/data/anomaly_db.sqlite`;
-* `vanilla_dir: null` — сборка работает автономно, без папки `_unpacked`;
+* `vanilla_dir: null` — используется встроенный fallback `aqm/data/unpacked`;
+  если указать путь, он проверяется первым (`vanilla_root`);
 * существующие файлы `aqm init` не перезаписывает (для перезаписи: `--force`).
 
 `ModBuilder()` без аргументов сам открывает вшитую базу, читает `aqm.json` и
-собирает проект даже при полностью отсутствующей `_unpacked`. Для
-`CustomNpc(template_npc_id="...")` поля шаблона (фракция, иконка, биография,
-visual, ранг, репутация, деньги, supplies) берутся из таблицы `npcs` этой же
-базы; XML ванильной игры нужен только как необязательный источник более полных
-данных.
+собирает проект автономно — полная распаковка Anomaly уже входит в пакет
+(`aqm/data/unpacked`). Для `CustomNpc(template_npc_id="...")` поля шаблона
+(фракция, иконка, биография, visual, ранг, репутация, деньги, supplies) берутся
+из таблицы `npcs` этой же базы, а XML исправленного профиля ищется сначала в
+`aqm/data/vanilla`, затем в `vanilla_root`/`aqm/data/unpacked`.
 
 ## Основные команды CLI
 
@@ -81,9 +107,9 @@ visual, ранг, репутация, деньги, supplies) берутся и�
 
 ```powershell
 aqm validate scripts/example_quest.py --strict
-aqm build scripts/example_quest.py
-aqm merge chapter_01.py chapter_02.py --slug my_story_mod
-aqm search wolf --type npc
+aqm build scripts/example_quest.py      # или просто: aqm build
+aqm merge chapter_01.py chapter_02.py --slug my_story_mod --output output
+aqm search wolf --type npc              # или: aqm search wolf -t npc
 ```
 
 ---
@@ -99,7 +125,13 @@ aqm search wolf --type npc
 |---|---|
 | `[Общее]` | Элемент работает в freeplay, Story и Warfare. Ничего включать не нужно. |
 | `[Story]` | Сюжетный путь: инфопоршни, `on_death`, `condlist_N`, `GiveTask`. Не требует Warfare и не вызывает `sim_squad_warfare`. |
-| `[Warfare]` | Надстройка захвата точек: `WarfareCapture`, `requires_warfare=True`, `SetTarget`, `stage_cleared`. Работает только при включённом Warfare. |
+| `[Warfare]` | Надстройка захвата точек: `WarfareCapture`, `requires_warfare=True`, `stage_cleared`. Работает только при включённом Warfare. |
+
+> **`SetTarget` работает и в Story, и в Warfare.** Ограничение «только Warfare»
+> снято: в Story действие находит уже существующий отряд и назначает ему цель
+> (`stay_time=nil`, `scripted_target=smart_alias`, `force_online=true`), в
+> Warfare — вызывает `sim_squad_warfare.set_target`. Всегда используйте
+> `SetTarget` после `SpawnSquad` для того же отряда (`XRAY-SQUAD-002`).
 
 Правило выбора:
 
@@ -259,8 +291,8 @@ project = ModProject(
 ```python
 builder = ModBuilder(output_dir=Path("output"))
 
-# vanilla_root берётся из aqm.json. Если он не задан и папки _unpacked нет,
-# сборка выполняется автономно, без патча ванильных конфигов.
+# Порядок поиска: явный vanilla_root / vanilla_dir из aqm.json -> встроенная
+# распаковка aqm/data/unpacked. Внешняя _unpacked не обязательна.
 if not builder.build_project(project):
     raise SystemExit("Сборка не удалась: смотрите logs/app.log.")
 
@@ -275,12 +307,17 @@ print(f"Готовый мод: {builder.output_dir}")
 - `scripts/<slug>_quests.script`;
 - пропатченная копия `configs/system.ltx`;
 - пропатченные копии `configs/gameplay/character_desc_<level>.xml` для всех
-  локаций, к которым привязаны диалоги.
+  локаций, к которым привязаны диалоги;
+- при `project.npcs` — `configs/creatures/spawn_sections_<slug>.ltx`,
+  `configs/gameplay/npc_profile_<slug>.xml`, `configs/gameplay/character_desc_<slug>.xml`
+  и патченный индекс `configs/creatures/spawn_sections.ltx`;
+- при `project.squads` — `configs/misc/squad_descr/squad_descr_<slug>.ltx` и
+  патченный индекс `configs/misc/squad_descr/squad_descr.ltx`.
 
-> **Важно:** `_unpacked` полностью необязательна. Без неё `ModBuilder()`
-> создаёт минимальный `system.ltx`, пропускает патч ванильных профилей и
-> собирает мод автономно. Временное fake-дерево нужно только для проверки
-> точного патча `system.ltx`/`character_desc_*.xml`.
+> **Важно:** внешняя `_unpacked` необязательна: в пакет уже входит
+> `aqm/data/unpacked`. Если `vanilla_root` не задан, SDK берёт конфиги оттуда
+> (а исправленные профили NPC — из `aqm/data/vanilla`). Явный `vanilla_root`
+> всегда проверяется первым, затем используется `aqm/data/unpacked`.
 
 ### Чек-лист валидности перед сборкой
 
@@ -1247,7 +1284,7 @@ class ModProject(BaseModel):
 | `required_mods` | `list[str]` | `[]` | Декларативный список зависимостей. Ядро его не проверяет. |
 | `quests` | `dict[str, Quest]` | `{}` | Карта квестов. Ключ обязан совпадать с `Quest.id`. |
 | `dialogs` | `dict[str, Dialog]` | `{}` | Карта диалогов. Ключ может отличаться от `Dialog.id`; канонический ID всегда берётся из модели. |
-| `npcs` | `dict[str, CustomNpc]` | `{}` | Карта кастомных NPC. Ключ обязан совпадать с `CustomNpc.id`. При непустой карте генерируются `spawn_sections_<slug>.ltx`, `npc_profile_<slug>.xml` и `character_desc_<slug>.xml`. |
+| `npcs` | `dict[str, CustomNpc]` | `{}` | Карта кастомных NPC. Ключ обязан совпадать с `CustomNpc.id`. При непустой карте генерируются `spawn_sections_<slug>.ltx` (подключается через `configs/creatures/spawn_sections.ltx`, не через `system.ltx`), `npc_profile_<slug>.xml`, `character_desc_<slug>.xml` и дежурный диалог `<npc.id>_default_talk`. |
 | `squads` | `dict[str, CustomSquad]` | `{}` | Карта кастомных секций отрядов. Ключ обязан совпадать с `CustomSquad.id`. При непустой карте сборщик пишет `squad_descr_<slug>.ltx`. |
 
 Валидатор `ModProject._validate_cross_references` проверяет:
@@ -1409,9 +1446,10 @@ class CustomSquad(BaseModel):
 > она должна отличаться от `SpawnSquad.smart_alias`.
 
 > **`npc_in_squad`.** Формат `[n]` или `[min, max]`; `max` не должен
-> превышать число шаблонов в `npc` + `npc_random`. Иначе
-> `CAT-SQUAD-005`/`XRAY-SQUAD-001` (WARNING): движок может переспавнить или
-> подменить NPC. Для детерминированного отряда задавайте явные шаблоны.
+> превышать число шаблонов в `npc` + `npc_random` (а при пустом составе
+> допустим только `template_squad_id`). Иначе `CAT-SQUAD-005` (WARNING,
+> `CatalogValidator`): движок может переспавнить или подменить NPC. Для
+> детерминированного отряда задавайте явные шаблоны.
 
 Пример проекта `[Story]`:
 
@@ -1710,14 +1748,21 @@ if report.has_errors:
 
 Вместо этого `ModBuilder` работает как **текстовый патчер**:
 
-1. Копирует ванильный `configs/system.ltx` в выходной каталог.
-2. Дописывает `dialogs_<slug>` в `[dialogs] files`.
-3. Дописывает `character_desc_<level>` в
-   `[profiles] specific_characters_files`.
-4. Копирует ванильный `configs/gameplay/character_desc_<level>.xml`.
-5. Вставляет `<actor_dialog>dialog_id</actor_dialog>` в нужный
+1. Читает ванильные исходники в порядке **`vanilla_root` → `aqm/data/unpacked`**
+   (для профилей `CustomNpc` приоритет у исправленных `aqm/data/vanilla`).
+2. Копирует ванильный `configs/system.ltx` в выходной каталог.
+3. Дописывает `dialogs_<slug>` в `[dialogs] files`.
+4. Дописывает `npc_profile_<slug>` в `[profiles] files` (если есть `project.npcs`).
+5. Дописывает `character_desc_<level>` (и `character_desc_<slug>` для
+   `project.npcs`) в `[profiles] specific_characters_files`.
+6. Копирует ванильный `configs/gameplay/character_desc_<level>.xml` и
+   вставляет `<actor_dialog>dialog_id</actor_dialog>` в нужный
    `<specific_character id="npc_id">`.
-6. Записывает все файлы в Windows-1251.
+7. При `project.npcs` патчит `configs/creatures/spawn_sections.ltx`, добавляя
+   `#include "spawn_sections_<slug>.ltx"`; при `project.squads` патчит
+   `configs/misc/squad_descr/squad_descr.ltx` (в Anomaly 1.5.3 там уже есть
+   glob `squad_descr_*.ltx`, иначе инклюд добавляется явно).
+8. Записывает все файлы в Windows-1251.
 
 Это детерминированный и проверяемый способ, не требующий DLTX и не зависящий от
 порядка загрузки скриптов.
@@ -1729,7 +1774,8 @@ if report.has_errors:
 files = dialogs, dialogs_escape, dialogs_<slug>
 
 [profiles]
-specific_characters_files = character_desc_general, character_desc_escape, character_desc_<level>
+files = npc_profile_<slug>               ; добавляется только при project.npcs
+specific_characters_files = character_desc_general, character_desc_escape, character_desc_<level>, character_desc_<slug>
 ```
 
 - Существующие значения сохраняются.
@@ -1738,6 +1784,11 @@ specific_characters_files = character_desc_general, character_desc_escape, chara
 - Отсутствие секции `[dialogs]`/`[profiles]` или ключа `files`/
   `specific_characters_files` — `BuildError`.
 - BOM и стиль переносов строк исходного файла сохраняются.
+- **`spawn_sections_<slug>.ltx` НЕ подключается в `system.ltx`.** Он
+  подключается в `configs/creatures/spawn_sections.ltx` директивой
+  `#include "spawn_sections_<slug>.ltx"`. Аналогично `squad_descr_<slug>.ltx`
+  подключается в `configs/misc/squad_descr/squad_descr.ltx`, а не в
+  `system.ltx`.
 
 ### Что именно патчится в `character_desc_<level>.xml`
 
@@ -1770,6 +1821,10 @@ specific_characters_files = character_desc_general, character_desc_escape, chara
 
 ## 3.2. Структура выходного каталога
 
+Сборка выполняется в `output/<slug>/gamedata`. Ванильные файлы читаются по
+цепочке **`vanilla_root` → `aqm/data/unpacked`**, а исправленные профили
+кастомных NPC — в первую очередь из `aqm/data/vanilla`.
+
 ```text
 output/<slug>/
 └── gamedata/
@@ -1784,20 +1839,29 @@ output/<slug>/
     │   │   │   └── tm_<slug>.ltx
     │   │   └── squad_descr/
     │   │       ├── squad_descr_<slug>.ltx      # только при project.squads
-    │   │       └── squad_descr.ltx             # патченный индекс (если есть ваниль)
+    │   │       └── squad_descr.ltx             # патченный индекс (vanilla_root/unpacked)
     │   ├── creatures/
     │   │   ├── spawn_sections_<slug>.ltx       # только при project.npcs
-    │   │   └── spawn_sections.ltx              # патченный индекс (если есть ваниль)
+    │   │   └── spawn_sections.ltx              # патченный индекс (vanilla_root/unpacked)
     │   ├── text/
     │   │   ├── rus/
     │   │   │   └── st_<slug>.xml
     │   │   └── eng/
     │   │       └── st_<slug>.xml
     │   └── system.ltx                          # копия ванильного + патч
-    │                                            # либо минимальный автономный файл
     └── scripts/
         └── <slug>_quests.script
 ```
+
+Ключевые связи индексов:
+
+- `configs/creatures/spawn_sections.ltx` получает
+  `#include "spawn_sections_<slug>.ltx"` — именно здесь подключается
+  `spawn_sections_<slug>.ltx`, **а не в `system.ltx`**;
+- `configs/misc/squad_descr/squad_descr.ltx` подключает
+  `squad_descr_<slug>.ltx`;
+- `system.ltx` содержит только `[dialogs] files` (диалоги) и `[profiles]`
+  (`npc_profile_<slug>` и `character_desc_<level>`/`character_desc_<slug>`).
 
 `<slug>` вычисляется из `ModProject.name`:
 
@@ -1845,9 +1909,11 @@ output/<slug>/
     (включая `GiveTask`/`CompleteTask`) исполняются единой функцией
     `dialogs.<dialog_id>_phrase_<n>_action` строго в порядке объявления.
     Второй тег `<action>` движок отбрасывает.
-12. Стартовый диалог кастомного NPC — существующий в игре
-    `dm_hello_dialog` (наследуется из шаблона или подставляется по
-    умолчанию); несуществующий `hello_dialog` не использовать.
+12. Стартовый диалог кастомного NPC — `hello_dialog` (наследуется из
+    шаблона или подставляется по умолчанию). Для каждого `CustomNpc`
+    дополнительно генерируется персональный дежурный диалог
+    `<npc.id>_default_talk` (`phrase 0` Игрок → `<next>1</next>` →
+    `phrase 1` NPC); устаревшее имя стартового диалога не использовать.
 13. `Phrase(id=0)` всегда принадлежит Игроку; чётные ID — Игрок, нечётные —
     NPC. Не начинайте `<actor_dialog>` с реплики NPC.
 
@@ -1979,7 +2045,15 @@ output/<slug>/
 > `(actor, npc, p)`. Функции `task_functor`/`task_status_functor` имеют штатные
 > сигнатуры движка X-Ray и генерируются автоматически — вручную их не пишите.
 
-### Модульная регистрация
+### Модульная регистрация и область видимости Lua
+
+Весь сгенерированный модуль работает в **модульной области видимости Lua**:
+`local QUESTS`, `local registered`, все helper-функции и функции квестов/диалогов
+объявлены как `local` (при большом числе верхнеуровневых `local` генератор
+упаковывает их в локальную таблицу `local M = {}`, чтобы не упереться в лимит
+Lua 5.1/LuaJIT в 200 локальных переменных). Наружу выносятся только штатные
+точки входа движка: `function on_game_start()` и регистрация плоских ключей в
+`task_functor` / `task_status_functor` / `xr_effects` / `dialogs`.
 
 `register()` вызывается на уровне модуля, а также через callback'и загрузки.
 Регистрация идемпотентна и использует только плоские ключи:
@@ -2183,9 +2257,10 @@ builder.build_project(project, validate=False) # отключить предпо
 ### CLI
 
 ```text
+aqm init [target_dir] [--force]
 aqm validate scripts/example_quest.py [--json report.json] [--strict]
-aqm build scripts/example_quest.py
-aqm merge chapter_01.py chapter_02.py --slug mymod
+aqm build [scripts/example_quest.py]
+aqm merge chapter_01.py chapter_02.py [--slug mymod] [--output output]
 aqm search wolf --type npc
 ```
 
@@ -2200,9 +2275,13 @@ def build_project() -> ModProject: ...
 
 - `scripts/<name>.py` — файл-сценарий, который создаёт и возвращает
   `ModProject`; канонические имена — `create_project` и `build_project`;
+- `aqm build` без аргумента берёт `scripts/example_quest.py` из текущего
+  рабочего пространства (а если его нет — встроенный демо-проект);
 - `--json report.json` — сохранить машиночитаемый отчёт
   (`summary` + `issues`) в указанный файл;
-- `--strict` — считать `WARNING` ошибкой (для CI).
+- `--strict` — считать `WARNING` ошибкой (для CI);
+- `aqm merge` принимает `--slug` (итоговый slug) и `--output` (каталог сборки);
+- `aqm search <query> --type <item|npc|smart|squad>` (кратко `-t`).
 
 Коды выхода:
 
@@ -2219,10 +2298,30 @@ def build_project() -> ModProject: ...
 
 | Префикс | Что проверяет | Примеры кодов |
 |---|---|---|
-| `CAT-*` | Ассеты по БД: NPC/`specific_character`, смарты, предметы, отряды, фракции, диалоги. | `CAT-NPC-001`, `CAT-SMART-003`, `CAT-SQUAD-002`, `CAT-WARFARE-001` |
+| `CAT-*` | Ассеты по БД: NPC/`specific_character`, смарты, предметы, отряды, фракции, диалоги, кастомные сущности. | `CAT-CUSTOM-001`, `CAT-NPC-001`, `CAT-SMART-003`, `CAT-SQUAD-002`, `CAT-WARFARE-001` |
 | `GRAPH-*` | Связи PK/FK и логический граф: info, этапы, награды, очистка, смерть отряда. | `GRAPH-INFO-001`, `GRAPH-STAGE-002`, `GRAPH-REWARD-001`, `GRAPH-CLEAN-001` |
-| `XRAY-*` | Ловушки движка X-Ray/Anomaly: спавн, `meet`, порядок действий, режимы, локализация. | `XRAY-SPAWN-001`, `XRAY-MEET-001`, `XRAY-SPAWNITEM-001`, `XRAY-MODE-002` |
+| `XRAY-*` | Ловушки движка X-Ray/Anomaly: спавн, `meet`, порядок действий, режимы, локализация. | `XRAY-SPAWN-001`, `XRAY-DIALOG-002`, `XRAY-SQUAD-002`, `XRAY-MEET-001`, `XRAY-SPAWNITEM-001`, `XRAY-MODE-002` |
 | `MERGE-*` | Слияние глав: дубли ключей/`story_id`, общие поршни, единый префикс. | `MERGE-ID-001`, `MERGE-INFO-001`, `MERGE-NS-001` |
+
+Ключевые правила, на которые чаще всего ссылаются:
+
+- **`CAT-CUSTOM-001` (ERROR, `CatalogValidator`).** `CustomNpc.id` обязан
+  соответствовать `^[a-z][a-z0-9_]{2,63}$`, начинаться с префикса
+  `<mod_slug>_` (slug берётся из `ModProject.mod_slug` или вычисляется из
+  `name`) и не совпадать с ванильным алиасом или ID из таблицы `npcs`.
+  Исправление — переименовать NPC в нижнем регистре с префиксом мода
+  (например, `mymod_envoy`).
+- **`XRAY-DIALOG-002` (WARNING, `XrayLinter`).** Диалог сдачи
+  (`role="turnin"`/`"turn_in"` или наличие `CompleteTask` в репликах) должен
+  иметь info-гейт `HasInfo`/`DontHasInfo` на уровне `Dialog.preconditions`
+  (`<dialog>`). Если info-условия есть только на `<phrase>`, пункт меню у NPC
+  остаётся видимым до/после сдачи. `HasItem`/`HasMoney`/`SmartOwner` при этом
+  ставятся на `Phrase.preconditions`, а не на корень диалога (`XRAY-DLG-005`).
+- **`XRAY-SQUAD-002` (WARNING, `XrayLinter`).** В одном списке действий
+  (`Quest.on_init_actions`, `on_complete_actions`, `on_fail_actions`,
+  `Stage.on_start_actions`, `Phrase.actions`) `SetTarget` для отряда не может
+  идти раньше `SpawnSquad` того же отряда — иначе отряд ещё не существует.
+  Порядок: `SpawnSquad` → `SetTarget` (и `SpawnNpcItem` после `SpawnSquad`).
 
 > **Порядок работы.** Сначала `ModProject.merge` (§2.13) и
 > `MergeValidator`, затем `validate_project` для объединённого проекта,
@@ -2281,8 +2380,8 @@ def build_project() -> ModProject: ...
 | `validate=True` и в отчёте есть `ERROR` | `False`, коды в `logs/app.log`; файлы не пишутся. |
 | Пустое `ModProject.name` | `False`, ERROR в лог. |
 | `quests`/`dialogs` не словари | `False`, ERROR в лог. |
-| Нет `_unpacked`, но `vanilla_root=None` | Сборка продолжается: минимальный `system.ltx`, без патча ванильных профилей. |
-| `vanilla_root` задан, но `system.ltx` отсутствует | `False`, ERROR в лог. |
+| `vanilla_root` не задан | Используется встроенная распаковка `aqm/data/unpacked`; сборка автономна, минимальный `system.ltx` не нужен. |
+| `vanilla_root` задан, но `system.ltx` отсутствует и в `unpacked` нет | `False`, ERROR в лог. |
 | В `system.ltx` нет `[dialogs]`/`[profiles]` или нужного ключа | `False`, ERROR в лог. |
 | Нет `character_desc_<level>.xml` при заданном `vanilla_root` | `False`, ERROR в лог. |
 | `<specific_character id="...">` не найден | `False`, ERROR в лог. |
@@ -2296,7 +2395,7 @@ def build_project() -> ModProject: ...
 ModBuilder(
     output_dir: Path = Path("output"),
     db_client: GameDatabase | None = None,
-    vanilla_root: Path | None = Path("_unpacked"),
+    vanilla_root: Path | None = None,
     db_path: Path | None = None,
 )
 
@@ -2319,11 +2418,11 @@ ModBuilder.patch_character_desc(
 |---|---|---|---|
 | `output_dir` | `Path` | `Path("output")` | Корень сборки. При наличии `aqm.json` берётся `output_dir` из рабочего пространства. |
 | `db_client` | `GameDatabase \| None` | `None` | Если не передан, автоматически открывается вшитая `aqm/data/anomaly_db.sqlite`; клиент передаётся в `LuaGenerator` и валидаторы. |
-| `vanilla_root` | `Path \| None` | `Path("_unpacked")` | Корень распакованной игры. Если папки/файла нет, сборка работает автономно (`None`). |
+| `vanilla_root` | `Path \| None` | `None` | Явный корень распакованной игры (`vanilla_root`). Проверяется **первым**; если не задан или путь недоступен, используется встроенный `aqm/data/unpacked`. Для `CustomNpc` исправленные профили из `aqm/data/vanilla` имеют приоритет. |
 | `db_path` | `Path \| None` | `None` | Явный путь к SQLite-базе вместо вшитой. Используется, только если `db_client` не задан. |
 
 ```python
-# Работает «из коробки»: вшитая БД, aqm.json и автономная сборка.
+# Работает «из коробки»: вшитая БД, встроенный aqm/data/unpacked и aqm.json.
 builder = ModBuilder()
 builder.build_project(project)
 ```
@@ -2443,6 +2542,7 @@ from aqm.core.models import (
     DontHasInfo,
     GiveInfo,
     GiveTask,
+    HasInfo,
     HasItem,
     ModProject,
     Phrase,
@@ -2616,6 +2716,12 @@ def create_dushman_project() -> ModProject:
         npc_location=NPC_LOCATION,
         task_id=QUEST_ID,
         role="turnin",
+        # Info-гейт сдачи на уровне <dialog> (XRAY-DIALOG-002);
+        # HasItem остаётся на Phrase.preconditions.
+        preconditions=[
+            HasInfo(info=START_INFO),
+            DontHasInfo(info=DONE_INFO),
+        ],
         phrases={
             0: Phrase(
                 id=0,
@@ -2676,7 +2782,7 @@ def main() -> None:
     """Создаёт проект и запускает сборку установочного каталога мода."""
     project = create_dushman_project()
 
-    # Вшитая БД, aqm.json и автономная сборка без _unpacked.
+    # Вшитая БД, aqm.json и встроенная распаковка aqm/data/unpacked.
     builder = ModBuilder()
 
     if not builder.build_project(project):
@@ -2732,7 +2838,7 @@ output/dead_city_dushmans_debt/gamedata/
    - функции имеют сигнатуру `(actor, npc, p)`;
    - в конце модуля вызывается `register()`;
    - ключи плоские: `task_functor["deadcity_dushman_pda_target"]`,
-     `dialogs["deadcity_dushman_turnin_phrase_1_action"]` и т. д.
+     `dialogs["deadcity_dushman_turnin_phrase_2_action"]` и т. д.
 5. Ни в одном файле нет DLTX, `.ext`, `start_dialogs` или
    `MYMOD_DIALOG_INJECTIONS`.
 
@@ -2800,21 +2906,25 @@ envoy = CustomNpc(
 
 * `template_npc_id` — ID из таблицы `npcs` вшитой БД. Все доступные поля
   (`visual`, `icon`, `bio`, `community`/`faction`, `rank`, `reputation`,
-  `money`, `supplies`) читаются напрямую из SQLite. XML
-  `<vanilla_root>/configs/gameplay/<source_file>` — необязательный источник
-  более полных данных: при отсутствии `_unpacked`/файла сборка не падает, а
-  использует БД и безопасный резервный `visual`. Ошибка `CAT-CUSTOM-011`
-  возникает только если `template_npc_id` нет ни в БД, ни в XML.
+  `money`, `supplies`) читаются напрямую из SQLite. XML профиля
+  `<source_file>` ищется сначала среди исправленных профилей
+  `aqm/data/vanilla/configs/gameplay/`, затем в `vanilla_root` и встроенной
+  распаковке `aqm/data/unpacked`; если файла нет, используются данные SQLite и
+  безопасный резервный `visual`. Ошибка `CAT-CUSTOM-011` возникает, только
+  если `template_npc_id` нет ни в БД, ни в XML.
 * Из шаблона также переносятся базовые диалоги взаимодействия:
   `<start_dialog>` и общие `<actor_dialog>` (`actor_break_dialog`, `dm_*`,
-  `meet_*`); чужие сюжетные диалоги шаблона не копируются.
-  **`<start_dialog>` обязан существовать в игре:** для кастомного NPC это
-  ванильный `dm_hello_dialog` (наследуется из шаблона либо берётся по
-  умолчанию); несуществующий `hello_dialog` ломает открытие окна диалога.
-  В `<specific_character>` всегда добавляется
-  `<actor_dialog>actor_break_dialog</actor_dialog>` (кнопка «До встречи»),
-  затем общие диалоги шаблона, затем `actor_dialogs` из модели и
+  `hello_dialog`, `meet_*`); чужие сюжетные диалоги шаблона не копируются.
+  **`<start_dialog>`:** для кастомного NPC используется `hello_dialog`
+  (наследуется из шаблона либо берётся по умолчанию; устаревшее имя
+  стартового диалога не использовать). В `<specific_character>` всегда
+  добавляется `<actor_dialog>actor_break_dialog</actor_dialog>` (кнопка «До
+  встречи»), затем общие диалоги шаблона, затем `actor_dialogs` из модели и
   `project.dialogs` — без дублей.
+* **Строки NPC генерируются автоматически.** Тексты `<npc.id>_name` и
+  `<npc.id>_bio` формируются генератором `xml_gen.generate_string_tables`
+  (через `build_npc_text_entries` и слияние в `st_<slug>.xml` для `rus` и
+  `eng`). Отдельный текстовый генератор запускать не нужно.
 * **Дежурный диалог кастомного NPC.** Сборщик автоматически регистрирует для
   каждого `CustomNpc` персональный диалог `<npc.id>_default_talk`
   (`role="branch"`, `task_id=None`) и добавляет его в `<actor_dialog>`. Его
@@ -2836,10 +2946,14 @@ envoy = CustomNpc(
   спавна инфопоршнем `<mod_slug>_npc_<npc_id>_spawned`; повторный спавн после
   загрузки сейва не выполняется. `ClearSmart` всегда сохраняет этот отряд.
   После спавна `story_id` регистрируется **на самом NPC** (первый член
-  отряда), поэтому `target_alias="<npc.story_id>"` ставит маркер КПК ровно на
+  отряда) через `story_objects.register(член_отряда.id, story_id)` под
+  `pcall`; поэтому `target_alias="<npc.story_id>"` ставит маркер КПК ровно на
   персонажа, а не на центр смарта.
-* Валидация: `CAT-CUSTOM-001..012` (ID/префикс, фракция, story_id,
-  `template_npc_id`, `spawn_smart`, бессмертие и т. д.).
+* **`spawn_point`** у `CustomSquad` (и `target_smart` как точка назначения) —
+  штатные поля LTX секции отряда; для `CustomNpc`-solo-отряда используется
+  смарт из `spawn_smart`.
+* Валидация: `CAT-CUSTOM-001..012` (ID/префикс `CAT-CUSTOM-001`, фракция,
+  story_id, `template_npc_id`, `spawn_smart`, бессмертие и т. д.).
 
 ### `CustomSquad.template_squad_id`
 
@@ -2851,6 +2965,7 @@ squad = CustomSquad(
     faction="bandit",
     template_squad_id="bandit_sim_squad_advanced",
     target_smart="esc_smart_terrain_7_11",
+    spawn_point="esc_smart_terrain_7_11_spawn_point",
     story_id="mymod_atp_squad",
 )
 ```
@@ -2873,6 +2988,7 @@ squad = CustomSquad(
     npc=["mymod_freedom_leader", "sim_default_freedom_1"],
     npc_in_squad=[2, 2],
     target_smart="esc_smart_terrain_7_11",
+    spawn_point="esc_smart_terrain_7_11_spawn_point",
     relationship="neutral",
     story_id="mymod_freedom_squad",
 )
@@ -2925,10 +3041,9 @@ trade_dialog = Dialog(
 > замысел, оформленный по этим правилам, обязан давать одинаковую структуру
 > XML/Lua/LTX и рабочий мод без ручной правки `gamedata`.
 >
-> Эталонные проекты: `examples/build_golden_test.py` (Warfare),
-> `examples/build_story_relay.py` (Story-цепочка) и
-> `examples/build_guide_story_pure.py` (связка квестов, кастомные NPC,
-> промежуточная/финальная сдача, отряд поддержки).
+> Эталонные проекты: `examples/build_golden_test.py` (Warfare + Story-гейты)
+> и `examples/build_story_relay.py` (Story-цепочка, отряд → `death_infos` →
+> `condlist`/`transfer_conditions`, кастомные отряды).
 
 ## 5.1. Анатомия диалогов и точное размещение условий
 
@@ -3070,29 +3185,56 @@ npc = CustomNpc(
     story_id="mymod_envoy",               # уникальный story_id
     immortal=True,
     name_ru="Связной", name_en="Envoy",
-    start_dialog="dm_hello_dialog",       # или наследуется из шаблона
+    start_dialog="hello_dialog",          # или наследуется из шаблона
 )
 ```
 
 - Сборщик создаёт `spawn_sections_<slug>.ltx`, `npc_profile_<slug>.xml`,
   `character_desc_<slug>.xml`, solo-отряд `<id>_solo_squad`, регистрирует
-  `npc_profile_<slug>` и `character_desc_<slug>` в `system.ltx` и
-  `#include spawn_sections_<slug>.ltx`; диалоги с `npc_id == CustomNpc.id`
-  автоматически попадают в `<actor_dialog>` этого профиля.
-- `<start_dialog>` обязан быть существующим диалогом: `dm_hello_dialog`
-  (не `hello_dialog`). Отсутствующий стартовый диалог = у NPC не
-  открывается окно разговора, даже если есть `default_talk` и сюжетные
-  ветки.
-- В `<actor_dialog>` идут `actor_break_dialog`, общие `dm_*` шаблона,
-  `<npc.id>_default_talk`, затем сюжетные диалоги без дублей. Профиль
-  `character_profile` в spawn-секции и `<specific_character id>` обязаны
-  совпадать с `CustomNpc.id`/`character_profile`.
+  `npc_profile_<slug>` и `character_desc_<slug>` в `system.ltx`; диалоги с
+  `npc_id == CustomNpc.id` автоматически попадают в `<actor_dialog>` этого
+  профиля.
+- **`spawn_sections_<slug>.ltx` подключается в
+  `configs/creatures/spawn_sections.ltx`** директивой
+  `#include "spawn_sections_<slug>.ltx"`, **а не в `system.ltx`**.
+- `<start_dialog>` — существующий диалог `hello_dialog` (устаревшее имя не
+  использовать). Отсутствующий стартовый диалог = у NPC не открывается
+  окно разговора, даже если есть `default_talk` и сюжетные ветки.
+- В `<actor_dialog>` идут `actor_break_dialog`, общие `dm_*`/`hello_dialog`
+  шаблона, `<npc.id>_default_talk`, затем сюжетные диалоги без дублей.
+  Профиль `character_profile` в spawn-секции и `<specific_character id>`
+  обязаны совпадать с `CustomNpc.id`/`character_profile`.
 - После спавна solo-отряда `story_objects.register(член_отряда.id, story_id)`
-  привязывает story-ID к персонажу (маркер и `get_story_object` находят NPC,
-  а не центр смарта). Спавн идемпотентен по инфопоршню
-  `<mod_slug>_npc_<npc_id>_spawned`.
+  (под `pcall`) привязывает story-ID к персонажу (маркер и
+  `get_story_object` находят NPC, а не центр смарта). Спавн идемпотентен по
+  инфопоршню `<mod_slug>_npc_<npc_id>_spawned`.
+- Имя/био NPC (`<npc.id>_name`, `<npc.id>_bio`) попадают в `st_<slug>.xml`
+  через `xml_gen.generate_string_tables`; отдельный текстовый генератор не
+  нужен.
 - Для диалога кастомного NPC не требуется ванильный патч
   `character_desc_<level>.xml`; он генерируется в `character_desc_<slug>.xml`.
+
+Пример фрагмента `character_desc_<slug>.xml`:
+
+```xml
+<start_dialog>hello_dialog</start_dialog>
+<actor_dialog>actor_break_dialog</actor_dialog>
+<actor_dialog>mymod_envoy_default_talk</actor_dialog>
+<actor_dialog>mymod_envoy_trade</actor_dialog>
+```
+
+Пример регистрации story-ID после спавна solo-отряда (генерируется в Lua):
+
+```lua
+if squad and story_objects and story_objects.register then
+    pcall(function()
+        for k in squad:squad_members() do
+            story_objects.register(k.id, item.npc_story_id)
+            break
+        end
+    end)
+end
+```
 
 ## 5.4. Канон отрядов поддержки и `SetTarget`
 
@@ -3102,6 +3244,7 @@ CustomSquad(
     template_squad_id="stalker_sim_squad_advanced",
     npc_in_squad=[3, 3],
     target_smart="esc_smart_terrain_7_11",  # цель марша/удержания
+    spawn_point="esc_smart_terrain_2_12_spawn_point",  # точка спавна
     story_id="mymod_loners_help",           # обязателен для адресации
 )
 ```
@@ -3147,11 +3290,12 @@ on_start_actions=[
       `transfer_conditions`, без `CompleteTask`.
 - [ ] Каждая финальная сдача: `role="turnin"`, info-гейт на `<dialog>`,
       `HasItem` только на реплике, ровно один `CompleteTask`.
-- [ ] Каждый кастомный NPC: `story_id`, `spawn_smart`, `dm_hello_dialog`,
-      `default_talk` 0→1, привязка диалогов через `npc_id`.
+- [ ] Каждый кастомный NPC: `story_id`, `spawn_smart`, `hello_dialog`,
+      `default_talk` 0→1, привязка диалогов через `npc_id`;
+      `story_objects.register` после спавна solo-отряда.
 - [ ] Каждый Story-отряд: `story_id`, `target_smart` (цель, не точка
-      спавна), `SpawnSquad(mode="story")` + при марше `SetTarget` после него,
-      `SpawnNpcItem` после `SpawnSquad`.
+      спавна), `spawn_point` (при необходимости), `SpawnSquad(mode="story")` +
+      при марше `SetTarget` после него, `SpawnNpcItem` после `SpawnSquad`.
 - [ ] Связка квестов A→B: промежуточная сдача A даёт info-поршень и маркер
       на B; take-диалог B требует этот поршень; `CompleteTask(A)` стоит в
       `Quest(B).on_init_actions`.
@@ -3266,8 +3410,17 @@ Lua-скрипт генерируется автоматически.
 
 **Почему диалог не появился у NPC?**
 Проверьте `npc_id`, `npc_location`, наличие ванильного
-`character_desc_<level>.xml` и точное совпадение `id` профиля. При отсутствии
-`npc_id` сборка выдаёт warning, при отсутствии `npc_location` — ошибку.
+`character_desc_<level>.xml` (он берётся из `vanilla_root` либо встроенного
+`aqm/data/unpacked`) и точное совпадение `id` профиля. При отсутствии `npc_id`
+сборка выдаёт warning, при отсутствии `npc_location` — ошибку. Для кастомного
+NPC проверьте `hello_dialog`, `default_talk` и регистрацию профиля в
+`character_desc_<slug>.xml`.
+
+**Где SDK берёт ванильные конфиги? Нужна ли папка `_unpacked`?**
+Нет, внешняя `_unpacked` не обязательна. SDK включает встроенную распаковку
+Anomaly (`aqm/data/unpacked`, ~4216 файлов). Порядок поиска: сначала явный
+`vanilla_root`/`vanilla_dir`, затем `aqm/data/unpacked`. Для `CustomNpc`
+исправленные профили NPC из `aqm/data/vanilla` имеют приоритет над `unpacked`.
 
 **Почему квест не продвигается?**
 Проверьте `transfer_conditions`, `extra_condlists` (Story-поршни),
@@ -3279,10 +3432,12 @@ Lua-скрипт генерируется автоматически.
 **Чем Story-квест отличается от Warfare-квеста?**
 Story-квест использует `SpawnSquad(mode="story")` и `CustomSquad` с
 `death_infos`; он не обращается к `sim_squad_warfare` и работает при
-отключённой симуляции. Warfare-квест использует `WarfareCapture` и требует
-живой симуляции. Смешивать оба режима в одном квесте запрещено: валидатор
-возвращает `BuildError`, поэтому такой сценарий разделяют на два квеста —
-Warfare-квест с `requires_warfare=True` и Story-квест со
+отключённой симуляции. `SetTarget` теперь работает в обоих режимах: в Story
+он переназначает цель уже существующему отряду, в Warfare вызывает
+`sim_squad_warfare.set_target`. Warfare-квест использует `WarfareCapture` и
+требует живой симуляции. Смешивать оба режима в одном квесте запрещено:
+валидатор возвращает `BuildError`, поэтому такой сценарий разделяют на два
+квеста — Warfare-квест с `requires_warfare=True` и Story-квест со
 `SpawnSquad(mode="story")`.
 
 **Как объединить несколько глав мода?**
@@ -3303,8 +3458,10 @@ Warfare-квест с `requires_warfare=True` и Story-квест со
 **Где менять тексты?**
 В моделях: `Quest.title_ru/en`, `Quest.descr_ru/en`,
 `Stage.title_ru/en`, `Stage.msg_complete_ru/en`, `Stage.descr_ru/en`,
-`Phrase.text_ru/en`.
-Генератор сам создаст `st_<slug>.xml` для `rus` и `eng`.
+`Phrase.text_ru/en`, `CustomNpc.name_ru/en`.
+Генератор `xml_gen.generate_string_tables` сам создаст `st_<slug>.xml` для
+`rus` и `eng`, включая строки `<npc.id>_name` и `<npc.id>_bio`; отдельный
+текстовый генератор не нужен.
 
 **Что делать, если сборка вернула `False`?**
 Откройте `logs/app.log`: там будет либо `Критическая ошибка ввода-вывода`,

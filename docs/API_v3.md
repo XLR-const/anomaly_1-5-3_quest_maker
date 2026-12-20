@@ -1,8 +1,9 @@
-# API v3 — актуальный стандарт SDK `aqm` (Stable Core + Frozen Features)
+# API v3 — актуальный стандарт SDK `aqm` (Stable Core + SDK v2)
 
 > **Статус документа:** актуальный стандарт для текущей разработки.
-> **Версия ядра:** восстановленное стабильное ядро на базе релизного эталона
-> `build/lib/aqm/templates/doc.md` и рабочего эталона `test_aqm_sdk`.
+> **Версия ядра:** стабильное ядро v1.0 + интегрированные возможности SDK v2
+> (`CustomNpc`/`default_talk`, модульная область Lua, Story-спавн с
+> `story_objects.register`, ранняя сдача, XRAY-валидаторы).
 > **Архивные документы (не изменяются):** `docs/API_v2.md`,
 > `build/lib/aqm/templates/doc.md`.
 > **Область применения:** Python 3.11+, Pydantic 2.x,
@@ -12,13 +13,18 @@
 
 * **Stable Core** — полное описание работающего функционала ядра, перенесённое
   из релизного `doc.md` без изменений поведения.
-* **Frozen Features** — новый функционал, который сохранён в коде моделей и
-  сгенерированных заглушках, но **отключён** в текущей сборке:
-  `DISABLED IN CURRENT BUILD. Planned for future integration.`
-* **Чек-лист совместимости** — таблица соответствия Stable Core и Frozen
-  Features.
-* **Примеры кода** — для Stable Core; для Frozen Features приведены только
-  заглушки с комментариями.
+* **SDK v2** — интегрированный функционал: `CustomNpc.spawn_point`
+  (модельное поле), наследование `start_dialog`/`snd_config`/`crouch_type`,
+  автогенерация `default_talk`, модульная область `local M = {}`,
+  уникальные ключи Story-спавна `_story_spawn_<n>`/`_init_spawn_<n>`,
+  `story_objects.register`, ветвление `set_squad_target`, награды через
+  `dialogs.relocate_*`, `actor_item_fix` на нечётных репликах NPC,
+  `complete_stage`/`turnin_dialog` и правила `XRAY-DIALOG-002`,
+  `XRAY-SQUAD-002`, обновлённое `XRAY-DLG-005`.
+* **Чек-лист совместимости** — таблица соответствия Stable Core и SDK v2.
+* **Golden Hash Regression** — эталоны `build_golden_test.py` и
+  `build_story_relay.py` обязаны оставаться побайтово неизменными
+  (legacy-проекты с `Dialog.npc_alias`).
 
 ---
 
@@ -382,8 +388,8 @@ RequiredId: TypeAlias = Annotated[
 |---|---|---|---|---|
 | `GiveInfo` | `"give_info"` | `[Общее]` | `info: RequiredId` | В реплике — `<give_info>info</give_info>`. В квесте/этапе — Lua `db.actor:give_info_portion(info)`. |
 | `RemoveInfo` | `"remove_info"` | `[Общее]` | `info: RequiredId` | Lua `db.actor:disable_info_portion(info)`. |
-| `SpawnSquad` | `"spawn_squad"` | `[Общее]`; `mode="warfare"` — `[Warfare]`, `mode="story"` — `[Story]` | `squad_alias: str`, `smart_alias: str`, `mode: "warfare" \| "story" = "warfare"` | `warfare`: `SIMBOARD:create_squad` + `sim_squad_warfare.set_target` + заморозка. `story`: `SIMBOARD:create_squad` без `set_target`, `stay_time` и `force_online`; цель берётся из `target_smart` секции отряда. |
-| `SetTarget` | `"set_target"` | `[Warfare]` | `squad_alias: str`, `smart_alias: str` | Lua `sim_squad_warfare.set_target`. |
+| `SpawnSquad` | `"spawn_squad"` | `[Общее]`; `mode="warfare"` — `[Warfare]`, `mode="story"` — `[Story]` | `squad_alias: str`, `smart_alias: str`, `mode: "warfare" \| "story" = "warfare"` | `warfare`: `SIMBOARD:create_squad` + `sim_squad_warfare.set_target` + заморозка. `story`: `SIMBOARD:create_squad` без `sim_squad_warfare.set_target`; цель берётся из `target_smart` секции отряда, `stay_time` и `force_online` выставляются по правилам Story-спавна. Уникальный ключ идемпотентности: `_init_spawn_<n>` / `_story_spawn` + `_<n>`. |
+| `SetTarget` | `"set_target"` | `[Warfare]` / `[Story]` | `squad_alias: str`, `smart_alias: str` | Для Warfare: Lua `sim_squad_warfare.set_target(squad, target.id)`. Для Story (проект использует Story-спавн или CustomNpc): хелпер `set_squad_target` без переспавна выставляет `squad.stay_time = nil`, `squad.scripted_target = smart_name`, `force_online = true` и помечает отряд. |
 | `SpawnNpcItem` | `"spawn_npc_item"` | `[Общее] / [Story]` | `item_alias: str`, `target_alias: str`, `count: int = 1` (`ge=1`) | Lua `spawn_npc_item(...)`: резолвит NPC через `resolve_alife_object`/`get_story_squad`, для отряда берёт `commander_id()` и кладёт предмет в инвентарь командира через `alife_create_item(section, npc)` в цикле `1..count`. Уведомления `news_manager` не выводятся: предмет предназначен для лута. |
 | `GiveItem` | `"give_item"` | `[Общее]` | `item_alias: str`, `count: int = 1` (`ge=1`) | Lua `give_item(...)`: `alife_create_item(section, actor)` по одному и одно уведомление `news_manager.relocate_item(actor, "in", section, count)`. Алиас разрешается в реальную секцию. Из реплики диалога генератор передаёт в хелпер `npc` и использует `dialogs.relocate_item_section_to_actor(actor, npc, section, count)`; вне диалога — fallback на `alife_create_item`. |
 | `RemoveItem` | `"remove_item"` | `[Общее]` | `item_alias: str`, `count: int = 1` (`ge=1`) | Lua `take_item(...)`: прямое изъятие из инвентаря игрока через `actor:iterate_inventory` + `alife_release`. |
@@ -417,8 +423,15 @@ RequiredId: TypeAlias = Annotated[
 > **не** вызывает `sim_squad_warfare.set_target`, **не** ставит `stay_time` и
 > **не** включает `force_online`. Отряд идёт к `target_smart` из своей секции
 > `squad_descr_<slug>.ltx` и обслуживается `sim_squad_scripted`. Спавн
-> идемпотентен: для `on_init_actions` используется ключ `_init_spawn`, для
-> `Stage.on_start_actions` — `_story_spawn`.
+> идемпотентен и поддерживает несколько отрядов в одном списке действий:
+> для `on_init_actions` используется уникальный ключ `_init_spawn_<n>`, для
+> `Stage.on_start_actions` — `_story_spawn` + `_<n>`, где `<n>` — индекс
+> действия (`action_index`). Helper `spawn_story_squad` принимает `story_id`
+> и регистрирует отряд через `story_objects.register(squad.id, story_id)`.
+> Для legacy-проектов с `Dialog.npc_alias` сохраняется прежний байтовый вывод
+> без `story_id`/индексов — это требование Golden Hash Regression.
+> Планировщик `run_actions` в современных проектах использует
+> `for action_index, spec in ipairs(actions) do`.
 
 > **`RemoveSquad`.** Story-отряд удаляется через `RemoveSquad(squad_alias=...)`
 > в `Quest.on_fail_actions` (эффекты `on_fail`/`on_cancel`). Действие не
@@ -545,13 +558,37 @@ task_actions = [GiveTask(task_id="my_quest")]  # или CompleteTask(task_id=...
 > `alife_create_item` для предметов и `db.actor:give_money` для денег.
 
 > **Модульная область видимости `local M = {}`.** Если в
-> `<mod_id>_quests.script` объявлено больше 100 верхнеуровневых `local`,
-> генератор автоматически сворачивает внутренние хелперы и таблицы данных в
-> единую локальную таблицу модуля `local M = {}`. Это защита от жёсткого
-> лимита Lua 5.1/LuaJIT в 200 локальных переменных на chunk/функцию, при этом
-> все регистрируемые и вызываемые движком функции (`task_functor`,
-> `task_status_functor`, `xr_effects`, `dialogs`, функции из `tm_*.ltx`)
-> остаются глобальными. Небольшие проекты генерируются без обёртки `M`.
+> `<mod_id>_quests.script` объявлено больше 100 верхнеуровневых `local`
+> (:data:`aqm.compiler.lua_gen.MODULE_SCOPE_LOCAL_LIMIT`), генератор
+> автоматически сворачивает внутренние хелперы и таблицы данных в единую
+> локальную таблицу модуля `local M = {}`. Идентификаторы переименовываются
+> только в коде, строковые литералы и комментарии не меняются. Это защита от
+> жёсткого лимита Lua 5.1/LuaJIT в 200 локальных переменных на
+> chunk/функцию, при этом все регистрируемые и вызываемые движком функции
+> (`task_functor`, `task_status_functor`, `xr_effects`, `dialogs`, функции из
+> `tm_*.ltx`) остаются глобальными. Небольшие проекты (включая оба
+> Golden-эталона) генерируются без обёртки `M`.
+
+> **`actor_item_fix` на нечётных репликах NPC.** Чётные ID реплик — Игрок,
+> нечётные — NPC. В X-Ray callback нечётной реплики первым аргументом может
+> прийти NPC, поэтому если на нечётной реплике есть `HasItem`,
+> `RemoveItem`/`TakeItem`, генератор включает нормализацию актора:
+> `actor_item_count`/`take_item` используют `db.actor or actor`, а
+> `eval_conditions` для `has_item` — `db.actor`; `Phrase.precondition`
+> нечётной предметной реплики получает `eval_conditions(..., db.actor or actor)`.
+> Для реплик без таких условий и для legacy-проектов вывод остаётся прежним
+> (`actor or db.actor`). Эта логика проверяется на эталонах
+> `build_golden_test.py`/`build_story_relay.py`: там предметные условия стоят
+> на чётных репликах, поэтому их байты не меняются.
+
+> **Story-ID и `story_objects.register`.** Story-отряды, заспавненные квестом
+> (а также solo-отряды CustomNpc), регистрируют `story_id` через
+> `story_objects.register(<squad.id|member.id>, <story_id>)` внутри `pcall`.
+> Для `SpawnSquad(mode="story")` берётся `CustomSquad.story_id` (fallback —
+> секция отряда), для CustomNpc — `<npc.id>_solo_squad` / `npc.story_id`.
+> Helper `spawn_custom_npc_squads_safe()` остаётся в сгенерированном коде
+> только для совместимости и не подключается к callback'ам; активный путь —
+> `spawn_custom_npc_squads()` в `actor_on_first_update`.
 
 
 > **Семантика `GiveTask`/`CompleteTask` в XML:** если действие в реплике
@@ -1236,9 +1273,18 @@ end
 > (см. §3.6).
 
 > **Автоматическая сдача vs диалоговая сдача.** Если задан
-> `return_to_giver_stage`, квест завершится автоматически при приближении к
-> квестодателю. Если сдача должна идти через диалог (проверка предмета,
-> ветвление, выбор награды), `return_to_giver_stage` не задавайте.
+> `return_to_giver_stage` и у квеста **нет** turnin-диалога, квест
+> завершится автоматически при приближении к квестодателю. Если у квеста
+> есть turnin-диалог (`role="turnin"` с `task_id` квеста), генератор
+> выставляет `turnin_dialog = true` и не автозавершает квест в `_status`
+> (`if quest.return_stage >= 0 and not quest.turnin_dialog ...`). В `QUESTS`
+> сериализуется `complete_stage` (равный `return_to_giver_stage`), и
+> `<dialog>_can_turn_in` проверяет именно его. Это позволяет **раннюю сдачу**:
+> диалог сдачи открывается на этапе возврата `1`, даже если в квесте есть
+> последующий bridge-этап `2` (`last_stage = 2`). Для `return_to_giver_stage`
+> не заданного (`complete_stage = -1`) действует прежний гейт `last_stage`.
+> Legacy-проекты с `Dialog.npc_alias` сохраняют старый вывод и старые гейты.
+> Полный пример — `examples/build_full_integration_test.py`.
 
 ### Валидаторы `Quest`
 
@@ -2241,8 +2287,16 @@ def build_project() -> ModProject: ...
 |---|---|---|
 | `CAT-*` | Ассеты по БД: NPC/`specific_character`, смарты, предметы, отряды, фракции, диалоги. | `CAT-NPC-001`, `CAT-SMART-003`, `CAT-SQUAD-002`, `CAT-WARFARE-001` |
 | `GRAPH-*` | Связи PK/FK и логический граф: info, этапы, награды, очистка, смерть отряда. | `GRAPH-INFO-001`, `GRAPH-STAGE-002`, `GRAPH-REWARD-001`, `GRAPH-CLEAN-001` |
-| `XRAY-*` | Ловушки движка X-Ray/Anomaly: спавн, `meet`, порядок действий, режимы, локализация. | `XRAY-SPAWN-001`, `XRAY-MEET-001`, `XRAY-SPAWNITEM-001`, `XRAY-MODE-002` |
+| `XRAY-*` | Ловушки движка X-Ray/Anomaly: спавн, `meet`, порядок действий, режимы, локализация. | `XRAY-SPAWN-001`, `XRAY-MEET-001`, `XRAY-SPAWNITEM-001`, `XRAY-MODE-002`, `XRAY-DIALOG-002`, `XRAY-SQUAD-002`, `XRAY-DLG-005` |
 | `MERGE-*` | Слияние глав: дубли ключей/`story_id`, общие поршни, единый префикс. | `MERGE-ID-001`, `MERGE-INFO-001`, `MERGE-NS-001` |
+
+Новые и обновлённые правила `XrayLinter` (SDK v2):
+
+| Код | Уровень | Условие | Подсказка |
+|---|---|---|---|
+| `XRAY-DIALOG-002` | `WARNING` | Turnin-диалог (`role="turnin"`/`"turn_in"` или реплика с `CompleteTask`) не имеет на уровне `<dialog>` info-гейта `HasInfo`/`DontHasInfo` в `Dialog.preconditions`. Условия на `<phrase>` не скрывают пункт меню разговора. | Добавить `HasInfo(taken_info)` и `DontHasInfo(ready/closed_info)` в `Dialog.preconditions`; `HasItem` оставить на `Phrase.preconditions`. |
+| `XRAY-SQUAD-002` | `WARNING` | В одном списке действий `SetTarget(squad_alias=X)` идёт раньше `SpawnSquad(squad_alias=X)` — отряд ещё не создан. | Сначала `SpawnSquad`, затем `SetTarget` для того же отряда. |
+| `XRAY-DLG-005` | `WARNING` | В `Dialog.preconditions` есть не-info условие (`HasItem`/`HasMoney`/`SmartOwner`) без `TaskStage`/`TaskActive` — компилятор повесит `_can_take` на корень диалога. `HasInfo`/`DontHasInfo` теперь рендерятся нативными тегами и **не** считаются нарушением. | Предметное условие перенести на `Phrase.preconditions`, на `<dialog>` оставить только `HasInfo`/`DontHasInfo`. |
 
 > **Порядок работы.** Сначала `ModProject.merge` (§2.13) и
 > `MergeValidator`, затем `validate_project` для объединённого проекта,
@@ -2828,11 +2882,27 @@ envoy = CustomNpc(
 * Из шаблона также переносятся базовые диалоги взаимодействия:
   `<start_dialog>` и общие `<actor_dialog>` (`actor_break_dialog`, `dm_*`,
   `hello_dialog`, `meet_*`); чужие сюжетные диалоги шаблона не копируются.
-  Если `CustomNpc.start_dialog` не задан, используется шаблонный, иначе
-  `hello_dialog`. В `<specific_character>` всегда добавляется
-  `<actor_dialog>actor_break_dialog</actor_dialog>` (кнопка «До встречи»),
-  затем общие диалоги шаблона, затем `actor_dialogs` из модели и
-  `project.dialogs` — без дублей.
+  Приоритет стартового диалога: `CustomNpc.start_dialog` →
+  `template.start_dialog` → `DEFAULT_START_DIALOG = "hello_dialog"`.
+  Из шаблона также наследуются `<snd_config>` и `<crouch_type>` (если модель
+  не переопределяет их своими значениями). В `<specific_character>` всегда
+  добавляется `<actor_dialog>actor_break_dialog</actor_dialog>` (кнопка
+  «До встречи»), затем общие диалоги шаблона, затем
+  `<npc.id>_default_talk`, `actor_dialogs` из модели и `project.dialogs` —
+  без дублей.
+* **`default_talk`.** Для каждого `CustomNpc` сборщик гарантирует наличие
+  персонального диалога-затычки `<npc.id>_default_talk`
+  (`npc_gen.ensure_default_talk_dialogs`). Он состоит из двух фраз
+  (0 — Игрок: «Как обстановка?», 1 — NPC: «Всё тихо. Если будет дело — дам
+  знать.»), не привязан к квесту и автоматически попадает в
+  `<actor_dialog>` профиля NPC. Пустой `npc_id` у такого диалога не вызывает
+  предупреждение привязки в `ModBuilder`.
+* **`spawn_point`.** Поле `CustomNpc.spawn_point: str | None = None`
+  сериализуется моделью (`model_dump`, JSON), но генераторы его не
+  используют: solo-отряд LTX по-прежнему строится по `spawn_smart`
+  (`target_smart`), строка `spawn_point` в `squad_descr`/`spawn_sections` и
+  `character_desc` не добавляется. Для позиционирования используйте
+  `spawn_smart`; поле сохранено для совместимости схемы.
 * `immortal=True` генерирует `[<slug>_immunities_immortal]` (все 9 полей +
   `wound_2_immunity` = `0.0`) и `immunities_sect` в spawn-секции.
 * `money_infinitive=True` выставляет `infinitive="1"` у `<money>`; для
@@ -3105,115 +3175,114 @@ Warfare-квест с `requires_warfare=True` и Story-квест со
 
 ---
 
-# Frozen Features
+# SDK v2: интегрированные возможности и совместимость
 
-> **Статус:** `DISABLED IN CURRENT BUILD. Planned for future integration.`
->
-> Код сохранён в моделях/генераторах и может сериализоваться, но в текущей
-> сборке не влияет на генерацию `gamedata`. Использовать в новых эталонных
-> скриптах запрещено.
+> **Статус:** возможности интегрированы в ядро и активны для новых проектов.
+> Legacy-проекты с `Dialog.npc_alias` (включая эталоны
+> `examples/build_golden_test.py` и `examples/build_story_relay.py`)
+> сохраняют прежний байтовый вывод — см. Golden Hash Regression.
 
-## F1. `CustomNpc.spawn_point`
+## I1. `CustomNpc`: шаблон, `start_dialog`, `default_talk`, `spawn_point`
 
-* **Модель:** `aqm.core.models.CustomNpc.spawn_point: str | None = None`.
-* **Текущее состояние:** поле существует и сериализуется (`model_dump`,
-  `model_dump_json`, YAML), но **не читается** компиляторами.
-* **Генерация LTX solo-отряда:** идёт по релизному шаблону
-  `[<npc.id>_solo_squad]:online_offline_group` c полями:
-  `faction`, `relationship = friend`, `npc = <npc.id>`,
-  `npc_in_squad = 1, 1`, `target_smart = <spawn_smart>`,
-  `story_id = <npc.id>_solo_squad`. Строка `spawn_point` в solo-отряд
-  **не добавляется**, даже если поле задано в модели.
-* **Штатная замена в Stable Core:** `CustomNpc.spawn_smart` + релизный
-  solo-отряд; для обычных `CustomSquad` поле `spawn_point` остаётся частью
-  стабильного LTX-контракта (`squad_descr_<slug>.ltx`).
+* **Наследование шаблона:** `resolve_npc_template` читает
+  `<start_dialog>`, `<snd_config>`, `<crouch_type>`, а также общие
+  `<actor_dialog>` (`actor_break_dialog`, `dm_*`, `hello_dialog`, `meet_*`).
+  Сюжетные `start_dialog` шаблона (не из общего списка) не наследуются.
+* **Приоритет `start_dialog`:**
+  `CustomNpc.start_dialog` → `template.start_dialog` →
+  `DEFAULT_START_DIALOG = "hello_dialog"`.
+* **`default_talk`:** для каждого `CustomNpc` создаётся
+  `<npc.id>_default_talk` (`build_default_talk_dialog`,
+  `ensure_default_talk_dialogs`), добавляется в `<actor_dialog>` и не
+  требует `npc_id` при привязке в сборщике.
+* **`spawn_point`:** `CustomNpc.spawn_point: str | None = None` —
+  сериализуемое модельное поле. Генераторы (`npc_gen.py`, LTX solo-отряда)
+  его не используют; позиционирование задаётся `spawn_smart`.
+* **Foundation-fix:** при ошибке разбора XML шаблона
+  `resolve_npc_template` откатывается на строку `npcs` из реальной
+  `anomaly_db.sqlite` (`_resolved_from_db_row`), а не падает.
 
-## F2. `spawn_custom_npc_squads_safe()` и защита от `fake_start`
+## I2. Lua: модульная область, Story-спавн, SetTarget, награды
 
-* **Где сохранено:** helper в сгенерированном Lua-скрипте
-  `gamedata/scripts/<slug>_quests.script` (появляется только если в проекте
-  есть `CustomNpc` с `spawn_smart`).
-* **Текущее состояние:** функция объявлена, содержит проверки-защиту от
-  `fake_start` (нет `db.actor`/`alife()`, `actor:id() == 0`, нет
-  `game.get_game_time()`), но **никогда не вызывается** из
-  `on_game_start`, `on_game_load` или `actor_on_first_update`.
-* **Активный путь Stable Core:** релизная функция
-  `spawn_custom_npc_squads()` вызывается в `actor_on_first_update` (и только
-  там), идемпотентность обеспечивается инфопоршнем
-  `<mod_slug>_npc_<npc_id>_spawned`. После спавна `story_id` регистрируется
-  на первом члене отряда.
-* **Регистрация:** сохранена релизная структура — `pcall` оборачивает только
-  регистрацию callback'ов `RegisterScriptCallback`, но не вызов
-  `register()`; `register()` по-прежнему вызывается на уровне модуля,
-  из `on_game_start()` и из callback'ов `on_game_load` /
-  `actor_on_first_update`. Новых callback'ов нет.
+* **Модульная область `local M = {}`:** при числе верхнеуровневых `local`
+  больше `MODULE_SCOPE_LOCAL_LIMIT = 100` внутренние хелперы и данные
+  переносятся в `local M = {}`, публичные функции остаются глобальными.
+  Строковые литералы и комментарии не переименовываются.
+* **Story-спавн:** `spawn_story_squad(..., hold, story_id)` регистрирует
+  отряд через `story_objects.register(squad.id, story_id)`. Уникальные ключи
+  идемпотентности: `_init_spawn_<n>` (`Quest.on_init_actions`) и
+  `_story_spawn` + `_<n>` (`Stage.on_start_actions`), сброс — в
+  `_start`/`story_reset`/`init_story_reset`.
+* **`set_squad_target`:** для Story-проектов (есть Story-спавн или CustomNpc)
+  выставляет `squad.scripted_target = smart_name` и `stay_time = nil` без
+  переспавна; для Warfare — `sim_squad_warfare.set_target(squad, target.id)`.
+  Ветка `kind == "set_target"` вызывает `set_squad_target`, а не
+  `spawn_task_squad`.
+* **Награды из диалогов:** при наличии `GiveMoney`/`GiveItem` в
+  `Phrase.actions` или `Quest.reward_*` современный проект получает хелперы
+  `give_money_dialog`/`give_item_dialog` с вызовом
+  `dialogs.relocate_money_to_actor`/`dialogs.relocate_item_section_to_actor`
+  (fallback — `give_money`/`give_item`) и передаёт `npc` в `_reward`.
+* **`actor_item_fix`:** для нечётных реплик NPC с `HasItem` или
+  `RemoveItem`/`TakeItem` включается нормализация актора
+  (`db.actor or actor` в `actor_item_count`/`take_item`,
+  `db.actor` в `has_item`, `db.actor or actor` в предусловии реплики).
+  Чётные реплики и проекты без таких условий сохраняют
+  `actor or db.actor`.
+* **`complete_stage` / `turnin_dialog`:** при наличии turnin-диалога с
+  `task_id` квеста `_status` не автозавершает квест на
+  `return_to_giver_stage`; `_can_turn_in` проверяет `complete_stage`
+  (ранняя сдача до bridge-этапа). Без turnin-диалога поведение прежнее.
 
-## F3. Замороженные соглашения нового эталонного скрипта
+## I3. Валидаторы `XrayLinter`
 
-Эти элементы сохранены в ядре для совместимости со старыми проектами, но
-**не используются** в новом золотом стандарте `examples/build_stable_reference.py`:
+* `XRAY-DIALOG-002` (WARNING): turnin-диалог без `HasInfo`/`DontHasInfo` на
+  уровне `<dialog>`.
+* `XRAY-SQUAD-002` (WARNING): `SetTarget` раньше `SpawnSquad` для того же
+  отряда в одном списке действий.
+* `XRAY-DLG-005` (WARNING): обновлено — `HasInfo`/`DontHasInfo` на корне
+  диалога допустимы; предупреждают только не-info условия
+  (`HasItem`/`HasMoney`/`SmartOwner`) без `TaskStage`/`TaskActive`.
 
-* награды в `Phrase.actions` (`GiveMoney`/`GiveItem`) — для нового эталона
-  награды задаются только через `Quest.reward_money`, `Quest.reward_item_alias`,
-  `Quest.reward_item_count` и `Quest.on_complete_actions`;
-* сложные условия в `Dialog.preconditions` (`HasItem`, `HasMoney`,
-  `SmartOwner`) — в новом эталоне на уровне `<dialog>` допускаются только
-  `HasInfo`/`DontHasInfo`; предметные/денежные условия выносятся в
-  `Phrase.preconditions`;
-* `dm_hello_dialog` как стартовый диалог кастомного NPC — не используется:
-  по умолчанию применяется ванильный `hello_dialog`, приоритет
-  `CustomNpc.start_dialog` → `template.start_dialog` → `DEFAULT_START_DIALOG`.
+## I4. Совместимость и Golden Hash Regression
 
-## Заглушки кода для Frozen Features
-
-```python
-# DISABLED IN CURRENT BUILD. Planned for future integration.
-# Поле только сериализуется; генераторы его игнорируют.
-# from aqm.core.models import CustomNpc
-# npc = CustomNpc(
-#     id="mymod_future_npc",
-#     faction="stalker",
-#     template_npc_id="esc_2_12_stalker_wolf",
-#     spawn_smart="esc_smart_terrain_2_12",
-#     spawn_point="esc_future_spawn_point",  # FROZEN: ignored by compilers
-#     story_id="mymod_future_npc",
-# )
-```
-
-```lua
--- DISABLED IN CURRENT BUILD. Planned for future integration.
--- Функция присутствует в сгенерированном script, но не вызывается
--- ни из on_game_start, ни из on_game_load, ни из actor_on_first_update.
--- local function spawn_custom_npc_squads_safe()
---     if not (db.actor and alife()) then return end
---     if db.actor.id and db.actor:id() == 0 then return end
---     -- fake_start guard ...
--- end
-```
-
----
-
-# Чек-лист совместимости
-
-| Возможность | Модель / API | Текущая сборка | Эквивалент в Stable Core | Что делать в новом коде |
-|---|---|---|---|---|
-| `CustomNpc.spawn_point` | `CustomNpc.spawn_point: str \| None` | **DISABLED IN CURRENT BUILD.** Сериализуется, не используется в `npc_gen.py` и solo-отряде LTX. Planned for future integration. | `CustomNpc.spawn_smart` + релизный solo-отряд `target_smart`/`story_id` | Не задавать в эталонных скриптах. |
-| `spawn_custom_npc_squads_safe()` | Lua-helper генерируемого script | **DISABLED IN CURRENT BUILD.** Функция есть, но не вызывается из callback'ов. Planned for future integration. | `spawn_custom_npc_squads()` в `actor_on_first_update` + инфопоршень идемпотентности | Использовать только релизный спавн. |
-| Защита от `fake_start` | Проверки внутри `spawn_custom_npc_squads_safe()` | **DISABLED IN CURRENT BUILD.** Не активирует спавн. Planned for future integration. | Штатный `actor_on_first_update` + проверки `db.actor`/`alife()` внутри helper'ов | Не подключать новый callback. |
-| Награды в `Phrase.actions` (`GiveMoney`/`GiveItem`) | `Phrase.actions` | **DISABLED for new reference script.** Legacy-поддержка сохранена в компиляторе. | `Quest.reward_money`, `Quest.reward_item_alias`, `Quest.reward_item_count`, `Quest.on_complete_actions` | Награды только через `Quest.reward_*`. |
-| Сложные `Dialog.preconditions` (`HasItem`/`HasMoney`/`SmartOwner`) | `Dialog.preconditions` | **DISABLED for new reference script.** На уровне `<dialog>` — только `HasInfo`/`DontHasInfo`. | `HasInfo`/`DontHasInfo` в `Dialog.preconditions`; предметы/деньги — в `Phrase.preconditions` | Не смешивать уровни условий. |
-| Стартовый диалог NPC | `CustomNpc.start_dialog` | **STABLE:** `hello_dialog` по умолчанию; `dm_hello_dialog` не используется. | `model.start_dialog` > `template.start_dialog` > `hello_dialog` | Использовать `hello_dialog` или явный существующий диалог. |
-| Регистрация Lua | `register()` + `RegisterScriptCallback` | **STABLE:** релизная структура; `pcall` только вокруг регистрации callback'ов, не вокруг `register()` | `on_game_start`, `on_game_load`, `actor_on_first_update` → `register()`; `actor_on_first_update` → релизный спавн | Не добавлять новые callback'и. |
-| `CustomSquad.spawn_point` | `CustomSquad.spawn_point` | **STABLE:** сериализуется в `squad_descr_<slug>.ltx` как необязательная строка. | Секция отряда LTX (релизный формат). | Можно использовать для обычных отрядов. |
+| Возможность | Модель / API | Статус | Примечание |
+|---|---|---|---|
+| `CustomNpc.spawn_point` | `CustomNpc.spawn_point: str \| None` | **Модель:** сериализуется. **Генерация:** не используется. | Не задавать в эталонных скриптах; используйте `spawn_smart`. |
+| `default_talk` | `<npc.id>_default_talk` | **Активно** для `CustomNpc`. | Автоматически добавляется в `<actor_dialog>`. |
+| `start_dialog` | `CustomNpc.start_dialog` | **Активно:** модель → шаблон → `hello_dialog`. | Сюжетные `start_dialog` шаблона не наследуются. |
+| `snd_config` / `crouch_type` | `CustomNpc` / шаблон | **Активно:** модель переопределяет шаблон. | Наследуются из `<specific_character>`. |
+| Story-спавн | `SpawnSquad(mode="story")` | **Активно:** `story_objects.register`, уникальные ключи `<n>`. | Legacy-проекты с `npc_alias` сохраняют старый вывод. |
+| `SetTarget` | `SetTarget` | **Активно:** Story → `set_squad_target`; Warfare → `sim_squad_warfare.set_target`. | Не ставить раньше `SpawnSquad`. |
+| Награды диалогов | `GiveMoney` / `GiveItem` | **Активно:** `dialogs.relocate_*` для современных проектов. | Legacy-вывод сохранён. |
+| `actor_item_fix` | Нечётные реплики NPC | **Активно** при `HasItem`/`TakeItem`/`RemoveItem`. | Эталоны не затронуты: там условия на чётных репликах. |
+| Ранняя сдача | `return_to_giver_stage` + turnin-диалог | **Активно:** `complete_stage`/`turnin_dialog`. | Позволяет сдать квест до bridge-этапа. |
+| `spawn_custom_npc_squads_safe()` | Lua-helper | **Совместимость:** объявлен, но не вызывается из callback'ов. | Активный путь — `spawn_custom_npc_squads()` в `actor_on_first_update`. |
+| Регистрация Lua | `register()` + `RegisterScriptCallback` | **Stable:** `pcall` только вокруг `RegisterScriptCallback`. | `register()` вызывается на уровне модуля, в `on_game_start`, `on_game_load`, `actor_on_first_update`. |
+| Legacy-эталоны | `npc_alias` в диалогах | **Байты неизменны:** `build_golden_test.py`, `build_story_relay.py`. | Проверяются `tests/test_sdk_regression.py` и `tests/test_warfare_regression.py`. |
 
 ---
 
 # Проверочный список API v3
 
-- [ ] В проекте нет `CustomNpc.spawn_point` (поле есть в модели, но не используется в генерации).
-- [ ] В `Phrase.actions` нет `GiveMoney`; награды заданы через `Quest.reward_*`.
-- [ ] В `Dialog.preconditions` только `HasInfo`/`DontHasInfo`.
-- [ ] `CustomNpc.start_dialog` не задан или равен существующему диалогу; по умолчанию генерируется `hello_dialog`.
-- [ ] В сгенерированном Lua `spawn_custom_npc_squads()` вызывается в `actor_on_first_update`, а `spawn_custom_npc_squads_safe()` не вызывается.
-- [ ] Сборка эталона: `python examples/build_stable_reference.py` → `output/stable_reference/gamedata`.
+- [ ] `CustomNpc.start_dialog` не задан или равен существующему диалогу; по
+      умолчанию используется `hello_dialog`; `default_talk` генерируется
+      автоматически.
+- [ ] В `Dialog.preconditions` только `HasInfo`/`DontHasInfo`; предметные
+      условия — на `Phrase.preconditions`. Turnin-диалог имеет info-гейт на
+      уровне `<dialog>` (`XRAY-DIALOG-002`).
+- [ ] `SetTarget` идёт после `SpawnSquad` для того же отряда
+      (`XRAY-SQUAD-002`).
+- [ ] В `Phrase.actions` нет `GiveMoney` рядом с `CompleteTask` при пустых
+      `Quest.reward_*`; награды заданы через `Quest.reward_*`,
+      `Quest.on_complete_actions` или `dialogs.relocate_*` в ветке без
+      `CompleteTask`.
+- [ ] Для ранней сдачи задан `return_to_giver_stage` и turnin-диалог;
+      bridge-этап после этапа возврата допустим.
+- [ ] В сгенерированном Lua `spawn_custom_npc_squads()` вызывается в
+      `actor_on_first_update`, а `spawn_custom_npc_squads_safe()` не вызывается.
+- [ ] Golden Hash: сборка `build_golden_test.py` и `build_story_relay.py` во
+      временный каталог побайтово совпадает с `output/` и идемпотентна.
+- [ ] Интеграционный пример: `python examples/build_full_integration_test.py
+      --output temp_output/full`.
 - [ ] Тесты: `python -m unittest discover -s tests -v` — все проходят.

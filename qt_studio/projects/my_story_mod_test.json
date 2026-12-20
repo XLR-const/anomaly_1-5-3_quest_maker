@@ -1,0 +1,1692 @@
+{
+  "version": 1,
+  "workspace_name": "my_story_mod_test",
+  "palette": {
+    "smarts": [
+      {
+        "id": "esc_smart_terrain_1_11",
+        "label": "Тайный лагерь"
+      },
+      {
+        "id": "esc_smart_terrain_2_12",
+        "label": "Деревня новичков"
+      },
+      {
+        "id": "esc_smart_terrain_3_16",
+        "label": "Южный блокпост"
+      },
+      {
+        "id": "esc_smart_terrain_4_13",
+        "label": "Палаточный лагерь"
+      },
+      {
+        "id": "esc_smart_terrain_5_7",
+        "label": "Старая ферма"
+      }
+    ],
+    "npcs": [
+      {
+        "id": "custom_army_esc_smart_terrain_1_11",
+        "label": "[Custom] Военный — Тайный лагерь"
+      },
+      {
+        "id": "custom_army_esc_smart_terrain_2_12",
+        "label": "[Custom] Военный — Деревня новичков"
+      },
+      {
+        "id": "custom_army_esc_smart_terrain_3_16",
+        "label": "[Custom] Военный — Южный блокпост"
+      },
+      {
+        "id": "custom_army_esc_smart_terrain_4_13",
+        "label": "[Custom] Военный — Палаточный лагерь"
+      },
+      {
+        "id": "custom_army_esc_smart_terrain_5_7",
+        "label": "[Custom] Военный — Старая ферма"
+      }
+    ],
+    "squads": [],
+    "items": [
+      {
+        "id": "wpn_ak74u_snag",
+        "label": "АКС-74У Коряги"
+      }
+    ]
+  },
+  "info_portions": [
+    "esc_link_1_done",
+    "esc_link_2_done",
+    "esc_link_3_done",
+    "esc_link_4_done",
+    "esc_link_5_done"
+  ],
+  "custom_npcs": [
+    {
+      "id": "custom_army_esc_smart_terrain_1_11",
+      "name_ru": "Военный — Тайный лагерь",
+      "faction": "army",
+      "template_npc_id": "esc_3_16_military_trader",
+      "spawn_smart": "esc_smart_terrain_1_11",
+      "immortal": true,
+      "supplies": []
+    },
+    {
+      "id": "custom_army_esc_smart_terrain_2_12",
+      "name_ru": "Военный — Деревня новичков",
+      "faction": "army",
+      "template_npc_id": "esc_3_16_military_trader",
+      "spawn_smart": "esc_smart_terrain_2_12",
+      "immortal": true,
+      "supplies": []
+    },
+    {
+      "id": "custom_army_esc_smart_terrain_3_16",
+      "name_ru": "Военный — Южный блокпост",
+      "faction": "army",
+      "template_npc_id": "esc_3_16_military_trader",
+      "spawn_smart": "esc_smart_terrain_3_16",
+      "immortal": true,
+      "supplies": []
+    },
+    {
+      "id": "custom_army_esc_smart_terrain_4_13",
+      "name_ru": "Военный — Палаточный лагерь",
+      "faction": "army",
+      "template_npc_id": "esc_3_16_military_trader",
+      "spawn_smart": "esc_smart_terrain_4_13",
+      "immortal": true,
+      "supplies": []
+    },
+    {
+      "id": "custom_army_esc_smart_terrain_5_7",
+      "name_ru": "Военный — Старая ферма",
+      "faction": "army",
+      "template_npc_id": "esc_3_16_military_trader",
+      "spawn_smart": "esc_smart_terrain_5_7",
+      "immortal": true,
+      "supplies": []
+    }
+  ],
+  "custom_squads": [],
+  "vanilla_root": "",
+  "active_quest_index": 0,
+  "active_step_index": 0,
+  "quests": [
+    {
+      "id": "starter_quest",
+      "title_ru": "Помощь Майору Журову",
+      "title_en": "",
+      "descr_ru": "Майор Журов на Кордоне распределяет поручения между командирами на пяти смартах.",
+      "descr_en": "",
+      "giver_npc": "esc_3_16_military_trader",
+      "reward_money": 0,
+      "reward_item": "",
+      "reward_item_count": 1,
+      "is_storyline": true,
+      "requires_warfare": false,
+      "take_dialog": {
+        "id": "starter_quest_take",
+        "npc_id": "esc_3_16_military_trader",
+        "preconditions": [],
+        "phrases": [
+          {
+            "id": "p0",
+            "speaker": "actor",
+            "text_ru": "Товарищ майор, какие есть поручения на Кордоне?",
+            "text_en": "",
+            "conditions": [],
+            "actions": [],
+            "children": [
+              {
+                "id": "p1",
+                "speaker": "actor",
+                "text_ru": "1. Помощь на смарте Тайный лагерь",
+                "text_en": "",
+                "conditions": [],
+                "actions": [
+                  {
+                    "type": "start_next_quest",
+                    "target_quest_id": "esc_link_1",
+                    "link_role": "subquest"
+                  }
+                ],
+                "children": []
+              },
+              {
+                "id": "p2",
+                "speaker": "actor",
+                "text_ru": "2. Помощь на смарте Деревня новичков",
+                "text_en": "",
+                "conditions": [],
+                "actions": [
+                  {
+                    "type": "start_next_quest",
+                    "target_quest_id": "esc_link_2",
+                    "link_role": "subquest"
+                  }
+                ],
+                "children": []
+              },
+              {
+                "id": "p3",
+                "speaker": "actor",
+                "text_ru": "3. Помощь на смарте Южный блокпост",
+                "text_en": "",
+                "conditions": [],
+                "actions": [
+                  {
+                    "type": "start_next_quest",
+                    "target_quest_id": "esc_link_3",
+                    "link_role": "subquest"
+                  }
+                ],
+                "children": []
+              },
+              {
+                "id": "p4",
+                "speaker": "actor",
+                "text_ru": "4. Помощь на смарте Палаточный лагерь",
+                "text_en": "",
+                "conditions": [],
+                "actions": [
+                  {
+                    "type": "start_next_quest",
+                    "target_quest_id": "esc_link_4",
+                    "link_role": "subquest"
+                  }
+                ],
+                "children": []
+              },
+              {
+                "id": "p5",
+                "speaker": "actor",
+                "text_ru": "5. Помощь на смарте Старая ферма",
+                "text_en": "",
+                "conditions": [],
+                "actions": [
+                  {
+                    "type": "start_next_quest",
+                    "target_quest_id": "esc_link_5",
+                    "link_role": "subquest"
+                  }
+                ],
+                "children": []
+              }
+            ]
+          }
+        ],
+        "mode": "repeatable",
+        "max_completions": 0,
+        "task_title_ru": "",
+        "task_descr_ru": "",
+        "task_target_alias": ""
+      },
+      "stages": [
+        {
+          "id": "s1",
+          "title_ru": "Получить поручение у Майора Журова",
+          "title_en": "",
+          "descr_ru": "Выбрать одно из пяти поручений на смартах Кордона.",
+          "descr_en": "",
+          "target_alias": "",
+          "target_squad_id": "",
+          "start_actions": [],
+          "dialogs": [],
+          "transition_conditions": [],
+          "fail_conditions": [],
+          "descr_variants": [],
+          "target_variants": [],
+          "warfare_capture": null,
+          "msg_complete_ru": "",
+          "msg_complete_en": ""
+        },
+        {
+          "id": "s2",
+          "title_ru": "Доложить Майору Журову о выполненных поручениях",
+          "title_en": "",
+          "descr_ru": "Вернуться к Майору Журову после выполнения части или всех поручений.",
+          "descr_en": "",
+          "target_alias": "",
+          "target_squad_id": "",
+          "start_actions": [],
+          "dialogs": [
+            {
+              "id": "zhurov_main_bridge",
+              "npc_id": "esc_3_16_military_trader",
+              "preconditions": [],
+              "phrases": [
+                {
+                  "id": "p0",
+                  "speaker": "npc",
+                  "text_ru": "Что удалось выполнить на смартах?",
+                  "text_en": "",
+                  "conditions": [],
+                  "actions": [],
+                  "children": [
+                    {
+                      "id": "b1",
+                      "speaker": "actor",
+                      "text_ru": "Докладываю: поручение 1 выполнено.",
+                      "text_en": "",
+                      "conditions": [
+                        {
+                          "type": "has_info",
+                          "info": "esc_link_1_done"
+                        },
+                        {
+                          "type": "dont_has_info",
+                          "info": "esc_link_2_done"
+                        }
+                      ],
+                      "actions": [
+                        {
+                          "type": "start_next_quest",
+                          "target_quest_id": "vtoroy_kvest",
+                          "link_role": "main_next"
+                        }
+                      ],
+                      "children": []
+                    },
+                    {
+                      "id": "b2",
+                      "speaker": "actor",
+                      "text_ru": "Докладываю: поручение 2 выполнено.",
+                      "text_en": "",
+                      "conditions": [
+                        {
+                          "type": "has_info",
+                          "info": "esc_link_2_done"
+                        },
+                        {
+                          "type": "dont_has_info",
+                          "info": "esc_link_3_done"
+                        }
+                      ],
+                      "actions": [
+                        {
+                          "type": "start_next_quest",
+                          "target_quest_id": "vtoroy_kvest",
+                          "link_role": "main_next"
+                        }
+                      ],
+                      "children": []
+                    },
+                    {
+                      "id": "b3",
+                      "speaker": "actor",
+                      "text_ru": "Докладываю: поручение 3 выполнено.",
+                      "text_en": "",
+                      "conditions": [
+                        {
+                          "type": "has_info",
+                          "info": "esc_link_3_done"
+                        },
+                        {
+                          "type": "dont_has_info",
+                          "info": "esc_link_4_done"
+                        }
+                      ],
+                      "actions": [
+                        {
+                          "type": "start_next_quest",
+                          "target_quest_id": "vtoroy_kvest",
+                          "link_role": "main_next"
+                        }
+                      ],
+                      "children": []
+                    },
+                    {
+                      "id": "b4",
+                      "speaker": "actor",
+                      "text_ru": "Докладываю: поручение 4 выполнено.",
+                      "text_en": "",
+                      "conditions": [
+                        {
+                          "type": "has_info",
+                          "info": "esc_link_4_done"
+                        },
+                        {
+                          "type": "dont_has_info",
+                          "info": "esc_link_5_done"
+                        }
+                      ],
+                      "actions": [
+                        {
+                          "type": "start_next_quest",
+                          "target_quest_id": "vtoroy_kvest",
+                          "link_role": "main_next"
+                        }
+                      ],
+                      "children": []
+                    },
+                    {
+                      "id": "b5",
+                      "speaker": "actor",
+                      "text_ru": "Докладываю: поручение 5 выполнено.",
+                      "text_en": "",
+                      "conditions": [
+                        {
+                          "type": "has_info",
+                          "info": "esc_link_5_done"
+                        },
+                        {
+                          "type": "dont_has_info",
+                          "info": "esc_link_1_done"
+                        }
+                      ],
+                      "actions": [
+                        {
+                          "type": "start_next_quest",
+                          "target_quest_id": "vtoroy_kvest",
+                          "link_role": "main_next"
+                        }
+                      ],
+                      "children": []
+                    },
+                    {
+                      "id": "b_all",
+                      "speaker": "actor",
+                      "text_ru": "Все пять поручений выполнены, товарищ майор.",
+                      "text_en": "",
+                      "conditions": [
+                        {
+                          "type": "has_info",
+                          "info": "esc_link_1_done"
+                        },
+                        {
+                          "type": "has_info",
+                          "info": "esc_link_2_done"
+                        },
+                        {
+                          "type": "has_info",
+                          "info": "esc_link_3_done"
+                        },
+                        {
+                          "type": "has_info",
+                          "info": "esc_link_4_done"
+                        },
+                        {
+                          "type": "has_info",
+                          "info": "esc_link_5_done"
+                        }
+                      ],
+                      "actions": [
+                        {
+                          "type": "start_next_quest",
+                          "target_quest_id": "tretiy_kvest",
+                          "link_role": "main_next"
+                        }
+                      ],
+                      "children": []
+                    }
+                  ]
+                }
+              ],
+              "mode": "repeatable",
+              "max_completions": 0,
+              "task_title_ru": "",
+              "task_descr_ru": "",
+              "task_target_alias": ""
+            }
+          ],
+          "transition_conditions": [],
+          "fail_conditions": [],
+          "descr_variants": [],
+          "target_variants": [],
+          "warfare_capture": null,
+          "msg_complete_ru": "",
+          "msg_complete_en": ""
+        }
+      ],
+      "on_init_actions": [],
+      "on_complete_actions": [],
+      "on_fail_actions": [],
+      "taken_info": "",
+      "complete_info": "starter_quest_done",
+      "available_info": "",
+      "done_info": "",
+      "cleanup_infos": [],
+      "extra_condlists": []
+    },
+    {
+      "id": "esc_link_1",
+      "title_ru": "Помощь на смарте esc_smart_terrain_1_11",
+      "title_en": "",
+      "descr_ru": "Поручение 1: помочь военному на смарте «Тайный лагерь».",
+      "descr_en": "",
+      "giver_npc": "custom_army_esc_smart_terrain_1_11",
+      "reward_money": 0,
+      "reward_item": "",
+      "reward_item_count": 1,
+      "is_storyline": true,
+      "requires_warfare": false,
+      "take_dialog": {
+        "id": "esc_link_1_take",
+        "npc_id": "custom_army_esc_smart_terrain_1_11",
+        "preconditions": [],
+        "phrases": [
+          {
+            "id": "p0",
+            "speaker": "actor",
+            "text_ru": "Командир, чем помочь на этом смарте?",
+            "text_en": "",
+            "conditions": [],
+            "actions": [
+              {
+                "type": "give_task"
+              }
+            ],
+            "children": [
+              {
+                "id": "p1",
+                "speaker": "npc",
+                "text_ru": "Осмотрите точку и доложите Майору Журову.",
+                "text_en": "",
+                "conditions": [],
+                "actions": [],
+                "children": []
+              }
+            ]
+          }
+        ],
+        "mode": "repeatable",
+        "max_completions": 0,
+        "task_title_ru": "",
+        "task_descr_ru": "",
+        "task_target_alias": ""
+      },
+      "stages": [
+        {
+          "id": "s1",
+          "title_ru": "Выполнить задачу на смарте esc_smart_terrain_1_11",
+          "title_en": "",
+          "descr_ru": "Помочь военному на смарте «Тайный лагерь».",
+          "descr_en": "",
+          "target_alias": "",
+          "target_squad_id": "",
+          "start_actions": [],
+          "dialogs": [
+            {
+              "id": "pomosch_na_smarte_esc_smart_terrain_1_11_turnin",
+              "npc_id": "",
+              "preconditions": [],
+              "phrases": [
+                {
+                  "id": "p0",
+                  "speaker": "actor",
+                  "text_ru": "Задание выполнено. Что дальше?",
+                  "text_en": "",
+                  "conditions": [],
+                  "actions": [
+                    {
+                      "type": "complete_task"
+                    }
+                  ],
+                  "children": [
+                    {
+                      "id": "p1",
+                      "speaker": "npc",
+                      "text_ru": "Хорошая работа, сталкер.",
+                      "text_en": "",
+                      "conditions": [],
+                      "actions": [],
+                      "children": []
+                    }
+                  ]
+                }
+              ],
+              "mode": "repeatable",
+              "max_completions": 0,
+              "task_title_ru": "",
+              "task_descr_ru": "",
+              "task_target_alias": ""
+            }
+          ],
+          "transition_conditions": [],
+          "fail_conditions": [],
+          "descr_variants": [],
+          "target_variants": [],
+          "warfare_capture": null,
+          "msg_complete_ru": "",
+          "msg_complete_en": ""
+        },
+        {
+          "id": "s0",
+          "title_ru": "Вернуться к Майору Журову",
+          "title_en": "",
+          "descr_ru": "Вернуться на базу и сдать поручение Майору Журову.",
+          "descr_en": "",
+          "target_alias": "",
+          "target_squad_id": "",
+          "start_actions": [],
+          "dialogs": [
+            {
+              "id": "esc_link_1_turnin",
+              "npc_id": "esc_3_16_military_trader",
+              "preconditions": [],
+              "phrases": [
+                {
+                  "id": "p0",
+                  "speaker": "actor",
+                  "text_ru": "Товарищ майор, поручение выполнено.",
+                  "text_en": "",
+                  "conditions": [],
+                  "actions": [
+                    {
+                      "type": "complete_task"
+                    },
+                    {
+                      "type": "give_info",
+                      "info": "esc_link_1_done"
+                    }
+                  ],
+                  "children": [
+                    {
+                      "id": "p1",
+                      "speaker": "npc",
+                      "text_ru": "Принято. Записываю в журнал.",
+                      "text_en": "",
+                      "conditions": [],
+                      "actions": [],
+                      "children": []
+                    }
+                  ]
+                }
+              ],
+              "mode": "repeatable",
+              "max_completions": 0,
+              "task_title_ru": "",
+              "task_descr_ru": "",
+              "task_target_alias": ""
+            }
+          ],
+          "transition_conditions": [],
+          "fail_conditions": [],
+          "descr_variants": [],
+          "target_variants": [],
+          "warfare_capture": null,
+          "msg_complete_ru": "",
+          "msg_complete_en": ""
+        }
+      ],
+      "on_init_actions": [],
+      "on_complete_actions": [],
+      "on_fail_actions": [],
+      "taken_info": "",
+      "complete_info": "esc_link_1_done",
+      "available_info": "",
+      "done_info": "",
+      "cleanup_infos": [],
+      "extra_condlists": []
+    },
+    {
+      "id": "esc_link_2",
+      "title_ru": "Помощь на смарте esc_smart_terrain_2_12",
+      "title_en": "",
+      "descr_ru": "Поручение 2: помочь военному на смарте «Деревня новичков».",
+      "descr_en": "",
+      "giver_npc": "custom_army_esc_smart_terrain_2_12",
+      "reward_money": 0,
+      "reward_item": "",
+      "reward_item_count": 1,
+      "is_storyline": true,
+      "requires_warfare": false,
+      "take_dialog": {
+        "id": "esc_link_2_take",
+        "npc_id": "custom_army_esc_smart_terrain_2_12",
+        "preconditions": [],
+        "phrases": [
+          {
+            "id": "p0",
+            "speaker": "actor",
+            "text_ru": "Командир, чем помочь на этом смарте?",
+            "text_en": "",
+            "conditions": [],
+            "actions": [
+              {
+                "type": "give_task"
+              }
+            ],
+            "children": [
+              {
+                "id": "p1",
+                "speaker": "npc",
+                "text_ru": "Осмотрите точку и доложите Майору Журову.",
+                "text_en": "",
+                "conditions": [],
+                "actions": [],
+                "children": []
+              }
+            ]
+          }
+        ],
+        "mode": "repeatable",
+        "max_completions": 0,
+        "task_title_ru": "",
+        "task_descr_ru": "",
+        "task_target_alias": ""
+      },
+      "stages": [
+        {
+          "id": "s1",
+          "title_ru": "Выполнить задачу на смарте esc_smart_terrain_2_12",
+          "title_en": "",
+          "descr_ru": "Помочь военному на смарте «Деревня новичков».",
+          "descr_en": "",
+          "target_alias": "",
+          "target_squad_id": "",
+          "start_actions": [],
+          "dialogs": [
+            {
+              "id": "pomosch_na_smarte_esc_smart_terrain_2_12_turnin",
+              "npc_id": "",
+              "preconditions": [],
+              "phrases": [
+                {
+                  "id": "p0",
+                  "speaker": "actor",
+                  "text_ru": "Задание выполнено. Что дальше?",
+                  "text_en": "",
+                  "conditions": [],
+                  "actions": [
+                    {
+                      "type": "complete_task"
+                    }
+                  ],
+                  "children": [
+                    {
+                      "id": "p1",
+                      "speaker": "npc",
+                      "text_ru": "Хорошая работа, сталкер.",
+                      "text_en": "",
+                      "conditions": [],
+                      "actions": [],
+                      "children": []
+                    }
+                  ]
+                }
+              ],
+              "mode": "repeatable",
+              "max_completions": 0,
+              "task_title_ru": "",
+              "task_descr_ru": "",
+              "task_target_alias": ""
+            }
+          ],
+          "transition_conditions": [],
+          "fail_conditions": [],
+          "descr_variants": [],
+          "target_variants": [],
+          "warfare_capture": null,
+          "msg_complete_ru": "",
+          "msg_complete_en": ""
+        },
+        {
+          "id": "s0",
+          "title_ru": "Вернуться к Майору Журову",
+          "title_en": "",
+          "descr_ru": "Вернуться на базу и сдать поручение Майору Журову.",
+          "descr_en": "",
+          "target_alias": "",
+          "target_squad_id": "",
+          "start_actions": [],
+          "dialogs": [
+            {
+              "id": "esc_link_2_turnin",
+              "npc_id": "esc_3_16_military_trader",
+              "preconditions": [],
+              "phrases": [
+                {
+                  "id": "p0",
+                  "speaker": "actor",
+                  "text_ru": "Товарищ майор, поручение выполнено.",
+                  "text_en": "",
+                  "conditions": [],
+                  "actions": [
+                    {
+                      "type": "complete_task"
+                    },
+                    {
+                      "type": "give_info",
+                      "info": "esc_link_2_done"
+                    }
+                  ],
+                  "children": [
+                    {
+                      "id": "p1",
+                      "speaker": "npc",
+                      "text_ru": "Принято. Записываю в журнал.",
+                      "text_en": "",
+                      "conditions": [],
+                      "actions": [],
+                      "children": []
+                    }
+                  ]
+                }
+              ],
+              "mode": "repeatable",
+              "max_completions": 0,
+              "task_title_ru": "",
+              "task_descr_ru": "",
+              "task_target_alias": ""
+            }
+          ],
+          "transition_conditions": [],
+          "fail_conditions": [],
+          "descr_variants": [],
+          "target_variants": [],
+          "warfare_capture": null,
+          "msg_complete_ru": "",
+          "msg_complete_en": ""
+        }
+      ],
+      "on_init_actions": [],
+      "on_complete_actions": [],
+      "on_fail_actions": [],
+      "taken_info": "",
+      "complete_info": "esc_link_2_done",
+      "available_info": "",
+      "done_info": "",
+      "cleanup_infos": [],
+      "extra_condlists": []
+    },
+    {
+      "id": "esc_link_3",
+      "title_ru": "Помощь на смарте esc_smart_terrain_3_16",
+      "title_en": "",
+      "descr_ru": "Поручение 3: помочь военному на смарте «Южный блокпост».",
+      "descr_en": "",
+      "giver_npc": "custom_army_esc_smart_terrain_3_16",
+      "reward_money": 0,
+      "reward_item": "",
+      "reward_item_count": 1,
+      "is_storyline": true,
+      "requires_warfare": false,
+      "take_dialog": {
+        "id": "esc_link_3_take",
+        "npc_id": "custom_army_esc_smart_terrain_3_16",
+        "preconditions": [],
+        "phrases": [
+          {
+            "id": "p0",
+            "speaker": "actor",
+            "text_ru": "Командир, чем помочь на этом смарте?",
+            "text_en": "",
+            "conditions": [],
+            "actions": [
+              {
+                "type": "give_task"
+              }
+            ],
+            "children": [
+              {
+                "id": "p1",
+                "speaker": "npc",
+                "text_ru": "Осмотрите точку и доложите Майору Журову.",
+                "text_en": "",
+                "conditions": [],
+                "actions": [],
+                "children": []
+              }
+            ]
+          }
+        ],
+        "mode": "repeatable",
+        "max_completions": 0,
+        "task_title_ru": "",
+        "task_descr_ru": "",
+        "task_target_alias": ""
+      },
+      "stages": [
+        {
+          "id": "s1",
+          "title_ru": "Выполнить задачу на смарте esc_smart_terrain_3_16",
+          "title_en": "",
+          "descr_ru": "Помочь военному на смарте «Южный блокпост».",
+          "descr_en": "",
+          "target_alias": "",
+          "target_squad_id": "",
+          "start_actions": [
+            {
+              "type": "start_next_quest",
+              "target_quest_id": "esc_link_3_child",
+              "link_role": "subquest"
+            }
+          ],
+          "dialogs": [
+            {
+              "id": "pomosch_na_smarte_esc_smart_terrain_3_16_turnin",
+              "npc_id": "",
+              "preconditions": [],
+              "phrases": [
+                {
+                  "id": "p0",
+                  "speaker": "actor",
+                  "text_ru": "Задание выполнено. Что дальше?",
+                  "text_en": "",
+                  "conditions": [],
+                  "actions": [
+                    {
+                      "type": "complete_task"
+                    }
+                  ],
+                  "children": [
+                    {
+                      "id": "p1",
+                      "speaker": "npc",
+                      "text_ru": "Хорошая работа, сталкер.",
+                      "text_en": "",
+                      "conditions": [],
+                      "actions": [],
+                      "children": []
+                    }
+                  ]
+                }
+              ],
+              "mode": "repeatable",
+              "max_completions": 0,
+              "task_title_ru": "",
+              "task_descr_ru": "",
+              "task_target_alias": ""
+            }
+          ],
+          "transition_conditions": [],
+          "fail_conditions": [],
+          "descr_variants": [],
+          "target_variants": [],
+          "warfare_capture": null,
+          "msg_complete_ru": "",
+          "msg_complete_en": ""
+        },
+        {
+          "id": "s0",
+          "title_ru": "Вернуться к Майору Журову",
+          "title_en": "",
+          "descr_ru": "Вернуться на базу и сдать поручение Майору Журову.",
+          "descr_en": "",
+          "target_alias": "",
+          "target_squad_id": "",
+          "start_actions": [],
+          "dialogs": [
+            {
+              "id": "esc_link_3_turnin",
+              "npc_id": "esc_3_16_military_trader",
+              "preconditions": [],
+              "phrases": [
+                {
+                  "id": "p0",
+                  "speaker": "actor",
+                  "text_ru": "Товарищ майор, поручение выполнено.",
+                  "text_en": "",
+                  "conditions": [],
+                  "actions": [
+                    {
+                      "type": "complete_task"
+                    },
+                    {
+                      "type": "give_info",
+                      "info": "esc_link_3_done"
+                    }
+                  ],
+                  "children": [
+                    {
+                      "id": "p1",
+                      "speaker": "npc",
+                      "text_ru": "Принято. Записываю в журнал.",
+                      "text_en": "",
+                      "conditions": [],
+                      "actions": [],
+                      "children": []
+                    }
+                  ]
+                }
+              ],
+              "mode": "repeatable",
+              "max_completions": 0,
+              "task_title_ru": "",
+              "task_descr_ru": "",
+              "task_target_alias": ""
+            }
+          ],
+          "transition_conditions": [],
+          "fail_conditions": [],
+          "descr_variants": [],
+          "target_variants": [],
+          "warfare_capture": null,
+          "msg_complete_ru": "",
+          "msg_complete_en": ""
+        }
+      ],
+      "on_init_actions": [],
+      "on_complete_actions": [],
+      "on_fail_actions": [],
+      "taken_info": "",
+      "complete_info": "esc_link_3_done",
+      "available_info": "",
+      "done_info": "",
+      "cleanup_infos": [],
+      "extra_condlists": []
+    },
+    {
+      "id": "esc_link_4",
+      "title_ru": "Помощь на смарте esc_smart_terrain_4_13",
+      "title_en": "",
+      "descr_ru": "Поручение 4: помочь военному на смарте «Палаточный лагерь».",
+      "descr_en": "",
+      "giver_npc": "custom_army_esc_smart_terrain_4_13",
+      "reward_money": 0,
+      "reward_item": "",
+      "reward_item_count": 1,
+      "is_storyline": true,
+      "requires_warfare": false,
+      "take_dialog": {
+        "id": "esc_link_4_take",
+        "npc_id": "custom_army_esc_smart_terrain_4_13",
+        "preconditions": [],
+        "phrases": [
+          {
+            "id": "p0",
+            "speaker": "actor",
+            "text_ru": "Командир, чем помочь на этом смарте?",
+            "text_en": "",
+            "conditions": [],
+            "actions": [
+              {
+                "type": "give_task"
+              }
+            ],
+            "children": [
+              {
+                "id": "p1",
+                "speaker": "npc",
+                "text_ru": "Осмотрите точку и доложите Майору Журову.",
+                "text_en": "",
+                "conditions": [],
+                "actions": [],
+                "children": []
+              }
+            ]
+          }
+        ],
+        "mode": "repeatable",
+        "max_completions": 0,
+        "task_title_ru": "",
+        "task_descr_ru": "",
+        "task_target_alias": ""
+      },
+      "stages": [
+        {
+          "id": "s1",
+          "title_ru": "Выполнить задачу на смарте esc_smart_terrain_4_13",
+          "title_en": "",
+          "descr_ru": "Помочь военному на смарте «Палаточный лагерь».",
+          "descr_en": "",
+          "target_alias": "",
+          "target_squad_id": "",
+          "start_actions": [],
+          "dialogs": [
+            {
+              "id": "pomosch_na_smarte_esc_smart_terrain_4_13_turnin",
+              "npc_id": "",
+              "preconditions": [],
+              "phrases": [
+                {
+                  "id": "p0",
+                  "speaker": "actor",
+                  "text_ru": "Задание выполнено. Что дальше?",
+                  "text_en": "",
+                  "conditions": [],
+                  "actions": [
+                    {
+                      "type": "complete_task"
+                    }
+                  ],
+                  "children": [
+                    {
+                      "id": "p1",
+                      "speaker": "npc",
+                      "text_ru": "Хорошая работа, сталкер.",
+                      "text_en": "",
+                      "conditions": [],
+                      "actions": [],
+                      "children": []
+                    }
+                  ]
+                }
+              ],
+              "mode": "repeatable",
+              "max_completions": 0,
+              "task_title_ru": "",
+              "task_descr_ru": "",
+              "task_target_alias": ""
+            }
+          ],
+          "transition_conditions": [],
+          "fail_conditions": [],
+          "descr_variants": [],
+          "target_variants": [],
+          "warfare_capture": null,
+          "msg_complete_ru": "",
+          "msg_complete_en": ""
+        },
+        {
+          "id": "s0",
+          "title_ru": "Вернуться к Майору Журову",
+          "title_en": "",
+          "descr_ru": "Вернуться на базу и сдать поручение Майору Журову.",
+          "descr_en": "",
+          "target_alias": "",
+          "target_squad_id": "",
+          "start_actions": [],
+          "dialogs": [
+            {
+              "id": "esc_link_4_turnin",
+              "npc_id": "esc_3_16_military_trader",
+              "preconditions": [],
+              "phrases": [
+                {
+                  "id": "p0",
+                  "speaker": "actor",
+                  "text_ru": "Товарищ майор, поручение выполнено.",
+                  "text_en": "",
+                  "conditions": [],
+                  "actions": [
+                    {
+                      "type": "complete_task"
+                    },
+                    {
+                      "type": "give_info",
+                      "info": "esc_link_4_done"
+                    }
+                  ],
+                  "children": [
+                    {
+                      "id": "p1",
+                      "speaker": "npc",
+                      "text_ru": "Принято. Записываю в журнал.",
+                      "text_en": "",
+                      "conditions": [],
+                      "actions": [],
+                      "children": []
+                    }
+                  ]
+                }
+              ],
+              "mode": "repeatable",
+              "max_completions": 0,
+              "task_title_ru": "",
+              "task_descr_ru": "",
+              "task_target_alias": ""
+            }
+          ],
+          "transition_conditions": [],
+          "fail_conditions": [],
+          "descr_variants": [],
+          "target_variants": [],
+          "warfare_capture": null,
+          "msg_complete_ru": "",
+          "msg_complete_en": ""
+        }
+      ],
+      "on_init_actions": [],
+      "on_complete_actions": [],
+      "on_fail_actions": [],
+      "taken_info": "",
+      "complete_info": "esc_link_4_done",
+      "available_info": "",
+      "done_info": "",
+      "cleanup_infos": [],
+      "extra_condlists": []
+    },
+    {
+      "id": "esc_link_5",
+      "title_ru": "Помощь на смарте esc_smart_terrain_5_7",
+      "title_en": "",
+      "descr_ru": "Поручение 5: помочь военному на смарте «Старая ферма».",
+      "descr_en": "",
+      "giver_npc": "custom_army_esc_smart_terrain_5_7",
+      "reward_money": 0,
+      "reward_item": "",
+      "reward_item_count": 1,
+      "is_storyline": true,
+      "requires_warfare": false,
+      "take_dialog": {
+        "id": "esc_link_5_take",
+        "npc_id": "custom_army_esc_smart_terrain_5_7",
+        "preconditions": [],
+        "phrases": [
+          {
+            "id": "p0",
+            "speaker": "actor",
+            "text_ru": "Командир, чем помочь на этом смарте?",
+            "text_en": "",
+            "conditions": [],
+            "actions": [
+              {
+                "type": "give_task"
+              }
+            ],
+            "children": [
+              {
+                "id": "p1",
+                "speaker": "npc",
+                "text_ru": "Осмотрите точку и доложите Майору Журову.",
+                "text_en": "",
+                "conditions": [],
+                "actions": [],
+                "children": []
+              }
+            ]
+          }
+        ],
+        "mode": "repeatable",
+        "max_completions": 0,
+        "task_title_ru": "",
+        "task_descr_ru": "",
+        "task_target_alias": ""
+      },
+      "stages": [
+        {
+          "id": "s1",
+          "title_ru": "Выполнить задачу на смарте esc_smart_terrain_5_7",
+          "title_en": "",
+          "descr_ru": "Помочь военному на смарте «Старая ферма».",
+          "descr_en": "",
+          "target_alias": "",
+          "target_squad_id": "",
+          "start_actions": [],
+          "dialogs": [
+            {
+              "id": "pomosch_na_smarte_esc_smart_terrain_5_7_turnin",
+              "npc_id": "",
+              "preconditions": [],
+              "phrases": [
+                {
+                  "id": "p0",
+                  "speaker": "actor",
+                  "text_ru": "Задание выполнено. Что дальше?",
+                  "text_en": "",
+                  "conditions": [],
+                  "actions": [
+                    {
+                      "type": "complete_task"
+                    }
+                  ],
+                  "children": [
+                    {
+                      "id": "p1",
+                      "speaker": "npc",
+                      "text_ru": "Хорошая работа, сталкер.",
+                      "text_en": "",
+                      "conditions": [],
+                      "actions": [],
+                      "children": []
+                    }
+                  ]
+                }
+              ],
+              "mode": "repeatable",
+              "max_completions": 0,
+              "task_title_ru": "",
+              "task_descr_ru": "",
+              "task_target_alias": ""
+            }
+          ],
+          "transition_conditions": [],
+          "fail_conditions": [],
+          "descr_variants": [],
+          "target_variants": [],
+          "warfare_capture": null,
+          "msg_complete_ru": "",
+          "msg_complete_en": ""
+        },
+        {
+          "id": "s0",
+          "title_ru": "Вернуться к Майору Журову",
+          "title_en": "",
+          "descr_ru": "Вернуться на базу и сдать поручение Майору Журову.",
+          "descr_en": "",
+          "target_alias": "",
+          "target_squad_id": "",
+          "start_actions": [],
+          "dialogs": [
+            {
+              "id": "esc_link_5_turnin",
+              "npc_id": "esc_3_16_military_trader",
+              "preconditions": [],
+              "phrases": [
+                {
+                  "id": "p0",
+                  "speaker": "actor",
+                  "text_ru": "Товарищ майор, поручение выполнено.",
+                  "text_en": "",
+                  "conditions": [],
+                  "actions": [
+                    {
+                      "type": "complete_task"
+                    },
+                    {
+                      "type": "give_info",
+                      "info": "esc_link_5_done"
+                    }
+                  ],
+                  "children": [
+                    {
+                      "id": "p1",
+                      "speaker": "npc",
+                      "text_ru": "Принято. Записываю в журнал.",
+                      "text_en": "",
+                      "conditions": [],
+                      "actions": [],
+                      "children": []
+                    }
+                  ]
+                }
+              ],
+              "mode": "repeatable",
+              "max_completions": 0,
+              "task_title_ru": "",
+              "task_descr_ru": "",
+              "task_target_alias": ""
+            }
+          ],
+          "transition_conditions": [],
+          "fail_conditions": [],
+          "descr_variants": [],
+          "target_variants": [],
+          "warfare_capture": null,
+          "msg_complete_ru": "",
+          "msg_complete_en": ""
+        }
+      ],
+      "on_init_actions": [],
+      "on_complete_actions": [],
+      "on_fail_actions": [],
+      "taken_info": "",
+      "complete_info": "esc_link_5_done",
+      "available_info": "",
+      "done_info": "",
+      "cleanup_infos": [],
+      "extra_condlists": []
+    },
+    {
+      "id": "esc_link_3_child",
+      "title_ru": "Тайник на смарте esc_smart_terrain_3_16",
+      "title_en": "",
+      "descr_ru": "Дочернее поручение Колена 2: найти тайник рядом со смартом.",
+      "descr_en": "",
+      "giver_npc": "custom_army_esc_smart_terrain_3_16",
+      "reward_money": 0,
+      "reward_item": "",
+      "reward_item_count": 1,
+      "is_storyline": true,
+      "requires_warfare": false,
+      "take_dialog": {
+        "id": "esc_link_3_child_take",
+        "npc_id": "custom_army_esc_smart_terrain_3_16",
+        "preconditions": [],
+        "phrases": [
+          {
+            "id": "p0",
+            "speaker": "actor",
+            "text_ru": "Где искать тайник?",
+            "text_en": "",
+            "conditions": [],
+            "actions": [
+              {
+                "type": "give_task"
+              }
+            ],
+            "children": [
+              {
+                "id": "p1",
+                "speaker": "npc",
+                "text_ru": "За ангаром, у старой вышки.",
+                "text_en": "",
+                "conditions": [],
+                "actions": [],
+                "children": []
+              }
+            ]
+          }
+        ],
+        "mode": "repeatable",
+        "max_completions": 0,
+        "task_title_ru": "",
+        "task_descr_ru": "",
+        "task_target_alias": ""
+      },
+      "stages": [
+        {
+          "id": "s1",
+          "title_ru": "Найти тайник у старой вышки",
+          "title_en": "",
+          "descr_ru": "Обыскать тайник и вернуться к командиру.",
+          "descr_en": "",
+          "target_alias": "",
+          "target_squad_id": "",
+          "start_actions": [],
+          "dialogs": [
+            {
+              "id": "taynik_na_smarte_esc_smart_terrain_3_16_turnin",
+              "npc_id": "",
+              "preconditions": [],
+              "phrases": [
+                {
+                  "id": "p0",
+                  "speaker": "actor",
+                  "text_ru": "Задание выполнено. Что дальше?",
+                  "text_en": "",
+                  "conditions": [],
+                  "actions": [
+                    {
+                      "type": "complete_task"
+                    }
+                  ],
+                  "children": [
+                    {
+                      "id": "p1",
+                      "speaker": "npc",
+                      "text_ru": "Хорошая работа, сталкер.",
+                      "text_en": "",
+                      "conditions": [],
+                      "actions": [],
+                      "children": []
+                    }
+                  ]
+                }
+              ],
+              "mode": "repeatable",
+              "max_completions": 0,
+              "task_title_ru": "",
+              "task_descr_ru": "",
+              "task_target_alias": ""
+            }
+          ],
+          "transition_conditions": [],
+          "fail_conditions": [],
+          "descr_variants": [],
+          "target_variants": [],
+          "warfare_capture": null,
+          "msg_complete_ru": "",
+          "msg_complete_en": ""
+        }
+      ],
+      "on_init_actions": [],
+      "on_complete_actions": [],
+      "on_fail_actions": [],
+      "taken_info": "",
+      "complete_info": "esc_link_3_child_done",
+      "available_info": "",
+      "done_info": "",
+      "cleanup_infos": [],
+      "extra_condlists": []
+    },
+    {
+      "id": "vtoroy_kvest",
+      "title_ru": "Второй основной квест",
+      "title_en": "",
+      "descr_ru": "Открывается, если выполнена хотя бы часть поручений, но ещё не все пять.",
+      "descr_en": "",
+      "giver_npc": "esc_3_16_military_trader",
+      "reward_money": 0,
+      "reward_item": "",
+      "reward_item_count": 1,
+      "is_storyline": true,
+      "requires_warfare": false,
+      "take_dialog": {
+        "id": "vtoroy_osnovnoy_kvest_take",
+        "npc_id": "esc_3_16_military_trader",
+        "preconditions": [],
+        "phrases": [
+          {
+            "id": "p0",
+            "speaker": "actor",
+            "text_ru": "Есть работёнка для сталкера?",
+            "text_en": "",
+            "conditions": [],
+            "actions": [],
+            "children": [
+              {
+                "id": "p1",
+                "speaker": "npc",
+                "text_ru": "Есть. Возьмёшься?",
+                "text_en": "",
+                "conditions": [],
+                "actions": [],
+                "children": [
+                  {
+                    "id": "p2",
+                    "speaker": "actor",
+                    "text_ru": "Да",
+                    "text_en": "",
+                    "conditions": [],
+                    "actions": [
+                      {
+                        "type": "give_task"
+                      }
+                    ],
+                    "children": []
+                  },
+                  {
+                    "id": "p3",
+                    "speaker": "actor",
+                    "text_ru": "Нет",
+                    "text_en": "",
+                    "conditions": [],
+                    "actions": [],
+                    "children": []
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "mode": "repeatable",
+        "max_completions": 0,
+        "task_title_ru": "",
+        "task_descr_ru": "",
+        "task_target_alias": ""
+      },
+      "stages": [
+        {
+          "id": "s1",
+          "title_ru": "Второй основной этап",
+          "title_en": "",
+          "descr_ru": "Подготовить основной отряд к вылазке.",
+          "descr_en": "",
+          "target_alias": "",
+          "target_squad_id": "",
+          "start_actions": [],
+          "dialogs": [
+            {
+              "id": "vtoroy_osnovnoy_kvest_turnin",
+              "npc_id": "",
+              "preconditions": [],
+              "phrases": [
+                {
+                  "id": "p0",
+                  "speaker": "actor",
+                  "text_ru": "Задание выполнено. Что дальше?",
+                  "text_en": "",
+                  "conditions": [],
+                  "actions": [
+                    {
+                      "type": "complete_task"
+                    }
+                  ],
+                  "children": [
+                    {
+                      "id": "p1",
+                      "speaker": "npc",
+                      "text_ru": "Хорошая работа, сталкер.",
+                      "text_en": "",
+                      "conditions": [],
+                      "actions": [],
+                      "children": []
+                    }
+                  ]
+                }
+              ],
+              "mode": "repeatable",
+              "max_completions": 0,
+              "task_title_ru": "",
+              "task_descr_ru": "",
+              "task_target_alias": ""
+            }
+          ],
+          "transition_conditions": [],
+          "fail_conditions": [],
+          "descr_variants": [],
+          "target_variants": [],
+          "warfare_capture": null,
+          "msg_complete_ru": "",
+          "msg_complete_en": ""
+        }
+      ],
+      "on_init_actions": [],
+      "on_complete_actions": [],
+      "on_fail_actions": [],
+      "taken_info": "",
+      "complete_info": "vtoroy_kvest_done",
+      "available_info": "",
+      "done_info": "",
+      "cleanup_infos": [],
+      "extra_condlists": []
+    },
+    {
+      "id": "tretiy_kvest",
+      "title_ru": "Третий основной квест",
+      "title_en": "",
+      "descr_ru": "Открывается после выполнения всех пяти поручений на смартах.",
+      "descr_en": "",
+      "giver_npc": "esc_3_16_military_trader",
+      "reward_money": 0,
+      "reward_item": "",
+      "reward_item_count": 1,
+      "is_storyline": true,
+      "requires_warfare": false,
+      "take_dialog": {
+        "id": "tretiy_osnovnoy_kvest_take",
+        "npc_id": "esc_3_16_military_trader",
+        "preconditions": [],
+        "phrases": [
+          {
+            "id": "p0",
+            "speaker": "actor",
+            "text_ru": "Есть работёнка для сталкера?",
+            "text_en": "",
+            "conditions": [],
+            "actions": [],
+            "children": [
+              {
+                "id": "p1",
+                "speaker": "npc",
+                "text_ru": "Есть. Возьмёшься?",
+                "text_en": "",
+                "conditions": [],
+                "actions": [],
+                "children": [
+                  {
+                    "id": "p2",
+                    "speaker": "actor",
+                    "text_ru": "Да",
+                    "text_en": "",
+                    "conditions": [],
+                    "actions": [
+                      {
+                        "type": "give_task"
+                      }
+                    ],
+                    "children": []
+                  },
+                  {
+                    "id": "p3",
+                    "speaker": "actor",
+                    "text_ru": "Нет",
+                    "text_en": "",
+                    "conditions": [],
+                    "actions": [],
+                    "children": []
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "mode": "repeatable",
+        "max_completions": 0,
+        "task_title_ru": "",
+        "task_descr_ru": "",
+        "task_target_alias": ""
+      },
+      "stages": [
+        {
+          "id": "s1",
+          "title_ru": "Третий основной этап",
+          "title_en": "",
+          "descr_ru": "Выполнить финальное задание Майора Журова.",
+          "descr_en": "",
+          "target_alias": "",
+          "target_squad_id": "",
+          "start_actions": [],
+          "dialogs": [
+            {
+              "id": "tretiy_osnovnoy_kvest_turnin",
+              "npc_id": "",
+              "preconditions": [],
+              "phrases": [
+                {
+                  "id": "p0",
+                  "speaker": "actor",
+                  "text_ru": "Задание выполнено. Что дальше?",
+                  "text_en": "",
+                  "conditions": [],
+                  "actions": [
+                    {
+                      "type": "complete_task"
+                    }
+                  ],
+                  "children": [
+                    {
+                      "id": "p1",
+                      "speaker": "npc",
+                      "text_ru": "Хорошая работа, сталкер.",
+                      "text_en": "",
+                      "conditions": [],
+                      "actions": [],
+                      "children": []
+                    }
+                  ]
+                }
+              ],
+              "mode": "repeatable",
+              "max_completions": 0,
+              "task_title_ru": "",
+              "task_descr_ru": "",
+              "task_target_alias": ""
+            }
+          ],
+          "transition_conditions": [],
+          "fail_conditions": [],
+          "descr_variants": [],
+          "target_variants": [],
+          "warfare_capture": null,
+          "msg_complete_ru": "",
+          "msg_complete_en": ""
+        }
+      ],
+      "on_init_actions": [],
+      "on_complete_actions": [],
+      "on_fail_actions": [],
+      "taken_info": "",
+      "complete_info": "tretiy_kvest_done",
+      "available_info": "",
+      "done_info": "",
+      "cleanup_infos": [],
+      "extra_condlists": []
+    }
+  ],
+  "free_dialogs": []
+}
