@@ -432,6 +432,33 @@ RequiredId: TypeAlias = Annotated[
 > без `story_id`/индексов — это требование Golden Hash Regression.
 > Планировщик `run_actions` в современных проектах использует
 > `for action_index, spec in ipairs(actions) do`.
+>
+> **Нумерация ключей и сгенерированный Lua.** `ipairs` нумерует действия с `1`,
+> поэтому если первые два действия `Stage.on_start_actions` — два
+> `SpawnSquad(mode="story")`, ключи идемпотентности будут
+> `<stage_key>_story_spawn_1` и `<stage_key>_story_spawn_2` (аналогично
+> `_init_spawn_1/_init_spawn_2` для `Quest.on_init_actions`). В Lua
+> `SpawnSquad(mode="story")` сериализуется как `kind = "spawn_story_squad"` и
+> вызывает `spawn_story_squad(spec.smart, spec.squad, quest_id, once_key,
+> spec.hold, spec.story_id)`; сам хелпер создаёт отряд через
+> `SIMBOARD:create_squad(base, section)`. Ветка `kind = "spawn_squad"` и
+> хелпер `spawn_task_squad` остаются в скрипте для Warfare/legacy-режима;
+> Story-действия их не вызывают.
+>
+> **Безопасная точка спавна.** `smart_alias` (`SpawnSquad`) — точка появления
+> отряда, `CustomSquad.target_smart` — точка назначения/марша. Для Story
+> разводите их: совпадение даёт `XRAY-SPAWN-002`, пустой `target_smart` —
+> `XRAY-SPAWN-004`, а спавн на смарте квестодателя — `CAT-SMART-003`
+> (ERROR). В `examples/test_sdk_v3.py` наёмники спавнятся на свободном
+> `esc_smart_terrain_8_9`, союзники — на `esc_smart_terrain_4_11`, а идут к
+> АТП `esc_smart_terrain_7_11`. Если нужен `ClearSmart`, он ставится **до**
+> `SpawnSquad` в том же списке (иначе `XRAY-SPAWN-001`), но тогда индексы
+> `action_index` сдвигаются — учитывайте это для `_story_spawn_<n>`.
+>
+> **`death_infos`.** Каждый поршень из `CustomSquad.death_infos` должен
+> использоваться хотя бы в одном `QuestCondlist` или в
+> `transfer_conditions`, иначе `GraphValidator` выдаст WARNING
+> `GRAPH-INFO-003` и strict-валидация завершится кодом 2.
 
 > **`RemoveSquad`.** Story-отряд удаляется через `RemoveSquad(squad_alias=...)`
 > в `Quest.on_fail_actions` (эффекты `on_fail`/`on_cancel`). Действие не
@@ -751,6 +778,55 @@ branch          -> 4
 > `complete_info`/`done_info`/`task_info`/фракции/Warfare. Это правило
 > действует и для диалога сдачи: если у него есть ручное не-info условие,
 > используется общий `_can_take`; иначе — `_can_turn_in` по стадии задачи.
+
+> **Порядок реплик (важно, проверено по ванильным диалогам Anomaly).**
+> Чётные ID (`0, 2, 4, ...`) — реплики **Игрока**, нечётные (`1, 3, ...`) —
+> **NPC**. Это же правило закреплено в `XrayLinter` (`XRAY-LOC-002`: соседние
+> реплики по `next_phrases` должны иметь разную чётность). Встречающаяся в
+> отчётах обратная формулировка («чётные — NPC») ошибочна: при инверсии
+> ломается отображение диалога в игре, а ванильные `dialogs_escape.xml`
+> помечают `phrase id="0"` как `<!-- actor -->`, `id="1"` как `<!-- npc -->`.
+>
+> **Обязательные fallback-ветки для условных реплик.** Если на узле выбора
+> (реплика с несколькими `<next>`) есть хотя бы одна дочерняя реплика с
+> условием (`HasItem`, `HasMoney`, `HasInfo`, `DontHasInfo`, ...), рядом
+> обязана быть хотя бы одна безусловная реплика-альтернатива (fallback),
+> ведущая к понятному ответу NPC. Иначе при невыполненном условии у игрока не
+> остаётся доступных переходов — диалог обрывается или роняет сдачу без
+> предметов. Типовая схема:
+>
+> ```python
+> phrases={
+>     0: Phrase(id=0, text_ru="Фанат, я насчёт КПК.", next_phrases=[1]),      # Игрок
+>     1: Phrase(id=1, text_ru="Показывай, что нашёл.", next_phrases=[2, 4]),  # NPC
+>     2: Phrase(                                                             # Игрок: основная ветка
+>         id=2,
+>         text_ru="Вот КПК с АТП.",
+>         preconditions=[HasItem(item_alias="zat_b40_sarge_pda", count=1)],
+>         actions=[TakeItem(item_alias="zat_b40_sarge_pda", count=1),
+>                  CompleteTask(task_id="dolg_pered_derevney")],
+>         next_phrases=[3],
+>     ),
+>     3: Phrase(id=3, text_ru="Отличная работа. Держи награду."),            # NPC
+>     4: Phrase(id=4, text_ru="У меня ничего нет.", next_phrases=[5]),        # Игрок: fallback
+>     5: Phrase(id=5, text_ru="Без КПК отчёт не приму. Обыщи АТП."),         # NPC
+> }
+> ```
+>
+> Это правило обязательно для turnin-диалогов с `HasItem` (сдача без
+> предметов не должна приводить к крашу) и для торговых реплик с
+> `HasMoney`/`HasItem`. При этом `HasItem`/`HasMoney` остаются на
+> `Phrase.preconditions`, а на `Dialog.preconditions` turnin-диалога —
+> только `HasInfo`/`DontHasInfo` (`XRAY-DLG-005`).
+>
+> **Многоразовая торговля без скрытых счётчиков.** Для повторяемой сделки не
+> ставьте на диалог/реплику одноразовый `GiveInfo`-гейт и не заводите
+> скрытых счётчиков: реплика покупки с `TakeMoney`/`GiveItem` может вести
+> обратно на реплику NPC (`next_phrases=[1]`), образуя цикл с действием (это
+> допустимо для `GRAPH-CYCLE-001`). Для одноразового обмена, наоборот,
+> нужны `GiveInfo` в действии и `DontHasInfo` в `Dialog.preconditions`/
+> `Phrase.preconditions`; также предусмотрите fallback-ветку. Пример
+> многоразовой торговли — `wolf_ammo_deal` в `examples/test_sdk_v3.py`.
 
 ## 2.6. `WarfareCapture` — опциональный сценарий захвата смарта `[Warfare]`
 
@@ -1285,6 +1361,38 @@ end
 > не заданного (`complete_stage = -1`) действует прежний гейт `last_stage`.
 > Legacy-проекты с `Dialog.npc_alias` сохраняют старый вывод и старые гейты.
 > Полный пример — `examples/build_full_integration_test.py`.
+>
+> **`return_to_giver_stage`, bridge-этапы и автопереходы.**
+> `return_to_giver_stage` задаёт только этап возврата и `complete_stage`; сам
+> по себе он не запускает следующий этап. При наличии turnin-диалога
+> (`turnin_dialog = true`) квест **не** автозавершается в `_status` у
+> квестодателя — сдача идёт через диалог, доступный при
+> `tsk.stage >= complete_stage`, поэтому bridge-этап с большим номером
+> (`>= 2`, `last_stage = 2`) не блокирует раннюю сдачу на этапе `1`. Без
+> turnin-диалога срабатывает автозавершение по расстоянию
+> (`return_distance`) в `_status`.
+>
+> Переход на следующий этап через `transfer_conditions` или `condlist_N`
+> выполняется автоматически по условию (`HasInfo`/`HasItem`). Если такой
+> автопереход меняет картину для игрока (например, в
+> `examples/test_sdk_v3.py` после `HasInfo(atp_mercs_dead)` включается
+> bridge-этап `2` «Дорога к следующей главе»), обязательно объясните
+> ситуацию: заполните `Stage.msg_complete_ru/en` и `Stage.descr_ru/en`, а
+> также добавьте информационную ветку в свободный диалог NPC
+> (`fanat_greeting` с условием `HasInfo(atp_mercs_dead)` /
+> `DontHasInfo(complete_info)`), либо уберите автопереход.
+>
+> **Явный bridge-этап в `starter_quest`.** В `examples/test_sdk_v3.py` у
+> `starter_quest` два этапа: `0` — принести Волку бинт и аптечку
+> (`transfer_conditions[0]` по промежуточному поршню
+> `wolf_supplies_delivered`), `1` — bridge-этап «Идите к Фанату» с
+> `target_alias=NPC_FANAT`. Именно на `Stage(id=1).on_start_actions` выдаётся
+> `GiveInfo(WOLF_REPORTED)`; в диалоге передачи медикаментов этот поршень
+> не выдаётся. Завершение `starter_quest` связано с принятием задания у
+> Фаната через `extra_condlists` (`HasInfo(loner_fanat_taken)`). Если
+> поршень готовности должен появиться именно на bridge-этапе, не дублируйте
+> его в репликах диалога — иначе сломается проверка «выдан на этапе 1» и
+> возможен `GRAPH-INFO-002`.
 
 ### Валидаторы `Quest`
 
@@ -2302,6 +2410,31 @@ def build_project() -> ModProject: ...
 > `MergeValidator`, затем `validate_project` для объединённого проекта,
 > и только после успешной проверки — `build_project(..., validate=True)`.
 
+### Частые причины WARNING в strict-режиме (нюансы SDK v2)
+
+| Код | Уровень | Когда срабатывает | Как исправить |
+|---|---|---|---|
+| `XRAY-DIALOG-002` | WARNING | Turnin-диалог без `HasInfo`/`DontHasInfo` в `Dialog.preconditions` (условия на реплике не скрывают пункт меню). | Добавить info-гейт на `<dialog>`, предметные условия оставить на реплике. |
+| `XRAY-DLG-005` | WARNING | В `Dialog.preconditions` turnin-диалога есть не-info условие (`HasItem`/`HasMoney`/`SmartOwner`) без `TaskStage`/`TaskActive`. `HasInfo`/`DontHasInfo` допустимы. | Перенести `HasItem`/`HasMoney` на `Phrase.preconditions` + добавить fallback-ветку. |
+| `XRAY-SQUAD-002` | WARNING | `SetTarget` стоит раньше `SpawnSquad` того же отряда в одном списке действий. | Сначала `SpawnSquad`, затем `SetTarget`. |
+| `XRAY-SPAWN-002` | WARNING | `SpawnSquad(mode="story").smart_alias` совпадает с `CustomSquad.target_smart`. | Развести точку спавна и `target_smart` (например, `8_9` → `7_11`). |
+| `XRAY-SPAWN-004` | WARNING | `SpawnSquad(mode="story")` для `CustomSquad` без `target_smart`. | Задать `target_smart` (точку назначения). |
+| `XRAY-LOC-002` | WARNING | `next_phrases` связывает реплики одной чётности (например, `2 -> 4`). | Чётные ID — Игрок, нечётные — NPC; чередовать соседние реплики. |
+| `XRAY-LOC-001` | WARNING | Пустой `title_ru`/`descr_ru`/`text_ru`. | Заполнить русские тексты (английские можно опустить, будет fallback). |
+| `GRAPH-INFO-002` | WARNING | `GiveInfo('x')` нигде не читается условием и не входит в `cleanup_infos`. | Добавить `HasInfo`/`DontHasInfo` или `cleanup_infos`. |
+| `GRAPH-INFO-003` | WARNING | `CustomSquad.death_infos` не используется ни в `extra_condlists`, ни в `transfer_conditions`. | Сослаться на поршень смерти в условии перехода/завершения. |
+| `XRAY-TASK-005` | WARNING | Переход нефинального этапа по `HasItem` без `HasInfo`. | Добавить `HasInfo`-условие (например, `HasInfo(atp_mercs_dead)` или `*_reported`). |
+| `GRAPH-ITEM-001/002` | WARNING | `RemoveItem`/`TakeItem` в реплике без `HasItem` на той же реплике/диалоге либо `count` больше проверенного. | Добавить `HasItem` с тем же `item_alias` и достаточным `count`. |
+| `GRAPH-CYCLE-001` | WARNING | Цикл `next_phrases` без действий в репликах цикла. | Добавить действие (например, покупку в многоразовой торговле) или убрать цикл. |
+| `GRAPH-CLEAN-001` | ERROR | Квестовый предмет из `GiveItem`/`SpawnNpcItem` проверяется через `HasItem`, но не удаляется в `on_fail_actions`. | Добавить `RemoveItem`/`TakeItem` в `on_fail_actions`. |
+| `GRAPH-REWARD-001/002/003` | ERROR/WARNING | Награда в реплике с `CompleteTask` конфликтует с пустыми/заполненными `Quest.reward_*` или `complete_info` выдаётся вручную. | Награды — в `Quest.reward_*`/`on_complete_actions` либо в ветке без `CompleteTask`; `complete_info` не выдавать вручную. |
+
+> Отсутствие fallback-ветки у условной реплики может не ловиться
+> валидаторами, но приводит к игровому тупику/крашу (например, сдача без
+> предмета). Проверяйте это структурно — см. §2.5 и
+> `examples/test_sdk_v3.py`. `aqm validate --strict` возвращает код `2` при
+> любом WARNING из таблицы выше.
+
 ## 3.7. Кодировка, BOM и переносы строк
 
 | Файл | Кодировка | BOM | Переносы |
@@ -2903,6 +3036,41 @@ envoy = CustomNpc(
   (`target_smart`), строка `spawn_point` в `squad_descr`/`spawn_sections` и
   `character_desc` не добавляется. Для позиционирования используйте
   `spawn_smart`; поле сохранено для совместимости схемы.
+* **`start_dialog` и свободный пул диалогов.** `start_dialog` **ДОЛЖЕН быть
+  доступен без `preconditions`**: его `Dialog.preconditions` должны быть
+  пустыми (нельзя ставить `HasInfo`/`DontHasInfo`/`HasItem` на корень
+  стартового диалога). Если `start_dialog` привязан к сюжетному
+  `take`-диалогу с `DontHasInfo(taken_info)`, то после взятия задания он
+  скрывается, и игрок может вообще не открыть разговор с NPC (сюжетные
+  диалоги с условиями остаются недоступны). Для NPC с условными сюжетными
+  диалогами используйте паттерн **`initial_greeting`**: отдельный
+  `Dialog` с `preconditions=[]`, который назначается в
+  `CustomNpc.start_dialog` и всегда открывает разговор. Внутри него
+  делается условная ветка с fallback-репликой.
+  Пример — `fanat_initial_greeting` в `examples/test_sdk_v3.py`
+  (`NPC_FANAT.start_dialog = "fanat_initial_greeting"`):
+  - `Dialog(id="fanat_initial_greeting", preconditions=[], ...)`;
+  - реплика `0`: «Привет. Жду отчет от Волка.» → `next_phrases=[1]`;
+  - реплика `1`: «Когда будешь готов?» → `next_phrases=[2, 4]`;
+  - реплика `2` (ветка при `HasInfo(INFO_WOLF_REPORTED)`): текст о
+    полученном отчёте + действия `GiveInfo(INFO_FANAT_TAKEN)` и
+    `GiveTask(Q_DOLG)` — эквивалент перехода к сюжетному заданию
+    `dolg_pered_derevney_take`;
+  - реплика `4` (безусловный fallback): «Пока жду отчет. Возвращайся
+    позже.» — конец диалога.
+  > **Ограничение API v3:** `Phrase.next_phrases` принимает только целые ID
+  > реплик **внутри того же `Dialog`** (проверяется `GRAPH-EDGE-001`);
+  > прямого `next_phrases=["другой_dialog_id"]` не существует. Поэтому
+  > переход к сюжетному диалогу в `initial_greeting` выражается через
+  > условную ветку с действиями `GiveInfo`/`GiveTask` (или оставлением
+  > сюжетного диалога в пуле `actor_dialog`), а не через строковый ID
+  > диалога в `next_phrases`.
+  Для NPC без условного старта также подходит `start_dialog="hello_dialog"`
+  (явно или по умолчанию); свободный пул `actor_dialog`
+  (`<npc.id>_default_talk`, `wolf_greeting`/`fanat_greeting`,
+  `wolf_ammo_deal`) не должен иметь блокирующих корневых `preconditions`.
+  В `examples/test_sdk_v3.py` у Волка `start_dialog = "hello_dialog"`, у
+  Фаната — `start_dialog = "fanat_initial_greeting"`.
 * `immortal=True` генерирует `[<slug>_immunities_immortal]` (все 9 полей +
   `wound_2_immunity` = `0.0`) и `immunities_sect` в spawn-секции.
 * `money_infinitive=True` выставляет `infinitive="1"` у `<money>`; для
@@ -2988,7 +3156,9 @@ squad = CustomSquad(
 деньги/информацию.
 
 ```python
-from aqm.core.models import Dialog, GiveInfo, GiveMoney, HasItem, Phrase, RemoveItem
+from aqm.core.models import (
+    Dialog, DontHasInfo, GiveInfo, GiveMoney, HasItem, Phrase, RemoveItem,
+)
 
 trade_dialog = Dialog(
     id="mymod_envoy_trade",
@@ -2996,22 +3166,38 @@ trade_dialog = Dialog(
     npc_id="mymod_envoy",
     npc_location="escape",
     task_id=None,                     # не создаёт квест
-    role="",
-    preconditions=[HasItem(item_alias="itm_pda_common", count=1)],
+    role="branch",
+    # Одноразовый обмен: info-гейт на корне; GiveInfo читается этим DontHasInfo.
+    preconditions=[DontHasInfo(info="mymod_envoy_pda_sold")],
     phrases={
-        0: Phrase(id=0, text_ru="Хочешь продать КПК?", next_phrases=[1]),
-        1: Phrase(
-            id=1,
-            text_ru="Держи, мне он больше не нужен.",
+        0: Phrase(id=0, text_ru="Хочешь сдать лишний КПК?", next_phrases=[1]),
+        1: Phrase(id=1, text_ru="Показывай, что есть.", next_phrases=[2, 4]),
+        2: Phrase(
+            id=2,
+            text_ru="Держи КПК, мне он не нужен.",
+            preconditions=[HasItem(item_alias="itm_pda_common", count=1)],
             actions=[
                 RemoveItem(item_alias="itm_pda_common", count=1),
                 GiveMoney(amount=3000),
                 GiveInfo(info="mymod_envoy_pda_sold"),
             ],
+            next_phrases=[3],
         ),
+        3: Phrase(id=3, text_ru="Принято, спасибо."),
+        # Fallback-ветка: предмета нет — NPC объясняет, что делать.
+        4: Phrase(id=4, text_ru="У меня нет КПК.", next_phrases=[5]),
+        5: Phrase(id=5, text_ru="Приходи, когда найдёшь."),
     },
 )
 ```
+
+Для **многоразовой** торговли (например, патроны 5.45 в
+`examples/test_sdk_v3.py`, диалог `wolf_ammo_deal`) уберите `GiveInfo`-гейт,
+оставьте `Dialog.preconditions` пустыми, а реплику покупки с
+`HasMoney`/`TakeMoney`/`GiveItem` замкните обратно на реплику NPC
+(`next_phrases=[1]`); рядом с условной репликой покупки обязательна
+безусловная fallback-реплика «нет денег» с ответом NPC. Скрытые счётчики не
+нужны.
 
 Такой диалог **не добавляйте** в `Quest.dialog_id` / `Quest.dialog_ids` и не
 задавайте ему `task_id`: он не участвует в графе квеста, не получает
@@ -3250,7 +3436,7 @@ Warfare-квест с `requires_warfare=True` и Story-квест со
 |---|---|---|---|
 | `CustomNpc.spawn_point` | `CustomNpc.spawn_point: str \| None` | **Модель:** сериализуется. **Генерация:** не используется. | Не задавать в эталонных скриптах; используйте `spawn_smart`. |
 | `default_talk` | `<npc.id>_default_talk` | **Активно** для `CustomNpc`. | Автоматически добавляется в `<actor_dialog>`. |
-| `start_dialog` | `CustomNpc.start_dialog` | **Активно:** модель → шаблон → `hello_dialog`. | Сюжетные `start_dialog` шаблона не наследуются. |
+| `start_dialog` | `CustomNpc.start_dialog` | **Активно:** модель → шаблон → `hello_dialog`. | Сюжетные `start_dialog` шаблона не наследуются. `start_dialog` обязан быть доступен без `preconditions`; при условных сюжетных диалогах — паттерн `initial_greeting` (см. §4.5). |
 | `snd_config` / `crouch_type` | `CustomNpc` / шаблон | **Активно:** модель переопределяет шаблон. | Наследуются из `<specific_character>`. |
 | Story-спавн | `SpawnSquad(mode="story")` | **Активно:** `story_objects.register`, уникальные ключи `<n>`. | Legacy-проекты с `npc_alias` сохраняют старый вывод. |
 | `SetTarget` | `SetTarget` | **Активно:** Story → `set_squad_target`; Warfare → `sim_squad_warfare.set_target`. | Не ставить раньше `SpawnSquad`. |
@@ -3283,6 +3469,21 @@ Warfare-квест с `requires_warfare=True` и Story-квест со
       `actor_on_first_update`, а `spawn_custom_npc_squads_safe()` не вызывается.
 - [ ] Golden Hash: сборка `build_golden_test.py` и `build_story_relay.py` во
       временный каталог побайтово совпадает с `output/` и идемпотентна.
+- [ ] `CustomNpc.start_dialog` доступен без `preconditions` (не привязан к
+      скрываемому `take`-диалогу); для NPC с условными сюжетными диалогами
+      используется паттерн `initial_greeting` (`fanat_initial_greeting` с
+      условной веткой и fallback); `default_talk` и свободные диалоги
+      (`wolf_greeting`/`fanat_greeting`/`wolf_ammo_deal`) не имеют
+      блокирующих корневых `preconditions`.
+- [ ] У каждой условной реплики (`HasItem`/`HasMoney`/info) на узле выбора
+      есть безусловная fallback-ветка с ответом NPC; чётные ID — Игрок,
+      нечётные — NPC (`XRAY-LOC-002`).
+- [ ] Turnin-диалог с `HasItem` имеет fallback «У меня ничего нет» и не
+      приводит к крашу при сдаче без предметов.
 - [ ] Интеграционный пример: `python examples/build_full_integration_test.py
       --output temp_output/full`.
+- [ ] Полный интеграционный тест SDK v2:
+      `aqm validate examples/test_sdk_v3.py --strict` (0 ERROR / 0 WARNING) и
+      `python examples/test_sdk_v3.py` (сборка в
+      `output/test_sdk_v3/gamedata`, без `--output` и без `tempfile`).
 - [ ] Тесты: `python -m unittest discover -s tests -v` — все проходят.
