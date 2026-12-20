@@ -17,6 +17,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import TYPE_CHECKING, Any, Sequence
 
 from aqm.core.models import (
@@ -62,6 +63,10 @@ DEFAULT_ICON = "ui_inGame2_Put_v_pripyat"
 DEFAULT_PRIOR = 60
 #: Типы Lua-таблиц, в которые регистрируются плоские функции.
 ENGINE_TABLES = ("task_functor", "task_status_functor", "xr_effects", "dialogs")
+#: Порог верхнеуровневых ``local``, после которого включается модульная
+#: область видимости (``local M = {}``). Небольшие проекты (включая
+#: Warfare-эталон) остаются байт-идентичными прежнему выводу.
+MODULE_SCOPE_LOCAL_LIMIT = 100
 #: Зарезервированные слова Lua 5.1, которые нельзя использовать как ключи
 #: таблицы без скобок.
 _LUA_RESERVED = frozenset(
@@ -177,7 +182,7 @@ end
 
 -- Counts items of one section in the actor inventory (stack-aware).
 local function actor_item_count(section, actor)
-	local obj = actor or db.actor
+	local obj = __ITEM_OBJ__
 	if not (obj and section and section ~= "") then return 0 end
 	local ok, total = pcall(function()
 		local sum = 0
@@ -510,13 +515,13 @@ local function give_item(section, count, actor)
 	if given > 0 and news_manager and news_manager.relocate_item then
 		news_manager.relocate_item(obj, "in", section, given)
 	end
-end
+end__DIALOG_REWARD_HELPERS__
 
 -- Removes the requested number of items directly from the actor inventory.
 -- The transfer is reported exactly once at the end, so the engine does not
 -- show a second "item lost" message.
 local function take_item(section, count, actor)
-	local obj = actor or db.actor
+	local obj = __ITEM_OBJ__
 	if not (obj and section and section ~= "") then return end
 	count = tonumber(count) or 1
 	if count <= 0 then return end
@@ -644,7 +649,7 @@ local function eval_condition(spec, actor)
 	elseif kind == "dont_has_info" then
 		return not has_alife_info(spec.info)
 	elseif kind == "has_item" then
-		return actor_item_count(spec.item, actor) >= (spec.count or 1)
+		return actor_item_count(spec.item, __HAS_ITEM_ACTOR__) >= (spec.count or 1)
 	elseif kind == "has_money" then
 		local obj = actor or db.actor
 		if not obj then return false end
@@ -675,13 +680,11 @@ local function run_actions(actions, actor, npc, quest_id__STORY_RUN_ARGS__)
 		elseif kind == "remove_info" then
 			if db.actor then db.actor:disable_info_portion(spec.info) end
 		elseif kind == "give_money" then
-			give_money(spec.amount, actor or db.actor)
-		elseif kind == "take_money" then
+__GIVE_MONEY_CALL__		elseif kind == "take_money" then
 			take_money(spec.amount, actor or db.actor)
 		elseif kind == "give_item" then
-			give_item(spec.item, spec.count, actor or db.actor)
-		elseif kind == "remove_item" or kind == "take_item" then
-			take_item(spec.item, spec.count, actor or db.actor)
+__GIVE_ITEM_CALL__		elseif kind == "remove_item" or kind == "take_item" then
+			take_item(spec.item, spec.count, __TAKE_ITEM_ACTOR__)
 		elseif kind == "spawn_squad" then
 			local squad = spawn_task_squad(spec.smart, spec.squad, spec.smart)
 			register_dyn_squad(quest_id, squad)
@@ -714,6 +717,9 @@ class LuaGenerator:
                 сохраняет совместимость с :class:`aqm.core.validator`.
         """
         self.db_client = db_client
+        self._legacy_aliases = False
+        self._modern_output = True
+        self._modern_story = True
 
     # ------------------------------------------------------------------
     # Публичная точка входа
@@ -725,6 +731,7 @@ class LuaGenerator:
         *,
         script_name: str | None = None,
         mod_prefix: str | None = None,
+        squads: dict[str, Any] | None = None,
     ) -> str:
         """Генерирует полный текст ``gamedata/scripts/<mod>_quests.script``.
 
@@ -735,6 +742,10 @@ class LuaGenerator:
                 Имя модуля для логов и шапки. По умолчанию ``"quests"``.
             mod_prefix (str | None):
                 Префикс pstor-ключей. По умолчанию ``"quests"``.
+            squads (dict[str, Any] | None):
+                Полная карта отрядов сборки (включая автоматические
+                solo-отряды CustomNpc), чтобы передать их ``story_id`` в
+                Story-спавн. По умолчанию используется ``project.squads``.
 
         Returns:
             str: Готовый Lua 5.1-скрипт.
@@ -749,8 +760,13 @@ class LuaGenerator:
             raise TypeError("Проект должен содержать словари quests и dialogs.")
 
         # Карта отрядов нужна _action_spec, чтобы понять, удерживать ли
-        # Story-отряд на точке спавна или он должен идти к target_smart.
-        self._project_squads = getattr(project, "squads", None) or {}
+        # Story-отряд на точке спавна или он должен идти к target_smart,
+        # а также взять story_id отряда для регистрации в story_objects.
+        self._project_squads = (
+            squads
+            if squads is not None
+            else (getattr(project, "squads", None) or {})
+        )
         self._project_npcs = getattr(project, "npcs", None) or {}
 
         module_name = (script_name or DEFAULT_SCRIPT_NAME).strip() or DEFAULT_SCRIPT_NAME
@@ -760,6 +776,21 @@ class LuaGenerator:
             entry["section"] for entry in custom_npc_spawns
         ]
         quest_ids = sorted(str(key) for key in quests)
+        turnin_quests = {
+            str(dialog.task_id)
+            for dialog in dialogs.values()
+            if getattr(dialog, "role", None) == "turnin"
+            and str(getattr(dialog, "task_id", "") or "") in quests
+        }
+        # Legacy-проекты (например, golden shield) задают NPC через
+        # npc_alias; для них вывод остаётся байт-идентичным прежнему.
+        legacy_aliases = any(
+            getattr(dialog, "npc_alias", None)
+            for dialog in dialogs.values()
+        )
+        self._legacy_aliases = legacy_aliases
+        self._modern_output = not legacy_aliases
+        self._modern_story = (not legacy_aliases) or bool(custom_npc_spawns)
 
         quest_data: dict[str, dict[str, Any]] = {}
         registrations: list[tuple[str, str, str]] = []
@@ -768,7 +799,15 @@ class LuaGenerator:
         for quest_id in quest_ids:
             quest = quests[quest_id]
             try:
-                data = self._build_quest_data(quest_id, quest, prefix)
+                data = self._build_quest_data(
+                    quest_id,
+                    quest,
+                    prefix,
+                    has_turnin=(
+                        quest_id in turnin_quests and not legacy_aliases
+                    ),
+                    modern=not legacy_aliases,
+                )
                 quest_data[quest_id] = data
             except Exception as exc:  # noqa: BLE001 - изоляция одного квеста
                 logger.error(
@@ -779,6 +818,14 @@ class LuaGenerator:
         needs_story = self._project_uses_story(quests, dialogs)
         needs_npc_item = self._project_uses_npc_item(quests, dialogs)
         needs_clear_smart = self._project_uses_clear_smart(quests, dialogs)
+        needs_set_target = self._project_uses_set_target(quests, dialogs)
+        needs_dialog_rewards = (
+            not legacy_aliases
+            and self._project_uses_dialog_rewards(quests, dialogs)
+        )
+        needs_actor_item_fix = self._project_needs_actor_item_fix(
+            quests, dialogs
+        )
         blocks.append(
             self._build_helpers(
                 module_name,
@@ -787,6 +834,9 @@ class LuaGenerator:
                 needs_clear_smart,
                 bool(custom_npc_spawns),
                 custom_npc_spawns,
+                needs_dialog_rewards,
+                needs_actor_item_fix,
+                needs_set_target=needs_set_target,
             )
         )
 
@@ -837,7 +887,74 @@ class LuaGenerator:
         script = "\n\n".join(
             block.rstrip() for block in blocks if block.strip()
         ) + "\n"
-        return script.replace("__SCRIPT_NAME__", module_name)
+        script = script.replace("__SCRIPT_NAME__", module_name)
+        reward_npc_arg = ", npc" if needs_dialog_rewards else ""
+        script = script.replace(
+            "__REWARD_MONEY_NPC__", reward_npc_arg
+        ).replace("__REWARD_ITEM_NPC__", reward_npc_arg)
+        public_names = {function_name for _, _, function_name in registrations}
+        return self._apply_module_scope(script, public_names)
+
+    @staticmethod
+    def _apply_module_scope(
+        script: str, public_names: set[str]
+    ) -> str:
+        """Укладывает ``main chunk`` в лимит LuaJIT (200 ``local``).
+
+        Крупные многоквестовые моды раньше объявляли сотни ``local
+        function`` на верхнем уровне. Если таких объявлений больше
+        :data:`MODULE_SCOPE_LOCAL_LIMIT`, все внутренние хелперы и данные
+        переносятся в ``local M = {}``, а публичные функции (``task_functor``,
+        ``xr_effects``, ``dialogs``, ``tm_*.ltx``) остаются глобальными.
+        Небольшие проекты возвращаются без изменений.
+
+        Args:
+            script (str): Полный текст Lua-скрипта.
+            public_names (set[str]): Имена функций, регистрируемых в движке.
+
+        Returns:
+            str: Скрипт с модульной областью видимости или без изменений.
+        """
+        if len(re.findall(r"(?m)^local\s", script)) <= MODULE_SCOPE_LOCAL_LIMIT:
+            return script
+
+        header_end = script.find("]]")
+        if header_end >= 0:
+            header = script[: header_end + 2]
+            body = script[header_end + 2 :]
+        else:
+            header, body = "", script
+
+        declarations = re.findall(
+            r"(?m)^local\s+(function\s+)?([A-Za-z_]\w*)", body
+        )
+        helper_names = {
+            name
+            for is_function, name in declarations
+            if not (is_function and name in public_names)
+        }
+
+        def _replace_declaration(match: re.Match[str]) -> str:
+            is_function = bool(match.group(1))
+            name = match.group(2)
+            if is_function and name in public_names:
+                return f"function {name}"
+            if is_function:
+                return f"function M.{name}"
+            return f"M.{name}"
+
+        body = re.sub(
+            r"(?m)^local\s+(function\s+)?([A-Za-z_]\w*)",
+            _replace_declaration,
+            body,
+        )
+        body = LuaGenerator._rename_identifiers(body, helper_names)
+        return (
+            header
+            + "\n\n-- Module namespace: keeps the main chunk below the LuaJIT "
+            "local-variable limit.\nlocal M = {}"
+            + body
+        )
 
     # ------------------------------------------------------------------
     # Служебные представления данных
@@ -1014,6 +1131,107 @@ class LuaGenerator:
                 actions = getattr(phrase, "actions", None) or []
                 if any(
                     cls._action_uses_clear_smart(action) for action in actions
+                ):
+                    return True
+        return False
+
+    @staticmethod
+    def _project_uses_set_target(
+        quests: dict[str, Any], dialogs: dict[str, Any]
+    ) -> bool:
+        """True, если проект содержит действие :class:`SetTarget`.
+
+        Args:
+            quests (dict[str, Any]): Словарь квестов проекта.
+            dialogs (dict[str, Any]): Словарь диалогов проекта.
+
+        Returns:
+            bool: Есть ли ``SetTarget`` в действиях квестов или реплик.
+        """
+        for quest in quests.values():
+            action_lists = [
+                getattr(quest, "on_init_actions", None) or [],
+                getattr(quest, "on_complete_actions", None) or [],
+                getattr(quest, "on_fail_actions", None) or [],
+            ]
+            for stage in (getattr(quest, "stages", None) or {}).values():
+                action_lists.append(getattr(stage, "on_start_actions", None) or [])
+            for actions in action_lists:
+                if any(isinstance(action, SetTarget) for action in actions):
+                    return True
+        for dialog in dialogs.values():
+            for phrase in (getattr(dialog, "phrases", None) or {}).values():
+                if any(
+                    isinstance(action, SetTarget)
+                    for action in (getattr(phrase, "actions", None) or [])
+                ):
+                    return True
+        return False
+
+    @staticmethod
+    def _project_uses_dialog_rewards(
+        quests: dict[str, Any], dialogs: dict[str, Any]
+    ) -> bool:
+        """True, если нужны dialog-хелперы выдачи предметов/денег.
+
+        Проверяются действия реплик, а также награды квестов: именно из
+        диалогового callback-а приходят first_speaker/second_speaker.
+
+        Args:
+            quests (dict[str, Any]): Словарь квестов проекта.
+            dialogs (dict[str, Any]): Словарь диалогов проекта.
+
+        Returns:
+            bool: Нужны ли хелперы ``dialogs.relocate_*``.
+        """
+        for dialog in dialogs.values():
+            for phrase in (getattr(dialog, "phrases", None) or {}).values():
+                for action in getattr(phrase, "actions", None) or []:
+                    if isinstance(action, (GiveItem, GiveMoney)):
+                        return True
+        for quest in quests.values():
+            if getattr(quest, "reward_money", None):
+                return True
+            if getattr(quest, "reward_item_alias", None):
+                return True
+        return False
+
+    @staticmethod
+    def _project_needs_actor_item_fix(
+        quests: dict[str, Any], dialogs: dict[str, Any]
+    ) -> bool:
+        """True, если HasItem/TakeItem стоит на нечётной реплике NPC.
+
+        В X-Ray callback такой реплики первым аргументом приходит NPC,
+        поэтому только для таких проектов включается нормализация на
+        ``db.actor`` (старые проекты остаются байт-идентичными).
+
+        Args:
+            quests (dict[str, Any]): Словарь квестов проекта.
+            dialogs (dict[str, Any]): Словарь диалогов проекта.
+
+        Returns:
+            bool: Нужна ли нормализация актора для предметных проверок NPC.
+        """
+        for dialog in dialogs.values():
+            for phrase_id, phrase in (
+                getattr(dialog, "phrases", None) or {}
+            ).items():
+                try:
+                    odd = int(phrase_id) % 2 == 1
+                except (TypeError, ValueError):
+                    continue
+                if not odd:
+                    continue
+                if any(
+                    isinstance(condition, HasItem)
+                    for condition in getattr(phrase, "preconditions", None)
+                    or []
+                ):
+                    return True
+                if any(
+                    isinstance(action, (RemoveItem, TakeItem))
+                    for action in getattr(phrase, "actions", None) or []
                 ):
                     return True
         return False
@@ -1262,12 +1480,18 @@ class LuaGenerator:
                 # нет маршрута в LTX или маршрут совпадает с точкой спавна.
                 # Иначе Story-отряд обязан дойти до target_smart маршем.
                 hold = not target_smart or target_smart == spawn_smart
-                return {
+                section = self._resolve_squad_section(action.squad_alias)
+                spec = {
                     "kind": "spawn_story_squad",
-                    "squad": self._resolve_squad_section(action.squad_alias),
+                    "squad": section,
                     "smart": action.smart_alias,
                     "hold": hold,
                 }
+                if getattr(self, "_modern_story", True):
+                    spec["story_id"] = str(
+                        getattr(squad, "story_id", None) or section
+                    ).strip()
+                return spec
             return {
                 "kind": "spawn_squad",
                 "squad": action.squad_alias,
@@ -1335,7 +1559,12 @@ class LuaGenerator:
         raise TypeError(f"Неизвестный тип действия: {type(action).__name__}")
 
     def _build_quest_data(
-        self, quest_id: str, quest: "Quest", mod_prefix: str
+        self,
+        quest_id: str,
+        quest: "Quest",
+        mod_prefix: str,
+        has_turnin: bool = False,
+        modern: bool = False,
     ) -> dict[str, Any]:
         """Сериализует модель квеста в структуру для ``local QUESTS``.
 
@@ -1343,6 +1572,11 @@ class LuaGenerator:
             quest_id (str): ID квеста (ключ карты и секция LTX).
             quest (Quest): Модель квеста.
             mod_prefix (str): Префикс pstor-ключей.
+            has_turnin (bool): Есть ли у квеста turnin-диалог (современная
+                семантика ранней сдачи).
+            modern (bool): Включать ли поля ``complete_stage`` и
+                ``turnin_dialog``. Для legacy-проектов с ``npc_alias`` поля
+                не сериализуются, чтобы сохранить байтовый эталон.
 
         Returns:
             dict[str, Any]: Данные, пригодные для :meth:`_to_lua`.
@@ -1478,6 +1712,21 @@ class LuaGenerator:
                 if quest.return_to_giver_stage is not None
                 else -1
             ),
+            **(
+                {
+                    # Этап, на котором реально открывается диалог сдачи.
+                    # Связующий этап может быть последним в квесте, но диалог
+                    # сдачи привязан к более раннему этапу возврата.
+                    "complete_stage": (
+                        quest.return_to_giver_stage
+                        if quest.return_to_giver_stage is not None
+                        else -1
+                    ),
+                    "turnin_dialog": bool(has_turnin),
+                }
+                if modern
+                else {}
+            ),
             "return_distance": quest.return_distance,
             "last_stage": max(quest.stages) if quest.stages else 0,
             "world": any(
@@ -1543,6 +1792,9 @@ class LuaGenerator:
         needs_clear_smart: bool = False,
         needs_custom_npc_spawn: bool = False,
         custom_npc_spawns: Sequence[dict[str, str]] = (),
+        needs_dialog_rewards: bool = False,
+        needs_actor_item_fix: bool = False,
+        needs_set_target: bool = False,
     ) -> str:
         """Подставляет имя модуля и константы в шаблон общих хелперов.
 
@@ -1556,6 +1808,13 @@ class LuaGenerator:
                 (``SpawnSquad(mode="story")`` или ``RemoveSquad``).
             needs_npc_item (bool): Проект использует ``SpawnNpcItem``.
             needs_clear_smart (bool): Проект использует ``ClearSmart``.
+            needs_custom_npc_spawn (bool): Есть ли NPC с ``spawn_smart``.
+            custom_npc_spawns (Sequence[dict[str, str]]): Строки solo-спавна.
+            needs_dialog_rewards (bool): Включить хелперы
+                ``dialogs.relocate_*`` для наград из диалогов.
+            needs_actor_item_fix (bool): Включить нормализацию актора для
+                предметных условий/действий на нечётных репликах NPC.
+            needs_set_target (bool): Включить хелпер ``set_squad_target``.
 
         Returns:
             str: Lua-код generic-хелперов.
@@ -1696,6 +1955,23 @@ local function remove_story_squad(alias_or_section)
 end"""
                 + "\n\n"
             )
+            if getattr(self, "_modern_story", True):
+                story_helpers = story_helpers.replace(
+                    "local function spawn_story_squad("
+                    "base_name, section, quest_id, once_key, hold)",
+                    "local function spawn_story_squad("
+                    "base_name, section, quest_id, once_key, hold, story_id)",
+                ).replace(
+                    "\tregister_story_squad(quest_id, squad)\n",
+                    "\tregister_story_squad(quest_id, squad)\n"
+                    "\tif story_id and story_id ~= \"\" and story_objects "
+                    "and story_objects.register then\n"
+                    "\t\tpcall(function()\n"
+                    "\t\t\tstory_objects.register(squad.id, story_id)\n"
+                    "\t\tend)\n"
+                    "\tend\n",
+                    1,
+                )
             story_unmark = (
                 "\t-- Story squads: separate namespace so freeze_dyn_squads "
                 "never touches them.\n"
@@ -1712,24 +1988,46 @@ end"""
                 "can spawn again.\n"
                 '\tvset(q.key_prefix .. "_init_spawn", 0)\n'
             )
-            story_branches = (
-                '\t\telseif kind == "spawn_story_squad" then\n'
-                "\t\t\tlocal quest = QUESTS[quest_id]\n"
-                "\t\t\tif quest then\n"
-                "\t\t\t\tlocal once_key\n"
-                "\t\t\t\tif stage_idx and stage_idx >= 0 then\n"
-                '\t\t\t\t\tonce_key = stage_key(quest, stage_idx, '
-                '"story_spawn")\n'
-                "\t\t\t\telse\n"
-                '\t\t\t\t\tonce_key = quest.key_prefix .. '
-                '"_init_spawn"\n'
-                "\t\t\t\tend\n"
-                "\t\t\t\tspawn_story_squad(spec.smart, spec.squad, "
-                "quest_id, once_key, spec.hold)\n"
-                "\t\t\tend\n"
-                '\t\telseif kind == "remove_squad" then\n'
-                "\t\t\tremove_story_squad(spec.squad)\n"
-            )
+            if getattr(self, "_modern_story", True):
+                story_branches = (
+                    '\t\telseif kind == "spawn_story_squad" then\n'
+                    "\t\t\tlocal quest = QUESTS[quest_id]\n"
+                    "\t\t\tlocal once_key\n"
+                    "\t\t\tif quest then\n"
+                    "\t\t\t\tif stage_idx and stage_idx >= 0 then\n"
+                    '\t\t\t\t\tonce_key = stage_key(quest, stage_idx, '
+                    '"story_spawn")\n'
+                    '\t\t\t\t\t\t.. "_" .. tostring(action_index)\n'
+                    "\t\t\t\telse\n"
+                    '\t\t\t\t\tonce_key = quest.key_prefix .. '
+                    '"_init_spawn"\n'
+                    '\t\t\t\t\t\t.. "_" .. tostring(action_index)\n'
+                    "\t\t\t\tend\n"
+                    "\t\t\tend\n"
+                    "\t\t\tspawn_story_squad(spec.smart, spec.squad, "
+                    "quest_id, once_key, spec.hold, spec.story_id)\n"
+                    '\t\telseif kind == "remove_squad" then\n'
+                    "\t\t\tremove_story_squad(spec.squad)\n"
+                )
+            else:
+                story_branches = (
+                    '\t\telseif kind == "spawn_story_squad" then\n'
+                    "\t\t\tlocal quest = QUESTS[quest_id]\n"
+                    "\t\t\tif quest then\n"
+                    "\t\t\t\tlocal once_key\n"
+                    "\t\t\t\tif stage_idx and stage_idx >= 0 then\n"
+                    '\t\t\t\t\tonce_key = stage_key(quest, stage_idx, '
+                    '"story_spawn")\n'
+                    "\t\t\t\telse\n"
+                    '\t\t\t\t\tonce_key = quest.key_prefix .. '
+                    '"_init_spawn"\n'
+                    "\t\t\t\tend\n"
+                    "\t\t\t\tspawn_story_squad(spec.smart, spec.squad, "
+                    "quest_id, once_key, spec.hold)\n"
+                    "\t\t\tend\n"
+                    '\t\telseif kind == "remove_squad" then\n'
+                    "\t\t\tremove_story_squad(spec.squad)\n"
+                )
             story_run_args = ", stage_idx"
             if not needs_story:
                 story_unmark = ""
@@ -1892,12 +2190,12 @@ end"""
                 + "\tfor _, item in ipairs(entries) do\n"
                 + "\t\tif not has_alife_info(item.info) then\n"
                 + "\t\t\tlocal squad = spawn_story_squad(\n"
-                + "\t\t\t\titem.smart, item.section, nil, nil, true\n"
+                + "\t\t\t\titem.smart, item.section, nil, nil, true, item.section\n"
                 + "\t\t\t)\n"
-                + "\t\t\tif squad and register_story_id then\n"
+                + "\t\t\tif squad and story_objects and story_objects.register then\n"
                 + "\t\t\t\tpcall(function()\n"
                 + "\t\t\t\t\tfor k in squad:squad_members() do\n"
-                + "\t\t\t\t\t\tregister_story_id(k.id, item.npc_story_id)\n"
+                + "\t\t\t\t\t\tstory_objects.register(k.id, item.npc_story_id)\n"
                 + "\t\t\t\t\t\tbreak\n"
                 + "\t\t\t\t\tend\n"
                 + "\t\t\t\tend)\n"
@@ -1907,12 +2205,90 @@ end"""
                 + "\t\t\tend\n"
                 + "\t\tend\n"
                 + "\tend\n"
+                + "end\n"
+                + "\n"
+                + "-- FROZEN: safe custom NPC spawn with fake_start protection.\n"
+                + "-- Kept in generated helpers for compatibility, but NOT\n"
+                + "-- called from on_game_start/on_game_load/actor_on_first_update.\n"
+                + "-- The release spawn_custom_npc_squads() remains the active path.\n"
+                + "local function spawn_custom_npc_squads_safe()\n"
+                + "\t-- fake_start guard: no actor or alife yet (menu/fake start).\n"
+                + "\tif not (db.actor and alife()) then return end\n"
+                + "\tif db.actor.id and db.actor:id() == 0 then return end\n"
+                + "\tif not (game and game.get_game_time) then return end\n"
+                + "\tlocal ok, now = pcall(function() return game.get_game_time() end)\n"
+                + "\tif not ok or now == nil then return end\n"
+                + "\t-- DISABLED IN CURRENT BUILD: not wired into any callback.\n"
+                + "\treturn spawn_custom_npc_squads()\n"
                 + "end"
                 + "\n\n"
             )
 
-        return (
+        dialog_reward_helpers = ""
+        give_money_call = (
+            "\t\t\tgive_money(spec.amount, actor or db.actor)\n"
+        )
+        give_item_call = (
+            "\t\t\tgive_item(spec.item, spec.count, actor or db.actor)\n"
+        )
+        reward_money_npc = ""
+        reward_item_npc = ""
+        if needs_dialog_rewards:
+            dialog_reward_helpers = (
+                "\n"
+                + r"""-- Dialog rewards: use the vanilla relocation helpers so
+-- first_speaker/second_speaker inversion is handled by the engine and the
+-- item/money lands in the actor inventory with icon and PDA sound.
+local function give_money_dialog(amount, actor, npc)
+	amount = tonumber(amount) or 0
+	if amount <= 0 then return end
+	if npc and dialogs and dialogs.relocate_money_to_actor then
+		local ok = pcall(dialogs.relocate_money_to_actor, actor, npc, amount)
+		if ok then return end
+	end
+	give_money(amount, db.actor or actor)
+end
+
+local function give_item_dialog(section, count, actor, npc)
+	if not (section and section ~= "") then return end
+	count = tonumber(count) or 1
+	if count <= 0 then return end
+	if npc and dialogs and dialogs.relocate_item_section_to_actor then
+		local ok = pcall(
+			dialogs.relocate_item_section_to_actor,
+			actor, npc, section, count
+		)
+		if ok then return end
+	end
+	give_item(section, count, db.actor or actor)
+end"""
+                + "\n"
+            )
+            give_money_call = (
+                "\t\t\tgive_money_dialog(spec.amount, "
+                "actor or db.actor, npc)\n"
+            )
+            give_item_call = (
+                "\t\t\tgive_item_dialog(spec.item, spec.count, "
+                "actor or db.actor, npc)\n"
+            )
+            reward_money_npc = ", npc"
+            reward_item_npc = ", npc"
+
+        if needs_actor_item_fix:
+            item_obj = "db.actor or actor"
+            has_item_actor = "db.actor"
+            take_item_actor = "db.actor"
+        else:
+            item_obj = "actor or db.actor"
+            has_item_actor = "actor"
+            take_item_actor = "actor or db.actor"
+
+        helpers = (
             _HELPERS_TEMPLATE.replace("__SCRIPT_NAME__", script_name)
+            .replace("__ITEM_OBJ__", item_obj)
+            .replace("__HAS_ITEM_ACTOR__", has_item_actor)
+            .replace("__TAKE_ITEM_ACTOR__", take_item_actor)
             .replace("__PDA_SOUND__", DEFAULT_PDA_SOUND)
             .replace("__STATUS_THROTTLE__", str(DEFAULT_STATUS_THROTTLE_MS))
             .replace("__RETURN_DISTANCE__", str(DEFAULT_RETURN_DISTANCE))
@@ -1927,8 +2303,79 @@ end"""
                 "__CLEAR_SMART_ACTION_BRANCH__", clear_smart_branch
             )
             .replace("__CUSTOM_NPC_HELPERS__", custom_npc_helpers)
+            .replace("__DIALOG_REWARD_HELPERS__", dialog_reward_helpers)
+            .replace("__GIVE_MONEY_CALL__", give_money_call)
+            .replace("__GIVE_ITEM_CALL__", give_item_call)
+            .replace("__REWARD_MONEY_NPC__", reward_money_npc)
+            .replace("__REWARD_ITEM_NPC__", reward_item_npc)
             .strip()
         )
+        if needs_story and getattr(self, "_modern_story", True):
+            helpers = helpers.replace(
+                "for _, spec in ipairs(actions) do",
+                "for action_index, spec in ipairs(actions) do",
+                1,
+            )
+        if needs_set_target:
+            story_target = needs_story or needs_custom_npc_spawn
+            if story_target:
+                set_target_helper = r"""-- Assigns an existing story squad to a target smart (no re-spawn).
+local function set_squad_target(squad_name, smart_name)
+	local squad = resolve_alife_object(squad_name)
+	local target = get_smart(smart_name)
+	if not (squad and target) then
+		printe("[__SCRIPT_NAME__] ! set_target: squad [%s] or smart [%s] not found",
+			tostring(squad_name), tostring(smart_name))
+		return nil
+	end
+	squad.stay_time = nil
+	squad.scripted_target = smart_name
+	pcall(function() squad.force_online = true end)
+	mark_task_squad(squad)
+	printf("[__SCRIPT_NAME__] squad [%s] id=%s -> [%s]",
+		tostring(squad_name), tostring(squad.id), tostring(smart_name))
+	return squad
+end"""
+            else:
+                set_target_helper = r"""-- Assigns an existing Warfare squad to a target smart (no re-spawn).
+local function set_squad_target(squad_name, smart_name)
+	local squad = resolve_alife_object(squad_name)
+	local target = get_smart(smart_name)
+	if not (squad and target) then
+		printe("[__SCRIPT_NAME__] ! set_target: squad [%s] or smart [%s] not found",
+			tostring(squad_name), tostring(smart_name))
+		return nil
+	end
+	squad.stay_time = nil
+	if sim_squad_warfare and sim_squad_warfare.set_target then
+		pcall(sim_squad_warfare.set_target, squad, target.id)
+	end
+	pcall(function() squad.force_online = true end)
+	mark_task_squad(squad)
+	printf("[__SCRIPT_NAME__] squad [%s] id=%s -> [%s]",
+		tostring(squad_name), tostring(squad.id), tostring(smart_name))
+	return squad
+end""".replace("__SCRIPT_NAME__", script_name)
+            old_target_branch = (
+                '\t\telseif kind == "set_target" then\n'
+                "\t\t\tspawn_task_squad(spec.smart, spec.squad, spec.smart)"
+            )
+            new_target_branch = (
+                '\t\telseif kind == "set_target" then\n'
+                "\t\t\tset_squad_target(spec.squad, spec.smart)"
+            )
+            helpers = helpers.replace(
+                old_target_branch, new_target_branch, 1
+            )
+            marker = "-- Executes a list of serialized action specs in order."
+            helpers = helpers.replace(
+                marker,
+                set_target_helper.replace("__SCRIPT_NAME__", script_name)
+                + "\n\n"
+                + marker,
+                1,
+            )
+        return helpers
 
     def _build_quest_functions(
         self,
@@ -1959,11 +2406,28 @@ end"""
         keys: list[tuple[str, str, str]] = []
         stage_arg = ", stage" if needs_story else ""
         extra_arg = ", -1" if needs_story else ""
-        story_reset = (
-            '\t\tvset(stage_key(quest, stage, "story_spawn"), 0)\n'
-            if needs_story
-            else ""
-        )
+        modern_story = getattr(self, "_modern_story", True)
+        if needs_story and modern_story:
+            story_reset = (
+                '\t\tvset(stage_key(quest, stage, "story_spawn"), 0)\n'
+                '\t\tfor i = 1, #(stage_data.start_actions or {}) do\n'
+                '\t\t\tvset(stage_key(quest, stage, "story_spawn") .. '
+                '"_" .. tostring(i), 0)\n'
+                "\t\tend\n"
+            )
+            init_story_reset = (
+                "\tfor i = 1, #(quest.init_actions or {}) do\n"
+                '\t\tvset(quest.key_prefix .. "_init_spawn_" .. '
+                "tostring(i), 0)\n"
+                "\tend\n"
+            )
+        else:
+            story_reset = (
+                '\t\tvset(stage_key(quest, stage, "story_spawn"), 0)\n'
+                if needs_story
+                else ""
+            )
+            init_story_reset = ""
 
         # SpawnNpcItem из on_start_actions повторяется, пока командир отряда
         # не будет доступен: результат вызова фиксируется отдельными
@@ -2085,6 +2549,17 @@ local function {quest_id}_descr(task_id, field, p, tsk)
 end"""
 
         advance = self._build_advance_code(quest_id, data)
+        modern_output = getattr(self, "_modern_output", True)
+        if modern_output:
+            return_gate = (
+                "\tif quest.return_stage >= 0 and not quest.turnin_dialog\n"
+                "\t\tand stage == quest.return_stage then\n"
+            )
+        else:
+            return_gate = (
+                "\tif quest.return_stage >= 0 "
+                "and stage == quest.return_stage then\n"
+            )
         status = f"""\
 -- Quest status: stage transitions and completion.
 local function {quest_id}_status(tsk, task_id)
@@ -2142,8 +2617,7 @@ local function {quest_id}_status(tsk, task_id)
 {advance}		end
 	end
 
-	if quest.return_stage >= 0 and stage == quest.return_stage then
-		if reached_giver(quest, tsk) then
+{return_gate}		if reached_giver(quest, tsk) then
 			return "complete"
 		end
 	end
@@ -2171,7 +2645,7 @@ local function {quest_id}_start(actor, npc, p)
 		end
 	end
 	vset(quest.key_prefix .. "_said", 0)
-
+{init_story_reset}
 	if quest.taken_info ~= "" then
 		db.actor:give_info_portion(quest.taken_info)
 	end
@@ -2188,10 +2662,10 @@ local function {quest_id}_reward(actor, npc, p)
 	if not (db.actor and quest) then return end
 
 	if quest.money and quest.money > 0 then
-		give_money(quest.money, actor or db.actor)
+		give_money(quest.money, actor or db.actor__REWARD_MONEY_NPC__)
 	end
 	if quest.item ~= "" then
-		give_item(quest.item, quest.item_count, actor or db.actor)
+		give_item(quest.item, quest.item_count, actor or db.actor__REWARD_ITEM_NPC__)
 	end
 	if quest.complete_info ~= "" then
 		db.actor:give_info_portion(quest.complete_info)
@@ -2337,16 +2811,30 @@ end"""
         # диалог сдачи не должен открываться до полного прохождения квеста,
         # даже если у него есть собственный HasInfo (``taken`` — признак
         # выдачи, а не готовности).
-        stage_guards = (
-            "\tif quest.return_stage >= 0 and "
-            "(tsk.stage or 0) < quest.return_stage then\n"
-            "\t\treturn false\n"
-            "\tend\n"
-            "\tif quest.return_stage < 0 and "
-            "(tsk.stage or 0) < (quest.last_stage or 0) then\n"
-            "\t\treturn false\n"
-            "\tend\n"
-        )
+        if getattr(self, "_modern_output", True):
+            stage_guards = (
+                "\tlocal complete_stage = quest.complete_stage or -1\n"
+                "\tif complete_stage < 0 then "
+                "complete_stage = quest.return_stage or -1 end\n"
+                "\tif complete_stage >= 0 then\n"
+                "\t\tif (tsk.stage or 0) < complete_stage then\n"
+                "\t\t\treturn false\n"
+                "\t\tend\n"
+                "\telseif (tsk.stage or 0) < (quest.last_stage or 0) then\n"
+                "\t\treturn false\n"
+                "\tend\n"
+            )
+        else:
+            stage_guards = (
+                "\tif quest.return_stage >= 0 and "
+                "(tsk.stage or 0) < quest.return_stage then\n"
+                "\t\treturn false\n"
+                "\tend\n"
+                "\tif quest.return_stage < 0 and "
+                "(tsk.stage or 0) < (quest.last_stage or 0) then\n"
+                "\t\treturn false\n"
+                "\tend\n"
+            )
 
         can_take = f"""\
 -- Dialog availability: all dialog-level conditions plus "task not given".
@@ -2420,6 +2908,26 @@ end"""
         for phrase_id in sorted(dialog.phrases):
             phrase = dialog.phrases[phrase_id]
             prefix = f"{dialog_id}_phrase_{phrase_id}"
+            try:
+                is_npc_phrase = int(phrase_id) % 2 == 1
+            except (TypeError, ValueError):
+                is_npc_phrase = False
+            phrase_item_condition = any(
+                isinstance(condition, HasItem)
+                for condition in phrase.preconditions
+            )
+            phrase_item_action = any(
+                isinstance(action, (RemoveItem, TakeItem))
+                for action in phrase.actions
+            )
+            phrase_needs_actor_fix = is_npc_phrase and (
+                phrase_item_condition or phrase_item_action
+            )
+            item_actor_expr = (
+                "db.actor or actor"
+                if phrase_needs_actor_fix
+                else "actor or db.actor"
+            )
 
             non_info_conditions = [
                 self._condition_spec(condition)
@@ -2432,7 +2940,7 @@ end"""
                     f"""\
 -- Phrase {phrase_id} precondition.
 local function {prefix}_precondition(actor, npc, p)
-	return eval_conditions({specs}, actor or db.actor)
+	return eval_conditions({specs}, {item_actor_expr})
 end"""
                 )
                 keys.append(
@@ -2551,6 +3059,86 @@ end"""
             ]
         )
         return "\n".join(lines)
+
+    @staticmethod
+    def _rename_identifiers(body: str, names: set[str]) -> str:
+        """Переименовывает идентификаторы только в коде, не в строках.
+
+        Строковые литералы (``kind = "give_item"``) и комментарии должны
+        оставаться нетронутыми, иначе диспетчеризация действий ломается.
+
+        Args:
+            body (str): Тело Lua-скрипта без шапки-комментария.
+            names (set[str]): Имена внутренних хелперов для замены на ``M.*``.
+
+        Returns:
+            str: Текст с переименованными обращениями к хелперам модуля.
+        """
+        out: list[str] = []
+        index = 0
+        length = len(body)
+        while index < length:
+            char = body[index]
+            if char == "-" and body.startswith("--", index):
+                if body.startswith("--[[", index):
+                    end = body.find("]]", index + 4)
+                    if end < 0:
+                        out.append(body[index:])
+                        break
+                    out.append(body[index : end + 2])
+                    index = end + 2
+                    continue
+                end = body.find("\n", index)
+                if end < 0:
+                    out.append(body[index:])
+                    break
+                out.append(body[index:end])
+                index = end
+                continue
+            if char in ('"', "'"):
+                quote = char
+                end = index + 1
+                while end < length:
+                    if body[end] == "\\":
+                        end += 2
+                        continue
+                    if body[end] == quote:
+                        end += 1
+                        break
+                    end += 1
+                out.append(body[index:end])
+                index = end
+                continue
+            if char == "[":
+                long_open = re.match(r"\[(=*)\[", body[index:])
+                if long_open:
+                    close = "]" + long_open.group(1) + "]"
+                    end = body.find(close, index + len(long_open.group(0)))
+                    if end < 0:
+                        out.append(body[index:])
+                        break
+                    index = end + len(close)
+                    out.append(body[index - len(close) : index])
+                    continue
+            if char.isalpha() or char == "_":
+                end = index + 1
+                while end < length and (
+                    body[end].isalnum() or body[end] == "_"
+                ):
+                    end += 1
+                name = body[index:end]
+                previous = body[index - 1] if index > 0 else ""
+                # Не трогаем поля/методы объектов: ``obj.field`` и
+                # ``obj:method`` — это не обращения к хелперам модуля.
+                if name in names and previous not in ".:":
+                    out.append("M." + name)
+                else:
+                    out.append(name)
+                index = end
+                continue
+            out.append(char)
+            index += 1
+        return "".join(out)
 
     # ------------------------------------------------------------------
     # Lua-сериализация

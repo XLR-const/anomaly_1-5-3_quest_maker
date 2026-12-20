@@ -1266,6 +1266,13 @@ class CustomNpc(BaseModel):
     spawn_smart: str | None = Field(
         default=None, description="Алиас смарта, на котором спавнится NPC."
     )
+    spawn_point: str | None = Field(
+        default=None,
+        description=(
+            "Опциональная точка спавна NPC. Поле сериализуется в модели, "
+            "но не используется генераторами."
+        ),
+    )
     start_dialog: str | None = Field(
         default=None, description="Диалог, открываемый по умолчанию."
     )

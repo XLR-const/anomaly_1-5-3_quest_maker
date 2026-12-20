@@ -41,6 +41,8 @@ from aqm.compiler.npc_gen import (
     build_npc_profile_xml,
     build_npc_text_entries,
     build_spawn_sections_ltx,
+    default_talk_dialog_ids,
+    ensure_default_talk_dialogs,
     patch_spawn_sections_index,
     patch_system_ltx_profiles,
     resolve_npc_template,
@@ -385,6 +387,8 @@ class ModBuilder:
                     "npcs должен быть dict, получен "
                     f"{type(npcs).__name__}."
                 )
+            ensure_default_talk_dialogs(project)
+            dialogs = project.dialogs
             solo_squads = self._build_custom_npc_solo_squads(npcs)
             if solo_squads:
                 overlap = set(solo_squads) & set(squads)
@@ -486,6 +490,7 @@ class ModBuilder:
                 project,
                 script_name=f"{slug}_quests",
                 mod_prefix=slug,
+                squads=squads,
             )
 
             if not isinstance(string_tables, dict):
@@ -1473,6 +1478,8 @@ class ModBuilder:
                     )
 
             if not npc_id:
+                if dialog_id in default_talk_dialog_ids(project):
+                    continue
                 logger.warning(
                     "Диалог '%s' не привязан к NPC: npc_id не задан ни в "
                     "диалоге, ни в связанном квесте.",

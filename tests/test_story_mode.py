@@ -1080,8 +1080,7 @@ class TestStoryLuaRuntime(unittest.TestCase):
             "local function mymod_gate_turnin_accept",
         )
         self.assertIn(
-            "if quest.return_stage < 0 and "
-            "(tsk.stage or 0) < (quest.last_stage or 0) then",
+            "elseif (tsk.stage or 0) < (quest.last_stage or 0) then",
             body,
         )
         self.assertIn("return false", body)
