@@ -16,6 +16,7 @@ from typing import Any, Iterator
 from aqm.core.models import (
     ClearSmart,
     CompleteTask,
+    CustomNpc,
     CustomSquad,
     Dialog,
     DontHasInfo,
@@ -38,6 +39,9 @@ from aqm.core.models import (
 )
 from aqm.db.repository import GameDatabase
 from aqm.validation.report import Severity, ValidationReport
+
+#: Небезопасные/технические ID ``start_dialog`` для кастомного NPC.
+_UNSAFE_START_DIALOGS = frozenset({"hello_dialog", "dm_hello_dialog"})
 
 #: Роли NPC из БД, для которых ``meet``-диалог может перекрыть ``actor_dialog``.
 _UNIQUE_MEET_ROLES = frozenset(
@@ -118,6 +122,8 @@ class XrayLinter:
         for dialog in project.dialogs.values():
             self._check_dialog(dialog)
 
+        self._check_custom_npc_dialogs(project)
+        self._check_bridge_rewards(project)
         self._check_localization(project)
 
     # ------------------------------------------------------------------
@@ -627,6 +633,298 @@ class XrayLinter:
         self._check_dialog_turnin_preconditions(dialog, dialog_id, role)
         self._check_dialog_level_info_gate(dialog, dialog_id, role)
         self._check_phrase_parity(dialog, dialog_id)
+
+    def _check_custom_npc_dialogs(self, project: ModProject) -> None:
+        """``XRAY-DLG-006..011``: контракт диалогов ``CustomNpc``.
+
+        Проверяет явный безопасный ``start_dialog``, отсутствие его дубля в
+        ``<actor_dialog>``, безусловный одноразовый скелет приветствия и
+        наличие корневых условий у остальных тем ``actor_dialog``.
+        """
+        dialogs = {
+            self._dialog_id(dialog): dialog
+            for dialog in (getattr(project, "dialogs", None) or {}).values()
+        }
+        npcs = list((getattr(project, "npcs", None) or {}).values())
+        for npc in npcs:
+            if not isinstance(npc, CustomNpc):
+                continue
+            npc_id = str(getattr(npc, "id", "") or "").strip() or "<npc>"
+            target = f"npc:{npc_id}"
+            start_dialog = str(
+                getattr(npc, "start_dialog", None) or ""
+            ).strip()
+            if not start_dialog or start_dialog in _UNSAFE_START_DIALOGS:
+                self.report.add(
+                    "XRAY-DLG-006",
+                    Severity.WARNING,
+                    target,
+                    (
+                        f"CustomNpc '{npc_id}' не задаёт явный безопасный "
+                        f"start_dialog (пусто или '{start_dialog or 'hello_dialog'}')."
+                    ),
+                    hint=(
+                        "Задайте CustomNpc.start_dialog="
+                        "'<npc_id>_initial_greeting' с безусловным "
+                        "одноразовым приветствием; не полагайтесь на hello_dialog."
+                    ),
+                    owner="npc",
+                )
+            elif start_dialog not in dialogs:
+                self.report.add(
+                    "XRAY-DLG-007",
+                    Severity.ERROR,
+                    target,
+                    (
+                        f"CustomNpc '{npc_id}': start_dialog '{start_dialog}' "
+                        "не найден в project.dialogs."
+                    ),
+                    hint=(
+                        "Добавьте Dialog с этим id в project.dialogs или "
+                        "исправьте CustomNpc.start_dialog."
+                    ),
+                    owner="npc",
+                    dialog_id=start_dialog,
+                )
+            else:
+                dialog = dialogs[start_dialog]
+                self._check_start_dialog_contract(
+                    npc, dialog, start_dialog
+                )
+
+            profiles = {
+                value
+                for value in (
+                    npc_id,
+                    str(getattr(npc, "character_profile", None) or "").strip(),
+                )
+                if value
+            }
+            for dialog_id, dialog in dialogs.items():
+                if dialog_id == start_dialog:
+                    continue
+                if dialog_id.endswith("_default_talk"):
+                    continue
+                linked_npc = str(
+                    getattr(dialog, "npc_id", None) or ""
+                ).strip()
+                if linked_npc not in profiles:
+                    continue
+                if not list(getattr(dialog, "preconditions", None) or []):
+                    self.report.add(
+                        "XRAY-DLG-011",
+                        Severity.WARNING,
+                        dialog_id,
+                        (
+                            f"Тема actor_dialog '{dialog_id}' для CustomNpc "
+                            f"'{npc_id}' не имеет корневых preconditions: "
+                            "она всегда видна и смешивается с сюжетными темами."
+                        ),
+                        hint=(
+                            "Добавьте корневой HasInfo/DontHasInfo нужной фазы "
+                            "(для свободных тем — HasInfo('<quest>_done')); "
+                            "default_talk уже безусловен по умолчанию."
+                        ),
+                        owner="dialog",
+                        npc_id=npc_id,
+                    )
+
+    def _check_start_dialog_contract(
+        self,
+        npc: CustomNpc,
+        dialog: Dialog,
+        dialog_id: str,
+    ) -> None:
+        """Проверяет ``start_dialog`` кастомного NPC на контракт v3."""
+        npc_id = str(getattr(npc, "id", "") or "").strip() or "<npc>"
+        profiles = {
+            value
+            for value in (
+                npc_id,
+                str(getattr(npc, "character_profile", None) or "").strip(),
+            )
+            if value
+        }
+        linked_npc = str(getattr(dialog, "npc_id", None) or "").strip()
+        if linked_npc and linked_npc in profiles:
+            self.report.add(
+                "XRAY-DLG-008",
+                Severity.WARNING,
+                dialog_id,
+                (
+                    f"start_dialog '{dialog_id}' кастомного NPC '{npc_id}' "
+                    "одновременно попадает в <actor_dialog> (задан npc_id)."
+                ),
+                hint=(
+                    "Для initial_greeting оставьте Dialog.npc_id=None и "
+                    "включите id в Quest.dialog_ids связанного квеста."
+                ),
+                owner="dialog",
+                npc_id=npc_id,
+            )
+
+        role = self._role(dialog)
+        root_conditions = list(getattr(dialog, "preconditions", None) or [])
+        bad_root = [
+            condition
+            for condition in root_conditions
+            if not isinstance(condition, DontHasInfo)
+        ]
+        if (
+            role.startswith("take")
+            or role in ("turnin", "turn_in")
+            or bad_root
+            or len(root_conditions) > 1
+        ):
+            self.report.add(
+                "XRAY-DLG-009",
+                Severity.WARNING,
+                dialog_id,
+                (
+                    f"start_dialog '{dialog_id}' содержит сюжетные/лишние "
+                    "preconditions или имеет роль take/turnin: разговор может "
+                    "скрыться до условий."
+                ),
+                hint=(
+                    "В корне start_dialog допустим только один одноразовый "
+                    "DontHasInfo(<npc>_greeted); take/turnin и условия фаз "
+                    "вынесите в отдельные темы actor_dialog."
+                ),
+                owner="dialog",
+                npc_id=npc_id,
+            )
+
+        phrase_conditions = [
+            phrase_id
+            for phrase_id, phrase in sorted(
+                (getattr(dialog, "phrases", None) or {}).items()
+            )
+            for condition in (getattr(phrase, "preconditions", None) or [])
+            if condition is not None
+        ]
+        if phrase_conditions:
+            self.report.add(
+                "XRAY-DLG-009",
+                Severity.WARNING,
+                dialog_id,
+                (
+                    f"start_dialog '{dialog_id}' содержит Phrase.preconditions "
+                    f"в репликах {sorted(set(phrase_conditions))}: условия "
+                    "внутри приветствия могут скрыть разговор."
+                ),
+                hint=(
+                    "У всех реплик initial_greeting Phrase.preconditions "
+                    "должны быть пустыми; условия ставьте на корневые "
+                    "preconditions тем actor_dialog."
+                ),
+                owner="dialog",
+                npc_id=npc_id,
+            )
+
+        quest_actions: list[tuple[int, str]] = []
+        for phrase_id, phrase in sorted(
+            (getattr(dialog, "phrases", None) or {}).items()
+        ):
+            for action in getattr(phrase, "actions", None) or []:
+                if isinstance(action, (GiveTask, CompleteTask)):
+                    quest_actions.append((phrase_id, type(action).__name__))
+        if quest_actions:
+            self.report.add(
+                "XRAY-DLG-009",
+                Severity.WARNING,
+                dialog_id,
+                (
+                    f"start_dialog '{dialog_id}' выдаёт/завершает квест "
+                    f"({quest_actions}): взятие и сдача должны быть в "
+                    "role=take/turnin диалогах."
+                ),
+                hint=(
+                    "Уберите GiveTask/CompleteTask из initial_greeting; "
+                    "используйте отдельные take/turnin темы с info-гейтами."
+                ),
+                owner="dialog",
+                npc_id=npc_id,
+            )
+
+        if not root_conditions:
+            self.report.add(
+                "XRAY-DLG-010",
+                Severity.WARNING,
+                dialog_id,
+                (
+                    f"start_dialog '{dialog_id}' безусловен и будет "
+                    "показываться при каждом разговоре."
+                ),
+                hint=(
+                    "Сделайте приветствие одноразовым: корневой "
+                    "DontHasInfo('<npc>_greeted') и GiveInfo('<npc>_greeted') "
+                    "на реплике Игрока."
+                ),
+                owner="dialog",
+                npc_id=npc_id,
+            )
+        elif (
+            len(root_conditions) == 1
+            and isinstance(root_conditions[0], DontHasInfo)
+        ):
+            gate_info = str(root_conditions[0].info or "").strip()
+            has_give = any(
+                isinstance(action, GiveInfo)
+                and str(action.info or "").strip() == gate_info
+                for phrase in (getattr(dialog, "phrases", None) or {}).values()
+                for action in (getattr(phrase, "actions", None) or [])
+            )
+            if gate_info and not has_give:
+                self.report.add(
+                    "XRAY-DLG-010",
+                    Severity.WARNING,
+                    dialog_id,
+                    (
+                        f"Корневой DontHasInfo('{gate_info}') в start_dialog "
+                        f"'{dialog_id}' не закрывается GiveInfo('{gate_info}') "
+                        "в этом диалоге."
+                    ),
+                    hint=(
+                        "Выдайте GiveInfo('<npc>_greeted') на реплике Игрока, "
+                        "иначе приветствие повторится или заблокирует вход."
+                    ),
+                    owner="dialog",
+                    npc_id=npc_id,
+                )
+
+    def _check_bridge_rewards(self, project: ModProject) -> None:
+        """``XRAY-REWARD-004``: награда квеста при внешнем completion."""
+        for quest in (getattr(project, "quests", None) or {}).values():
+            has_reward = bool(
+                getattr(quest, "reward_money", None)
+                or getattr(quest, "reward_item_alias", None)
+            )
+            if not has_reward:
+                continue
+            extra = list(getattr(quest, "extra_condlists", None) or [])
+            completed_by_extra = any(
+                str(getattr(entry, "result", "") or "").strip().lower()
+                == "complete"
+                for entry in extra
+            )
+            if not completed_by_extra:
+                continue
+            self.report.add(
+                "XRAY-REWARD-004",
+                Severity.WARNING,
+                f"quest:{quest.id}",
+                (
+                    f"Квест '{quest.id}' имеет Quest.reward_* и завершается "
+                    "через extra_condlists: награда выдастся при срабатывании "
+                    "внешнего условия, а не на реплике сдачи."
+                ),
+                hint=(
+                    "Если награда нужна в конкретный момент, перенесите её в "
+                    "GiveMoney/GiveItem на последнюю реплику сдачи и очистите "
+                    "Quest.reward_money/reward_item_alias."
+                ),
+                owner="quest",
+            )
 
     def _check_dialog_level_info_gate(
         self, dialog: Dialog, dialog_id: str, role: str

@@ -14,6 +14,7 @@ from aqm import (
     CustomNpc,
     Dialog,
     DontHasInfo,
+    GiveInfo,
     GiveTask,
     HasInfo,
     ModProject,
@@ -23,12 +24,14 @@ from aqm import (
 )
 
 QUEST_ID = "aqm_example_quest"
+GREETING_DIALOG_ID = "aqm_example_guide_initial_greeting"
 TAKE_DIALOG_ID = "aqm_example_take"
 TURNIN_DIALOG_ID = "aqm_example_turnin"
 NPC_ID = "aqm_example_guide"
 NPC_LOCATION = "bar"
 NPC_ALIAS = NPC_ID
 TAKEN_INFO = "aqm_example_taken"
+GREETED_INFO = "aqm_example_guide_greeted"
 
 
 def build_project() -> ModProject:
@@ -43,7 +46,11 @@ def build_project() -> ModProject:
         giver_npc_id=NPC_ID,
         npc_location=NPC_LOCATION,
         dialog_id=TAKE_DIALOG_ID,
-        dialog_ids=[TAKE_DIALOG_ID, TURNIN_DIALOG_ID],
+        dialog_ids=[
+            GREETING_DIALOG_ID,
+            TAKE_DIALOG_ID,
+            TURNIN_DIALOG_ID,
+        ],
         title_ru="Первый квест AQM",
         title_en="AQM first quest",
         descr_ru="Дойдите до южной заставы и вернитесь к заказчику.",
@@ -71,6 +78,34 @@ def build_project() -> ModProject:
         },
         transfer_conditions={
             0: {"complete": [HasInfo(info=TAKEN_INFO)]},
+        },
+    )
+
+    greeting_dialog = Dialog(
+        id=GREETING_DIALOG_ID,
+        npc_location=NPC_LOCATION,
+        task_id=QUEST_ID,
+        role="branch",
+        preconditions=[DontHasInfo(info=GREETED_INFO)],
+        phrases={
+            0: Phrase(
+                id=0,
+                text_ru="Здравствуй. Что-то нужно?",
+                text_en="Hello. Need something?",
+                next_phrases=[1],
+            ),
+            1: Phrase(
+                id=1,
+                text_ru="Привет.",
+                text_en="Hi.",
+                next_phrases=[2],
+                actions=[GiveInfo(info=GREETED_INFO)],
+            ),
+            2: Phrase(
+                id=2,
+                text_ru="Слушаю.",
+                text_en="I'm listening.",
+            ),
         },
     )
 
@@ -164,6 +199,7 @@ def build_project() -> ModProject:
         name_en="AQM Guide",
         story_id=NPC_ID,
         spawn_smart="bar.yuzhnaya_zastava",
+        start_dialog=GREETING_DIALOG_ID,
     )
 
     return ModProject(
@@ -172,6 +208,7 @@ def build_project() -> ModProject:
         required_mods=[],
         quests={quest.id: quest},
         dialogs={
+            greeting_dialog.id: greeting_dialog,
             take_dialog.id: take_dialog,
             turnin_dialog.id: turnin_dialog,
         },

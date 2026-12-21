@@ -7,7 +7,8 @@
 * нелинейный квест ``dolg_pered_derevney`` с ``return_to_giver_stage=1``,
   bridge-этапом ``2`` и ранней сдачей через turnin-диалог;
 * bridge-этап ``starter_quest`` (``id=1``, «Идите к Фанату»), на котором
-  выдаётся ``INFO_WOLF_REPORTED``;
+  выдаётся ``INFO_WOLF_REPORTED``; награда Волка (5000 руб.) выдаётся
+  действием ``GiveMoney`` на последней реплике сдачи медикаментов;
 * два Story-спавна в одном списке действий (``_story_spawn_1/_2``),
   ``SetTarget`` в Story-режиме, безопасный смарт спавна наёмников
   (``esc_smart_terrain_8_9``) и предмет в отряде через ``SpawnNpcItem``;
@@ -17,8 +18,11 @@
 * fallback-ветки для всех условных реплик (``HasItem``/``HasMoney``/info):
   сдача без предметов не приводит к тупику/крашу;
 * многоразовую торговлю патронами 5.45 (цикл реплики без скрытых счётчиков);
+* явные безусловные ``start_dialog`` (``wolf_initial_greeting``,
+  ``fanat_initial_greeting``), не попадающие в общий пул ``actor_dialog``;
 * свободный пул диалогов после сюжетных диалогов (``wolf_greeting``,
-  ``fanat_greeting``, ``wolf_ammo_deal``, ``fanat_trade``, ``default_talk``);
+  ``fanat_greeting``, ``wolf_ammo_deal``, ``fanat_trade``, ``default_talk``),
+  скрытый до завершения сюжетных квестов;
 * валидаторы ``XRAY-DIALOG-002``, ``XRAY-SQUAD-002``, обновлённый
   ``XRAY-DLG-005``, а также ``aqm validate --strict`` без замечаний.
 
@@ -104,8 +108,11 @@ INFO_FANAT_TAKEN = "loner_fanat_taken"
 INFO_FANAT_DONE = "loner_fanat_done"
 INFO_FANAT_REPORTED = "fanat_supplies_reported"
 INFO_MERCS_DEAD = "atp_mercs_dead"
+INFO_WOLF_GREETED = "wolf_liaison_greeted"
+INFO_FANAT_GREETED = "fanat_liaison_greeted"
 
 PDA_ITEM = "zat_b40_sarge_pda"
+STARTER_REWARD_MONEY = 5000
 AMMO_ITEM = "ammo_5.45x39_fmj"
 BANDAGE_ITEM = "bandage"
 MEDKIT_ITEM = "medkit"
@@ -119,7 +126,8 @@ SMART_LONER_SPAWN = "esc_smart_terrain_4_11"
 NPC_WOLF_SPAWN_POINT = "wolf_liaison_spawn_point"
 NPC_FANAT_SPAWN_POINT = "fanat_liaison_spawn_point"
 
-DEFAULT_START_DIALOG = "hello_dialog"
+WOLF_INITIAL_GREETING = "wolf_initial_greeting"
+FANAT_INITIAL_GREETING = "fanat_initial_greeting"
 TEMPLATE_WOLF_START_DIALOG = "esc_2_12_stalker_wolf_start_dialog"
 TEMPLATE_FANAT_START_DIALOG = "fanat_training_start"
 TEMPLATE_SND_CONFIG = "characters_voice\\human\\stalker_1\\"
@@ -150,8 +158,9 @@ def create_npcs() -> dict[str, CustomNpc]:
             immortal=True,
             name_ru="Связной Волк",
             name_en="Wolf Liaison",
-            # hello_dialog оставляет доступным пул actor_dialog после сюжета.
-            start_dialog=DEFAULT_START_DIALOG,
+            # Явный безусловный start_dialog вместо hello_dialog: hello_dialog
+            # не открывает разговор у кастомного профиля (Волк был недоступен).
+            start_dialog=WOLF_INITIAL_GREETING,
         ),
         NPC_FANAT: CustomNpc(
             id=NPC_FANAT,
@@ -165,7 +174,7 @@ def create_npcs() -> dict[str, CustomNpc]:
             name_en="Fanat Liaison",
             # Сюжетные диалоги Фаната условные, поэтому стартовый диалог
             # обязан быть всегда доступен без preconditions.
-            start_dialog="fanat_initial_greeting",
+            start_dialog=FANAT_INITIAL_GREETING,
         ),
     }
 
@@ -203,7 +212,11 @@ def create_quests() -> dict[str, Quest]:
         giver_npc_id=NPC_WOLF,
         npc_location=LOCATION,
         dialog_id="starter_quest_take",
-        dialog_ids=["starter_quest_take", "starter_quest_turnin"],
+        dialog_ids=[
+            WOLF_INITIAL_GREETING,
+            "starter_quest_take",
+            "starter_quest_turnin",
+        ],
         title_ru="Запас для связного",
         title_en="Supplies for the Liaison",
         descr_ru="Отнесите Волку бинт и аптечку, затем сходите к Фанату.",
@@ -243,7 +256,9 @@ def create_quests() -> dict[str, Quest]:
         ],
         taken_info=INFO_WOLF_TAKEN,
         complete_info=INFO_WOLF_DONE,
-        reward_money=5000,
+        # Награда 5000 руб. выдаётся не по завершению квеста (оно привязано к
+        # взятию второго квеста), а действием на последней реплике Волка при
+        # сдаче медикаментов (starter_quest_turnin, реплика 3).
         fail_on_giver_death=False,
     )
 
@@ -254,7 +269,7 @@ def create_quests() -> dict[str, Quest]:
         npc_location=LOCATION,
         dialog_id="dolg_pered_derevney_take",
         dialog_ids=[
-            "fanat_initial_greeting",
+            FANAT_INITIAL_GREETING,
             "dolg_pered_derevney_take",
             "dolg_pered_derevney_turnin",
             "s2_dialog1",
@@ -496,8 +511,9 @@ def create_dialogs() -> list[Dialog]:
             ),
             3: _npc_reply(
                 3,
-                "Годится. Теперь сходи к Фанату — он ждёт.",
-                "That works. Now visit Fanat — he is waiting.",
+                "Годится. Теперь сходи к Фанату — он ждёт. Держи обещанные деньги.",
+                "That works. Now visit Fanat — he is waiting. Here is your payment.",
+                actions=[GiveMoney(amount=STARTER_REWARD_MONEY)],
             ),
             # Fallback-ветка: игрок пришёл без предметов.
             4: _player_choice(
@@ -681,45 +697,97 @@ def create_dialogs() -> list[Dialog]:
         },
     )
 
-    # Стартовый диалог Фаната: ни у диалога, ни у реплик нет preconditions.
-    # Anomaly проверяет условия всех реплик start_dialog до показа кнопки
-    # «Поговорить», поэтому HasInfo на реплике 2 заблокировал бы разговор.
-    # Вариант C: игрок сам выбирает ветку 2 (взять задание) или 4 (fallback).
-    fanat_initial_greeting = Dialog(
-        id="fanat_initial_greeting",
-        npc_id=NPC_FANAT,
+    # Стартовые диалоги NPC: полностью безусловный вход в разговор.
+    # npc_id намеренно не задан: иначе SDK добавит start_dialog в actor_dialog,
+    # и он появится повторной темой в общем списке. Связь с квестом задаётся
+    # через Quest.dialog_ids/task_id, чтобы сборщик не считал диалог висячим.
+    # Ни у диалога, ни у его реплик нет preconditions; вся сюжетная логика и
+    # взятие/сдача квестов живут в отдельных role=take/turnin темах, которые
+    # скрываются корневыми HasInfo/DontHasInfo и не засоряют пул раньше времени.
+    # Приветственные диалоги start_dialog:
+    # - начинаются с реплики NPC (id=0), затем Игрок (id=1), затем NPC (id=2);
+    # - показываются только один раз: корень скрывается по DontHasInfo(greeted),
+    #   а GiveInfo(greeted) выдаётся на реплике Игрока (id=1).
+    wolf_initial_greeting = Dialog(
+        id=WOLF_INITIAL_GREETING,
         npc_location=LOCATION,
-        task_id=Q_DOLG,
+        task_id=Q_STARTER,
         role="branch",
-        preconditions=[],
+        preconditions=[DontHasInfo(info=INFO_WOLF_GREETED)],
         phrases={
             0: Phrase(
                 id=0,  # NPC
-                text_ru="Привет. Жду отчет от Волка.",
-                text_en="Hello. I'm waiting for Wolf's report.",
+                text_ru="Привет, сталкер. Что-то нужно?",
+                text_en="Hello, stalker. Need something?",
                 next_phrases=[1],
             ),
             1: Phrase(
-                id=1,  # Actor
-                text_ru="Когда будешь готов?",
-                text_en="When will you be ready?",
-                next_phrases=[2, 4],
+                id=1,  # Игрок
+                text_ru="Привет, Волк.",
+                text_en="Hi, Wolf.",
+                next_phrases=[2],
+                actions=[GiveInfo(info=INFO_WOLF_GREETED)],
             ),
             2: Phrase(
-                id=2,  # NPC: ветка взятия задания, без preconditions
-                text_ru="Отчёт от Волка получен. Теперь можно взяться за дело.",
-                text_en="Wolf's report is in. Now we can get down to business.",
-                next_phrases=[],
-                actions=[
-                    GiveInfo(info=INFO_FANAT_TAKEN),
-                    GiveTask(task_id=Q_DOLG),
-                ],
+                id=2,  # NPC
+                text_ru="Слушаю.",
+                text_en="I'm listening.",
             ),
-            4: Phrase(
-                id=4,  # NPC: безусловный fallback
-                text_ru="Пока жду отчет от Волка. Возвращайся, когда он будет у тебя.",
-                text_en="Still waiting for Wolf's report. Come back when you have it.",
-                next_phrases=[],
+        },
+    )
+
+    fanat_initial_greeting = Dialog(
+        id=FANAT_INITIAL_GREETING,
+        npc_location=LOCATION,
+        task_id=Q_DOLG,
+        role="branch",
+        preconditions=[DontHasInfo(info=INFO_FANAT_GREETED)],
+        phrases={
+            0: Phrase(
+                id=0,  # NPC
+                text_ru="Здравствуй. Что-то нужно?",
+                text_en="Hello. Need something?",
+                next_phrases=[1],
+            ),
+            1: Phrase(
+                id=1,  # Игрок
+                text_ru="Привет, Фанат.",
+                text_en="Hi, Fanat.",
+                next_phrases=[2],
+                actions=[GiveInfo(info=INFO_FANAT_GREETED)],
+            ),
+            2: Phrase(
+                id=2,  # NPC
+                text_ru="Слушаю.",
+                text_en="I'm listening.",
+            ),
+        },
+    )
+
+    # Осмысленная тема-ожидание для Фаната до отчёта Волка. Пустые
+    # бессмысленные темы-заглушки не нужны: <npc.id>_default_talk всегда
+    # доступен как безусловная тема actor_dialog.
+    fanat_waiting = Dialog(
+        id="fanat_waiting",
+        npc_id=NPC_FANAT,
+        npc_location=LOCATION,
+        task_id=None,
+        role="branch",
+        preconditions=[
+            DontHasInfo(info=INFO_WOLF_REPORTED),
+            DontHasInfo(info=INFO_FANAT_DONE),
+        ],
+        phrases={
+            0: _player_choice(
+                0,
+                "Волк ещё не передавал отчёт?",
+                "Has Wolf sent the report yet?",
+                [1],
+            ),
+            1: _npc_reply(
+                1,
+                "Пока нет. Сначала поговори с Волком.",
+                "Not yet. Talk to Wolf first.",
             ),
         },
     )
@@ -730,7 +798,9 @@ def create_dialogs() -> list[Dialog]:
         npc_location=LOCATION,
         task_id=None,
         role="branch",
-        preconditions=[],
+        # Свободная тема показывается только после завершения квеста Волка,
+        # чтобы не смешиваться с сюжетными темами в общем пуле.
+        preconditions=[HasInfo(info=INFO_WOLF_DONE)],
         phrases={
             0: _player_choice(
                 0,
@@ -794,7 +864,8 @@ def create_dialogs() -> list[Dialog]:
         npc_location=LOCATION,
         task_id=None,
         role="branch",
-        preconditions=[],
+        # Свободные темы Фаната появляются только после завершения его квеста.
+        preconditions=[HasInfo(info=INFO_FANAT_DONE)],
         phrases={
             0: _player_choice(
                 0,
@@ -806,34 +877,31 @@ def create_dialogs() -> list[Dialog]:
                 1,
                 "Спрашивай, что тебя интересует.",
                 "Ask whatever you need.",
-                [2, 4, 6, 8, 10],
+                [2, 4, 6, 10],
             ),
-            # Информационная ветка после автоматического перехода на bridge-этап.
+            # Информационная ветка доступна только после сюжета (см. root gate).
             2: _player_choice(
                 2,
                 "Что с АТП?",
                 "What about the ATP?",
                 [3],
-                preconditions=[
-                    HasInfo(info=INFO_MERCS_DEAD),
-                    DontHasInfo(info=INFO_FANAT_DONE),
-                ],
+                preconditions=[HasInfo(info=INFO_MERCS_DEAD)],
             ),
             3: _npc_reply(
                 3,
-                "Наёмники мертвы, АТП свободно. Если взял КПК — самое время его отдать.",
-                "The mercenaries are dead and the ATP is clear. If you have the PDA, now is the time to hand it over.",
+                "Наёмники мертвы, АТП свободно. Спасибо за помощь.",
+                "The mercenaries are dead and the ATP is clear. Thanks for your help.",
             ),
             4: _player_choice(
                 4,
-                "Что мне делать дальше?",
-                "What should I do next?",
+                "Как деревня?",
+                "How is the village?",
                 [5],
             ),
             5: _npc_reply(
                 5,
-                "Сначала принеси медикаменты, затем займись наёмниками на АТП.",
-                "First bring the medicine, then deal with the mercenaries at the ATP.",
+                "Теперь спокойнее. Спасибо, что помог.",
+                "It is calmer now. Thanks for helping.",
             ),
             6: _player_choice(
                 6,
@@ -846,19 +914,7 @@ def create_dialogs() -> list[Dialog]:
                 "Связь в порядке. Удачи.",
                 "All good here. Good luck.",
             ),
-            8: _player_choice(
-                8,
-                "Наёмники ещё на АТП?",
-                "Are the mercenaries still at the ATP?",
-                [9],
-                preconditions=[DontHasInfo(info=INFO_MERCS_DEAD)],
-            ),
-            9: _npc_reply(
-                9,
-                "Да, пока они там. Сначала принеси аптечку и бинт.",
-                "Yes, they are still there. Bring a medkit and a bandage first.",
-            ),
-            # Безусловная ветка приветствия: доступна всегда, без task_id.
+            # Безусловная ветка приветствия: доступна всегда после сюжета.
             10: _player_choice(
                 10,
                 "Как дела?",
@@ -867,8 +923,8 @@ def create_dialogs() -> list[Dialog]:
             ),
             11: _npc_reply(
                 11,
-                "Нормально. Жду отчёт от Волка.",
-                "Fine. Waiting for Wolf's report.",
+                "Нормально. Спасибо за помощь.",
+                "Fine. Thanks for your help.",
             ),
         },
     )
@@ -879,7 +935,7 @@ def create_dialogs() -> list[Dialog]:
         npc_location=LOCATION,
         task_id=None,
         role="branch",
-        preconditions=[],
+        preconditions=[HasInfo(info=INFO_FANAT_DONE)],
         phrases={
             0: _player_choice(
                 0,
@@ -937,7 +993,7 @@ def create_dialogs() -> list[Dialog]:
         npc_location=LOCATION,
         task_id=None,
         role="branch",
-        preconditions=[],
+        preconditions=[HasInfo(info=INFO_WOLF_DONE)],
         phrases={
             0: _player_choice(
                 0,
@@ -995,7 +1051,9 @@ def create_dialogs() -> list[Dialog]:
         dolg_take,
         dolg_meds_branch,
         final_turnin,
+        wolf_initial_greeting,
         fanat_initial_greeting,
+        fanat_waiting,
         wolf_greeting,
         fanat_greeting,
         fanat_trade,
@@ -1436,8 +1494,8 @@ def verify_built_files(project: ModProject, mod_root: Path) -> list[Path]:
         for ch in character_xml.findall("specific_character")
     }
     expected_start_dialogs = {
-        NPC_WOLF: DEFAULT_START_DIALOG,
-        NPC_FANAT: "fanat_initial_greeting",
+        NPC_WOLF: WOLF_INITIAL_GREETING,
+        NPC_FANAT: FANAT_INITIAL_GREETING,
     }
     for npc_id in (NPC_WOLF, NPC_FANAT):
         assert npc_id in characters
@@ -1456,6 +1514,8 @@ def verify_built_files(project: ModProject, mod_root: Path) -> list[Path]:
         assert len(actor_dialogs) == len(set(actor_dialogs))
         assert "actor_break_dialog" in actor_dialogs
         assert f"{npc_id}_default_talk" in actor_dialogs
+        # start_dialog не дублируется темой в общем пуле actor_dialog.
+        assert expected_start_dialogs[npc_id] not in actor_dialogs
         if npc_id == NPC_WOLF:
             for dialog_id in (
                 "starter_quest_take",
@@ -1466,7 +1526,7 @@ def verify_built_files(project: ModProject, mod_root: Path) -> list[Path]:
                 assert dialog_id in actor_dialogs
         else:
             for dialog_id in (
-                "fanat_initial_greeting",
+                "fanat_waiting",
                 "dolg_pered_derevney_take",
                 "dolg_pered_derevney_turnin",
                 "s2_dialog1",
@@ -1475,42 +1535,74 @@ def verify_built_files(project: ModProject, mod_root: Path) -> list[Path]:
             ):
                 assert dialog_id in actor_dialogs
 
-    # --- Стартовый диалог Фаната всегда доступен без preconditions ---
-    assert npcs[NPC_FANAT].start_dialog == "fanat_initial_greeting"
-    initial = project.dialogs.get("fanat_initial_greeting")
+    # --- Стартовые диалоги: один раз, безусловные реплики, без выдачи квестов ---
+    assert npcs[NPC_WOLF].start_dialog == WOLF_INITIAL_GREETING
+    wolf_initial = project.dialogs.get(WOLF_INITIAL_GREETING)
+    assert wolf_initial is not None, "Не создан wolf_initial_greeting"
+    assert len(wolf_initial.preconditions) == 1
+    assert (
+        isinstance(wolf_initial.preconditions[0], DontHasInfo)
+        and wolf_initial.preconditions[0].info == INFO_WOLF_GREETED
+    ), "start_dialog Волка должен быть одноразовым"
+    assert wolf_initial.npc_id is None, (
+        "start_dialog не должен попадать в actor_dialog (npc_id не задаётся)"
+    )
+    assert wolf_initial.task_id == Q_STARTER
+    assert sorted(wolf_initial.phrases) == [0, 1, 2]
+    # В start_dialog: 0 NPC -> 1 Игрок -> 2 NPC.
+    assert wolf_initial.phrases[0].text_ru == "Привет, сталкер. Что-то нужно?"
+    assert wolf_initial.phrases[0].next_phrases == [1]
+    assert wolf_initial.phrases[1].text_ru == "Привет, Волк."
+    assert wolf_initial.phrases[1].next_phrases == [2]
+    assert any(
+        isinstance(action, GiveInfo) and action.info == INFO_WOLF_GREETED
+        for action in wolf_initial.phrases[1].actions
+    )
+    assert wolf_initial.phrases[2].text_ru == "Слушаю."
+    assert all(not phrase.preconditions for phrase in wolf_initial.phrases.values())
+
+    assert npcs[NPC_FANAT].start_dialog == FANAT_INITIAL_GREETING
+    initial = project.dialogs.get(FANAT_INITIAL_GREETING)
     assert initial is not None, "Не создан fanat_initial_greeting"
-    assert not initial.preconditions, (
-        "start_dialog Фаната должен быть доступен без preconditions"
+    assert len(initial.preconditions) == 1
+    assert (
+        isinstance(initial.preconditions[0], DontHasInfo)
+        and initial.preconditions[0].info == INFO_FANAT_GREETED
+    ), "start_dialog Фаната должен быть одноразовым"
+    assert initial.npc_id is None, (
+        "start_dialog не должен попадать в actor_dialog (npc_id не задаётся)"
     )
-    assert initial.npc_id == NPC_FANAT
     assert initial.task_id == Q_DOLG
-    assert initial.phrases[0].text_ru == "Привет. Жду отчет от Волка."
-    assert initial.phrases[1].text_ru == "Когда будешь готов?"
+    assert sorted(initial.phrases) == [0, 1, 2]
+    # В start_dialog: 0 NPC -> 1 Игрок -> 2 NPC.
+    assert initial.phrases[0].text_ru == "Здравствуй. Что-то нужно?"
     assert initial.phrases[0].next_phrases == [1]
-    assert 2 in initial.phrases[1].next_phrases
-    assert 4 in initial.phrases[1].next_phrases, (
-        "У fanat_initial_greeting нужна fallback-ветка"
-    )
-    branch = initial.phrases[2]
-    assert not branch.preconditions, (
-        "Реплика 2 не должна иметь preconditions (иначе кнопка «Поговорить» скрыта)"
-    )
-    assert branch.next_phrases == []
+    assert initial.phrases[1].text_ru == "Привет, Фанат."
+    assert initial.phrases[1].next_phrases == [2]
     assert any(
-        isinstance(action, GiveInfo) and action.info == INFO_FANAT_TAKEN
-        for action in branch.actions
+        isinstance(action, GiveInfo) and action.info == INFO_FANAT_GREETED
+        for action in initial.phrases[1].actions
     )
+    assert initial.phrases[2].text_ru == "Слушаю."
+    assert all(not phrase.preconditions for phrase in initial.phrases.values())
+
+    # Осмысленная тема-ожидание Фаната до отчёта Волка; бессмысленных
+    # заглушек-тем нет (разговор всегда поддержит default_talk).
+    fanat_waiting_model = project.dialogs["fanat_waiting"]
     assert any(
-        isinstance(action, GiveTask) and action.task_id == Q_DOLG
-        for action in branch.actions
+        isinstance(cond, DontHasInfo) and cond.info == INFO_WOLF_REPORTED
+        for cond in fanat_waiting_model.preconditions
     )
-    fallback = initial.phrases[4]
-    assert not fallback.preconditions
-    assert fallback.text_ru == (
-        "Пока жду отчет от Волка. Возвращайся, когда он будет у тебя."
-    )
-    assert fallback.next_phrases == []
-    assert "fanat_initial_greeting" in dialog_by_id
+    assert "wolf_status" not in project.dialogs
+
+    # Второй квест скрыт до отчёта Волка именно на уровне темы actor_dialog.
+    dolg_take_model = project.dialogs["dolg_pered_derevney_take"]
+    assert any(
+        isinstance(cond, HasInfo) and cond.info == INFO_WOLF_REPORTED
+        for cond in dolg_take_model.preconditions
+    ), "dolg_pered_derevney_take должен требовать INFO_WOLF_REPORTED"
+    assert WOLF_INITIAL_GREETING in dialog_by_id
+    assert FANAT_INITIAL_GREETING in dialog_by_id
     assert f'id="{NPC_FANAT}"' in _read_cp1251(character_path)
 
     assert f"[{NPC_WOLF}]" in spawn_ltx
@@ -1648,24 +1740,34 @@ def verify_built_files(project: ModProject, mod_root: Path) -> list[Path]:
     )
     for dialog_id in free_ids:
         assert dialog_id in dialog_by_id, f"Свободный диалог {dialog_id} не сгенерирован"
-    for dialog_id in (
-        FREE_DIALOG_WOLF,
-        FREE_DIALOG_FANAT,
-        TRADE_DIALOG,
-        TRADE_DIALOG_FANAT,
-    ):
+    expected_free_gates = {
+        FREE_DIALOG_WOLF: INFO_WOLF_DONE,
+        TRADE_DIALOG: INFO_WOLF_DONE,
+        FREE_DIALOG_FANAT: INFO_FANAT_DONE,
+        TRADE_DIALOG_FANAT: INFO_FANAT_DONE,
+    }
+    for dialog_id, gate_info in expected_free_gates.items():
         model_dialog = project.dialogs[dialog_id]
         assert model_dialog.task_id is None
-        assert not model_dialog.preconditions, (
-            f"Свободный диалог {dialog_id} не должен блокироваться условиями"
+        assert any(
+            isinstance(cond, HasInfo) and cond.info == gate_info
+            for cond in model_dialog.preconditions
+        ), (
+            f"Свободный диалог {dialog_id} должен быть скрыт до {gate_info}"
         )
+    for npc_id in (NPC_WOLF, NPC_FANAT):
+        default_talk = project.dialogs[f"{npc_id}_default_talk"]
+        assert not default_talk.preconditions
 
     # --- 1.2. Fallback-ветки и корректный порядок реплик ---
     verify_fallback_branches(project)
 
     # --- 1.3. Многоразовая торговля без скрытых счётчиков ---
     trade = project.dialogs[TRADE_DIALOG]
-    assert not trade.preconditions
+    assert any(
+        isinstance(cond, HasInfo) and cond.info == INFO_WOLF_DONE
+        for cond in trade.preconditions
+    )
     trade_phrase2 = trade.phrases[2]
     assert 1 in trade_phrase2.next_phrases, "Цикл торговли должен вести на 1"
     assert not any(
@@ -1695,6 +1797,32 @@ def verify_built_files(project: ModProject, mod_root: Path) -> list[Path]:
     )
     assert f'info = "{INFO_WOLF_REPORTED}"' in script
     assert f'info = "{INFO_WOLF_SUPPLIES}"' in script
+
+    # Награда Волка выдаётся сразу при сдаче медикаментов действием на
+    # последней реплике turnin-диалога, а не через Quest.reward_money (квест
+    # завершается позже — при взятии второго квеста у Фаната).
+    assert not starter.reward_money, (
+        "У starter_quest не должно быть reward_money: награда на реплике Волка"
+    )
+    starter_turnin_model = project.dialogs["starter_quest_turnin"]
+    reward_phrase = starter_turnin_model.phrases[3]
+    assert any(
+        isinstance(action, GiveMoney)
+        and action.amount == STARTER_REWARD_MONEY
+        for action in reward_phrase.actions
+    ), "Награда должна быть действием GiveMoney на реплике 3 Волка"
+    reward_phrase_xml = next(
+        p
+        for p in dialog_by_id["starter_quest_turnin"].find("phrase_list").findall("phrase")
+        if p.get("id") == "3"
+    )
+    assert reward_phrase_xml.find("action") is not None
+    reward_fn = _extract_lua_function(
+        script, "function starter_quest_turnin_phrase_3_action("
+    )
+    assert 'kind = "give_money"' in reward_fn
+    assert f"amount = {STARTER_REWARD_MONEY}" in reward_fn
+
     assert f"[{Q_STARTER}]" in task_ltx
     starter_start = task_ltx.index(f"[{Q_STARTER}]")
     starter_end = task_ltx.find("\n[", starter_start + 1)
@@ -1713,14 +1841,20 @@ def verify_built_files(project: ModProject, mod_root: Path) -> list[Path]:
         HasInfo(info=INFO_MERCS_DEAD) in phrase.preconditions
         for phrase in fanat_greeting.phrases.values()
     ), "fanat_greeting должен информировать о зачистке АТП"
-    assert not fanat_greeting.preconditions
+    assert any(
+        isinstance(cond, HasInfo) and cond.info == INFO_FANAT_DONE
+        for cond in fanat_greeting.preconditions
+    )
     greeting_texts = " ".join(
         phrase.text_ru for phrase in fanat_greeting.phrases.values()
     )
     assert "Как дела?" in greeting_texts
     assert "что нового?" in greeting_texts.lower()
     fanat_trade = project.dialogs[TRADE_DIALOG_FANAT]
-    assert not fanat_trade.preconditions
+    assert any(
+        isinstance(cond, HasInfo) and cond.info == INFO_FANAT_DONE
+        for cond in fanat_trade.preconditions
+    )
     assert 1 in fanat_trade.phrases[2].next_phrases, (
         "Торговля Фаната должна быть многоразовой (возврат к реплике 1)"
     )
