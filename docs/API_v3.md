@@ -3068,9 +3068,21 @@ envoy = CustomNpc(
   Для NPC без условного старта также подходит `start_dialog="hello_dialog"`
   (явно или по умолчанию); свободный пул `actor_dialog`
   (`<npc.id>_default_talk`, `wolf_greeting`/`fanat_greeting`,
-  `wolf_ammo_deal`) не должен иметь блокирующих корневых `preconditions`.
-  В `examples/test_sdk_v3.py` у Волка `start_dialog = "hello_dialog"`, у
-  Фаната — `start_dialog = "fanat_initial_greeting"`.
+  `wolf_ammo_deal`/`fanat_trade`) не должен иметь блокирующих корневых
+  `preconditions`.
+  > **Свободные диалоги (greeting/trade) пока добавляются вручную.** В SDK
+  > ещё не реализован авто-пул свободных диалогов для `CustomNpc`, поэтому
+  > для каждого нового NPC создавайте базовые диалоги самостоятельно:
+  > `Dialog(id="<npc>_greeting", npc_id=<npc.id>, npc_location=..., task_id=None,
+  > preconditions=[], ...)` и при необходимости торговый диалог
+  > `<npc>_trade` по аналогии с `wolf_ammo_deal`/`fanat_trade`. Достаточно
+  > добавить их в `create_dialogs()` (или `project.dialogs`) — генератор
+  > автоматически вставит каждый диалог с `npc_id=<CustomNpc.id>` в
+  > `<actor_dialog>` профиля NPC. В `examples/test_sdk_v3.py` у Волка
+  > `start_dialog = "hello_dialog"` и свободные диалоги
+  > `wolf_greeting`/`wolf_ammo_deal`, у Фаната —
+  > `start_dialog = "fanat_initial_greeting"` и свободные диалоги
+  > `fanat_greeting`/`fanat_trade`.
 * `immortal=True` генерирует `[<slug>_immunities_immortal]` (все 9 полей +
   `wound_2_immunity` = `0.0`) и `immunities_sect` в spawn-секции.
 * `money_infinitive=True` выставляет `infinitive="1"` у `<money>`; для
@@ -3473,8 +3485,9 @@ Warfare-квест с `requires_warfare=True` и Story-квест со
       скрываемому `take`-диалогу); для NPC с условными сюжетными диалогами
       используется паттерн `initial_greeting` (`fanat_initial_greeting` с
       условной веткой и fallback); `default_talk` и свободные диалоги
-      (`wolf_greeting`/`fanat_greeting`/`wolf_ammo_deal`) не имеют
-      блокирующих корневых `preconditions`.
+      (`wolf_greeting`/`fanat_greeting`/`wolf_ammo_deal`/`fanat_trade`) не
+      имеют блокирующих корневых `preconditions` и добавляются вручную для
+      каждого `CustomNpc` (авто-пул SDK пока не реализован).
 - [ ] У каждой условной реплики (`HasItem`/`HasMoney`/info) на узле выбора
       есть безусловная fallback-ветка с ответом NPC; чётные ID — Игрок,
       нечётные — NPC (`XRAY-LOC-002`).

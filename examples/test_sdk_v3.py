@@ -18,7 +18,7 @@
   сдача без предметов не приводит к тупику/крашу;
 * многоразовую торговлю патронами 5.45 (цикл реплики без скрытых счётчиков);
 * свободный пул диалогов после сюжетных диалогов (``wolf_greeting``,
-  ``fanat_greeting``, ``wolf_ammo_deal``, ``default_talk``);
+  ``fanat_greeting``, ``wolf_ammo_deal``, ``fanat_trade``, ``default_talk``);
 * валидаторы ``XRAY-DIALOG-002``, ``XRAY-SQUAD-002``, обновлённый
   ``XRAY-DLG-005``, а также ``aqm validate --strict`` без замечаний.
 
@@ -129,6 +129,7 @@ TEMPLATE_CROUCH_TYPE = "-1"
 FREE_DIALOG_WOLF = "wolf_greeting"
 FREE_DIALOG_FANAT = "fanat_greeting"
 TRADE_DIALOG = "wolf_ammo_deal"
+TRADE_DIALOG_FANAT = "fanat_trade"
 
 
 # ---------------------------------------------------------------------------
@@ -806,7 +807,7 @@ def create_dialogs() -> list[Dialog]:
                 1,
                 "Спрашивай, что тебя интересует.",
                 "Ask whatever you need.",
-                [2, 4, 6, 8],
+                [2, 4, 6, 8, 10],
             ),
             # Информационная ветка после автоматического перехода на bridge-этап.
             2: _player_choice(
@@ -857,6 +858,76 @@ def create_dialogs() -> list[Dialog]:
                 9,
                 "Да, пока они там. Сначала принеси аптечку и бинт.",
                 "Yes, they are still there. Bring a medkit and a bandage first.",
+            ),
+            # Безусловная ветка приветствия: доступна всегда, без task_id.
+            10: _player_choice(
+                10,
+                "Как дела?",
+                "How are you?",
+                [11],
+            ),
+            11: _npc_reply(
+                11,
+                "Нормально. Жду отчёт от Волка.",
+                "Fine. Waiting for Wolf's report.",
+            ),
+        },
+    )
+
+    fanat_trade = Dialog(
+        id=TRADE_DIALOG_FANAT,
+        npc_id=NPC_FANAT,
+        npc_location=LOCATION,
+        task_id=None,
+        role="branch",
+        preconditions=[],
+        phrases={
+            0: _player_choice(
+                0,
+                "Фанат, продашь бинт?",
+                "Fanat, will you sell a bandage?",
+                [1],
+            ),
+            1: _npc_reply(
+                1,
+                "Четыреста рублей. Берёшь?",
+                "Four hundred rubles. Taking it?",
+                [2, 4, 6],
+            ),
+            # Многоразовая торговля по аналогии с wolf_ammo_deal:
+            # после покупки возврат к реплике 1, без GiveInfo-счётчиков.
+            2: _player_choice(
+                2,
+                "Беру один.",
+                "I'll take one.",
+                [1],
+                preconditions=[HasMoney(amount=400)],
+                actions=[
+                    TakeMoney(amount=400),
+                    GiveItem(item_alias=BANDAGE_ITEM, count=1),
+                ],
+            ),
+            4: _player_choice(
+                4,
+                "Дороговато, позже.",
+                "Too pricey, maybe later.",
+                [5],
+            ),
+            5: _npc_reply(
+                5,
+                "Как надумаешь — заходи.",
+                "Come back when you decide.",
+            ),
+            6: _player_choice(
+                6,
+                "У меня нет денег.",
+                "I don't have the money.",
+                [7],
+            ),
+            7: _npc_reply(
+                7,
+                "Тогда подкопи и возвращайся.",
+                "Then save up and come back.",
             ),
         },
     )
@@ -928,6 +999,7 @@ def create_dialogs() -> list[Dialog]:
         fanat_initial_greeting,
         wolf_greeting,
         fanat_greeting,
+        fanat_trade,
         wolf_ammo_deal,
     ]
 
@@ -1270,6 +1342,7 @@ def verify_fallback_branches(project: ModProject) -> None:
         ("s2_dialog1", 4),
         (FREE_DIALOG_WOLF, 6),
         (TRADE_DIALOG, 6),
+        (TRADE_DIALOG_FANAT, 6),
     ):
         dialog = project.dialogs[dialog_id]
         assert fallback_id in dialog.phrases
@@ -1399,6 +1472,7 @@ def verify_built_files(project: ModProject, mod_root: Path) -> list[Path]:
                 "dolg_pered_derevney_turnin",
                 "s2_dialog1",
                 FREE_DIALOG_FANAT,
+                TRADE_DIALOG_FANAT,
             ):
                 assert dialog_id in actor_dialogs
 
@@ -1565,12 +1639,18 @@ def verify_built_files(project: ModProject, mod_root: Path) -> list[Path]:
         FREE_DIALOG_WOLF,
         FREE_DIALOG_FANAT,
         TRADE_DIALOG,
+        TRADE_DIALOG_FANAT,
         f"{NPC_WOLF}_default_talk",
         f"{NPC_FANAT}_default_talk",
     )
     for dialog_id in free_ids:
         assert dialog_id in dialog_by_id, f"Свободный диалог {dialog_id} не сгенерирован"
-    for dialog_id in (FREE_DIALOG_WOLF, FREE_DIALOG_FANAT, TRADE_DIALOG):
+    for dialog_id in (
+        FREE_DIALOG_WOLF,
+        FREE_DIALOG_FANAT,
+        TRADE_DIALOG,
+        TRADE_DIALOG_FANAT,
+    ):
         model_dialog = project.dialogs[dialog_id]
         assert model_dialog.task_id is None
         assert not model_dialog.preconditions, (
@@ -1631,6 +1711,16 @@ def verify_built_files(project: ModProject, mod_root: Path) -> list[Path]:
         for phrase in fanat_greeting.phrases.values()
     ), "fanat_greeting должен информировать о зачистке АТП"
     assert not fanat_greeting.preconditions
+    greeting_texts = " ".join(
+        phrase.text_ru for phrase in fanat_greeting.phrases.values()
+    )
+    assert "Как дела?" in greeting_texts
+    assert "что нового?" in greeting_texts.lower()
+    fanat_trade = project.dialogs[TRADE_DIALOG_FANAT]
+    assert not fanat_trade.preconditions
+    assert 1 in fanat_trade.phrases[2].next_phrases, (
+        "Торговля Фаната должна быть многоразовой (возврат к реплике 1)"
+    )
 
     # --- 1.6. Спавн наёмников на свободном смарте и вызов spawn ---
     merc_spawn = next(
