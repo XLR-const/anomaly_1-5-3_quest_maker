@@ -404,9 +404,16 @@ class XrayLinter:
 | `XRAY-WARFARE-003` | `SmartOwner`/`HasMoney`/сырой dict в `extra_condlists` | ERROR |
 | `XRAY-WARFARE-004` | `requires_warfare=True` без `WarfareCapture` и без валидного completion-пути | WARNING |
 | `XRAY-LOC-001` | **Локализация:** пустые `text_ru`/`text_en`, `title_ru/en`, `descr_ru/en`, `msg_*`; битые placeholder'ы | WARNING/ERROR |
-| `XRAY-LOC-002` | Нарушен порядок говорящих: чётные ID — игрок, нечётные — NPC; `next_phrases` ведёт на неверную чётность | WARNING |
+| `XRAY-LOC-002` | Соседние реплики по `next_phrases` одной чётности; корень `actor_dialog` — Игрок, корень `start_dialog`/`initial_greeting` — NPC | WARNING |
 | `XRAY-LOC-003` | В тексте есть неэкранированные `&`, `<`, `>` или управляющие символы; дубли text-ID | WARNING |
 | `XRAY-DIALOG-001` | Несколько `take` на один квест; `turnin` раньше `take`; `take` без `DontHasInfo(taken_info)`; `turnin` без `HasInfo(complete_info)`/stage-гейта | WARNING/ERROR |
+| `XRAY-DLG-006` | `CustomNpc.start_dialog` пуст или `hello_dialog`/`dm_hello_dialog` | WARNING |
+| `XRAY-DLG-007` | `CustomNpc.start_dialog` не найден в `project.dialogs` | ERROR |
+| `XRAY-DLG-008` | `start_dialog` кастомного NPC одновременно дублируется в `<actor_dialog>` (`npc_id` задан) | WARNING |
+| `XRAY-DLG-009` | В `start_dialog` роль take/turnin, сюжетные/лишние `Dialog.preconditions`, `Phrase.preconditions` или `GiveTask`/`CompleteTask` | WARNING |
+| `XRAY-DLG-010` | `start_dialog` не одноразовый (нет `DontHasInfo(greeted)`) или гейт не закрыт `GiveInfo(greeted)` | WARNING |
+| `XRAY-DLG-011` | Тема `actor_dialog` кастомного NPC (кроме `*_default_talk`) без корневых `preconditions` | WARNING |
+| `XRAY-REWARD-004` | `Quest.reward_*` задан у квеста с завершением через `extra_condlists` (награда не на реплике сдачи) | WARNING |
 | `XRAY-SAVE-001` | Повторное взятие после успеха/провала: `taken_info` остаётся, `complete_info` не снимается, `cleanup_infos` не покрывает временные info | WARNING |
 | `XRAY-SQUAD-001` | `npc_in_squad` больше числа шаблонов; `npc`/`npc_random` пусты; фракция не совпадает | WARNING |
 | `XRAY-CONDLIST-001` | `extra_condlists` не `QuestCondlist`; неподдерживаемое условие; неверная нумерация `condlist_N` | ERROR |
