@@ -681,12 +681,10 @@ def create_dialogs() -> list[Dialog]:
         },
     )
 
-    # Стартовый диалог Фаната: без preconditions, доступен всегда.
-    # Прямой переход next_phrases на ID другого Dialog в API v3 невозможен
-    # (next_phrases — целые ID реплик внутри текущего диалога), поэтому
-    # условная ветка 2 выполняет эквивалент входа в сюжетный диалог
-    # dolg_pered_derevney_take (GiveInfo + GiveTask), а реплика 4 — fallback
-    # для случая, когда INFO_WOLF_REPORTED ещё не выдан.
+    # Стартовый диалог Фаната: ни у диалога, ни у реплик нет preconditions.
+    # Anomaly проверяет условия всех реплик start_dialog до показа кнопки
+    # «Поговорить», поэтому HasInfo на реплике 2 заблокировал бы разговор.
+    # Вариант C: игрок сам выбирает ветку 2 (взять задание) или 4 (fallback).
     fanat_initial_greeting = Dialog(
         id="fanat_initial_greeting",
         npc_id=NPC_FANAT,
@@ -708,19 +706,20 @@ def create_dialogs() -> list[Dialog]:
                 next_phrases=[2, 4],
             ),
             2: Phrase(
-                id=2,  # NPC: ветка при наличии INFO_WOLF_REPORTED
+                id=2,  # NPC: ветка взятия задания, без preconditions
                 text_ru="Отчёт от Волка получен. Теперь можно взяться за дело.",
                 text_en="Wolf's report is in. Now we can get down to business.",
-                preconditions=[HasInfo(info=INFO_WOLF_REPORTED)],
+                next_phrases=[],
                 actions=[
                     GiveInfo(info=INFO_FANAT_TAKEN),
                     GiveTask(task_id=Q_DOLG),
                 ],
             ),
             4: Phrase(
-                id=4,  # NPC: fallback, если INFO_WOLF_REPORTED ещё нет
-                text_ru="Пока жду отчет. Возвращайся позже.",
-                text_en="Still waiting for the report. Come back later.",
+                id=4,  # NPC: безусловный fallback
+                text_ru="Пока жду отчет от Волка. Возвращайся, когда он будет у тебя.",
+                text_en="Still waiting for Wolf's report. Come back when you have it.",
+                next_phrases=[],
             ),
         },
     )
@@ -1490,13 +1489,13 @@ def verify_built_files(project: ModProject, mod_root: Path) -> list[Path]:
     assert initial.phrases[0].next_phrases == [1]
     assert 2 in initial.phrases[1].next_phrases
     assert 4 in initial.phrases[1].next_phrases, (
-        "У условной ветки fanat_initial_greeting нужен fallback"
+        "У fanat_initial_greeting нужна fallback-ветка"
     )
     branch = initial.phrases[2]
-    assert any(
-        isinstance(cond, HasInfo) and cond.info == INFO_WOLF_REPORTED
-        for cond in branch.preconditions
+    assert not branch.preconditions, (
+        "Реплика 2 не должна иметь preconditions (иначе кнопка «Поговорить» скрыта)"
     )
+    assert branch.next_phrases == []
     assert any(
         isinstance(action, GiveInfo) and action.info == INFO_FANAT_TAKEN
         for action in branch.actions
@@ -1507,6 +1506,10 @@ def verify_built_files(project: ModProject, mod_root: Path) -> list[Path]:
     )
     fallback = initial.phrases[4]
     assert not fallback.preconditions
+    assert fallback.text_ru == (
+        "Пока жду отчет от Волка. Возвращайся, когда он будет у тебя."
+    )
+    assert fallback.next_phrases == []
     assert "fanat_initial_greeting" in dialog_by_id
     assert f'id="{NPC_FANAT}"' in _read_cp1251(character_path)
 
