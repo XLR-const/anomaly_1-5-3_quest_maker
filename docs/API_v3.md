@@ -3248,6 +3248,118 @@ squad = CustomSquad(
 
 ---
 
+## 4.6. Story Spawn
+
+### Единый интерфейс для ванильных и кастомных отрядов
+
+Действие `SpawnSquad(mode="story")` — **единственный** способ поставить
+квестовый Story-отряд в мир, независимо от того, ванильная это секция или
+`CustomSquad`. Интерфейс моделирования в студии отображается в SDK напрямую,
+без ручных обходных полей:
+
+| Поле интерфейса студии | Поле модели SDK |
+|---|---|
+| ID | `CustomSquad.id` и `SpawnSquad.squad_alias` |
+| Фракция | `CustomSquad.faction` |
+| Шаблон | `CustomSquad.template_squad_id` |
+| Смарт (цель/марш) | `CustomSquad.target_smart` |
+| Смарт спавна | `SpawnSquad.smart_alias` |
+| Бойцы | `CustomSquad.npc_in_squad` (состав шаблона подставляется автоматически) |
+
+Для ванильного отряда в `SpawnSquad.squad_alias` передаётся его секция
+(или алиас из БД), для кастомного — `CustomSquad.id`. В обоих случаях Lua
+вызывает `SIMBOARD:create_squad(base, section)`, затем при необходимости
+`set_squad_target`/`set_target`. Для `mode="story"` не используются
+`sim_squad_warfare`, `stay_time` и `force_online`, если отряд не должен
+удерживаться на точке.
+
+### Требования к `CustomSquad` для корректного спавна
+
+Чтобы `SpawnSquad(mode="story")` гарантированно создал бойцов:
+
+1. **Непустой `faction`** и корректный `template_squad_id`, существующий в
+   таблице `squads` БД (`CAT-CUSTOM-012`), либо явные `npc`/`npc_random`
+   с существующими spawn-секциями.
+2. **Явный состав в `squad_descr_<slug>.ltx`.** Секция обязана содержать
+   строку `npc = ...` или `npc_random = ...`. Нельзя рассчитывать только на
+   наследование состава `[<id>]:<template_squad_id>` из ванильного файла:
+   при `npc`/`npc_random` пустых в модели сборщик сам разрешает
+   `template_squad_id` через `squads.npc_list` БД и записывает
+   `npc_random = ...` явно. Иначе движок создаёт отряд с нулём NPC, и он
+   остаётся невидимым.
+3. **`npc_in_squad`** задаётся как `[n]` или `[min, max]`, `min <= max`;
+   размер должен обеспечиваться составом (шаблонным или явным).
+4. **`target_smart`** — точка назначения/марша, а не точка спавна. Для
+   марша `target_smart` должен отличаться от `SpawnSquad.smart_alias`;
+   спавн-смарт обязан существовать в `SIMBOARD.smarts_by_names`.
+5. **`story_id`** обязателен для Story-отряда: через него работают
+   `story_objects.register(squad.id, story_id)`, `SetTarget` в Story-режиме,
+   `SpawnNpcItem(target_alias=...)` и `RemoveSquad`.
+6. **`death_infos`** (`on_death = %+info%`) — только для Story-отрядов,
+   инфопоршни должны быть объявлены в графе квеста.
+
+> **Порядок действий.** `ClearSmart` (если нужен) ставится **до**
+> `SpawnSquad` в том же списке действий. `SpawnNpcItem` для отряда ставится
+> **после** `SpawnSquad`; Lua повторяет попытку выдачи предмета командиру на
+> последующих тиках `_status`, пока командир не станет доступен.
+
+### Пример правильной модели `SQUAD_MERCS`
+
+Модель из `examples/test_sdk_v3.py` использует только поля интерфейса
+студии — без ручного дублирования `npc_random`:
+
+```python
+SQUAD_MERCS = CustomSquad(
+    id="story_mod_for_guide_mymercs",
+    faction="killer",
+    template_squad_id="killer_sim_squad_alpha",
+    npc_in_squad=[2, 2],
+    target_smart="esc_smart_terrain_7_11",
+    story_id="story_mod_for_guide_mymercs",
+    death_infos=["atp_mercs_dead"],
+    relationship="enemy",
+)
+
+SpawnSquad(
+    squad_alias=SQUAD_MERCS,
+    smart_alias="esc_smart_terrain_8_9",
+    mode="story",
+)
+```
+
+Сгенерированная секция `squad_descr_<slug>.ltx`:
+
+```ltx
+[story_mod_for_guide_mymercs]:killer_sim_squad_alpha
+faction = killer
+relationship = enemy
+npc_random = sim_default_killer_3, sim_default_killer_4
+npc_in_squad = 2, 2
+target_smart = esc_smart_terrain_7_11
+story_id = story_mod_for_guide_mymercs
+on_death = %+atp_mercs_dead%
+```
+
+Строка `npc_random = sim_default_killer_3, sim_default_killer_4` — это
+результат разрешения шаблона `killer_sim_squad_alpha` из БД. В
+`spawn_sections_<slug>.ltx` секции отряда быть не должно: там описываются
+только NPC-классы (`CustomNpc`), а отряд живёт в `squad_descr_<slug>.ltx`.
+
+### Регрессионная проверка генератора спавна
+
+> ⚠️ **Предупреждение.** Любое изменение генератора спавна
+> (`aqm/compiler/builder.py`, `aqm/compiler/ltx_gen.py`,
+> `aqm/compiler/lua_gen.py`) ОБЯЗАТЕЛЬНО проверяется пересборкой эталона и
+> сравнением SHA-256. Эталонные проекты без шаблонных отрядов и с явным
+> составом должны оставаться байт-в-байт идентичными: для
+> `examples/build_golden_test.py` — `squad_descr_golden_shield_test.ltx`,
+> `squad_descr.ltx`, `golden_shield_test_quests.script`; для
+> `tests/golden_hashes_baseline.json` — все замороженные файлы, кроме
+> разрешённого скрипта. Если SHA-256 изменился — фикс сломал ваниль, его
+> нужно откатить.
+
+---
+
 ## Приложение. Минимальная шпаргалка по импортам
 
 ```python

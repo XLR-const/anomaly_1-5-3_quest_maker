@@ -482,6 +482,7 @@ class ModBuilder:
             lua = LuaGenerator(db_client=self.db_client)
 
             tasks_content = ltx.generate_tasks_ltx(quests)
+            squads = self._resolve_template_squad_rosters(squads)
             squads_content = ltx.generate_squads_ltx(squads)
             squads_content = self._apply_squad_template_inheritance(
                 squads_content, squads
@@ -1239,6 +1240,64 @@ class ModBuilder:
                 count=1,
             )
         return updated
+
+    def _resolve_template_squad_rosters(
+        self,
+        squads: dict[str, "CustomSquad"],
+    ) -> dict[str, "CustomSquad"]:
+        """Подставляет состав шаблонного отряда в ``npc_random``.
+
+        Полагаться только на наследование ``npc_random`` из базовой секции
+        в другом LTX-файле нельзя: в игре отряд создаётся без бойцов и
+        остаётся невидимым. Для ``CustomSquad`` с заданным
+        ``template_squad_id`` и пустыми ``npc``/``npc_random`` состав
+        берётся из таблицы ``squads`` БД и записывается явно. Явно
+        заданный состав не изменяется.
+
+        Args:
+            squads (dict[str, CustomSquad]): Отряды проекта.
+
+        Returns:
+            dict[str, CustomSquad]: Карта отрядов с заполненным составом.
+        """
+        if not squads:
+            return squads
+        db_client = getattr(self, "db_client", None)
+        finder = getattr(db_client, "find_squad_by_section", None)
+        if finder is None:
+            return squads
+        resolved: dict[str, "CustomSquad"] = {}
+        for key, squad in squads.items():
+            template_id = str(
+                getattr(squad, "template_squad_id", None) or ""
+            ).strip()
+            has_roster = bool(
+                getattr(squad, "npc", None)
+                or getattr(squad, "npc_random", None)
+            )
+            if not template_id or has_roster:
+                resolved[key] = squad
+                continue
+            row = finder(template_id)
+            members = list((row or {}).get("npc_members") or [])
+            if not members:
+                raw = str((row or {}).get("npc_list") or "")
+                members = [
+                    part.strip() for part in raw.split(",") if part.strip()
+                ]
+            if not members:
+                logger.warning(
+                    "Не удалось определить состав шаблона отряда '%s' для "
+                    "'%s': секция будет зависеть только от наследования.",
+                    template_id,
+                    getattr(squad, "id", key),
+                )
+                resolved[key] = squad
+                continue
+            resolved[key] = squad.model_copy(
+                update={"npc_random": members}
+            )
+        return resolved
 
     def _resolve_npc_templates(
         self, npcs: dict[str, "CustomNpc"]
