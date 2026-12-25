@@ -335,6 +335,8 @@ print(f"Готовый мод: {builder.output_dir}")
       `[A-Za-z_][A-Za-z0-9_]*`, без пробелов и зарезервированных слов Lua.
 - [ ] `validate_project(project, db)` не возвращает `ERROR`
       (см. §3.6), либо `build_project(..., validate=True)` проходит.
+- [ ] Валидация артефактов пройдена: `GeneratedArtifactValidator`
+      не вернул `ERROR` (`ARTIFACT-CUSTOM-*`/`ARTIFACT-VANILLA-*`).
 - [ ] При модульной сборке `ModProject.merge(...)` не бросает `ValueError`,
       а `MergeValidator` не находит `MERGE-ID-001` (см. §2.13).
 
@@ -3006,234 +3008,188 @@ output/dead_city_dushmans_debt/gamedata/
 
 `ModProject.npcs` объявляет уникального NPC мода. Сборщик создаёт
 `spawn_sections_<slug>.ltx`, `npc_profile_<slug>.xml` и
-`character_desc_<slug>.xml`, а диалоги с `npc_id=<CustomNpc.id>` привязывает
-к профилю мода (ванильный `character_desc_<level>.xml` не патчится).
+`character_desc_<slug>.xml`. Диалоги с `npc_id=<CustomNpc.id>` привязываются
+к профилю мода; ванильный `character_desc_<level>.xml` для `CustomNpc`
+НЕ патчится.
 
 ```python
 from aqm.core.models import CustomNpc
 
 envoy = CustomNpc(
-    id="mymod_envoy",                 # секция spawn и профиль по умолчанию
+    id="mymod_envoy",
     faction="stalker",
-    template_npc_id="esc_2_12_stalker_wolf",  # донор visual/icon/bio/rank/...
-    immortal=True,                    # секция <slug>_immunities_immortal
-    story_id="mymod_envoy",           # обязателен для квестодателя
+    template_npc_id="esc_2_12_stalker_wolf",
+    story_id="mymod_envoy",
     spawn_smart="esc_smart_terrain_2_12",
     name_ru="Связной",
     name_en="Envoy",
+    start_dialog="mymod_envoy_initial_greeting",
 )
 ```
 
-* `template_npc_id` — ID из таблицы `npcs` вшитой БД. Все доступные поля
+* `template_npc_id` — ID из таблицы `npcs` вшитой БД. Доступные теги
   (`visual`, `icon`, `bio`, `community`/`faction`, `rank`, `reputation`,
-  `money`, `supplies`) читаются напрямую из SQLite. XML
+  `money`, `supplies`) читаются из SQLite; XML
   `<vanilla_root>/configs/gameplay/<source_file>` — необязательный источник
-  более полных данных: при отсутствии `_unpacked`/файла сборка не падает, а
-  использует БД и безопасный резервный `visual`. Ошибка `CAT-CUSTOM-011`
-  возникает только если `template_npc_id` нет ни в БД, ни в XML.
+  более полных данных. Ошибка `CAT-CUSTOM-011` возникает, если
+  `template_npc_id` нет ни в БД, ни в XML.
 * Из шаблона переносятся только общие `<actor_dialog>` (`actor_break_dialog`,
   `dm_*`, `hello_dialog`, `meet_*`; `dm_ordered_task_*` исключаются).
-  Сюжетные и тренинговые диалоги шаблона (`fanat_training_*`, `*_take`,
-  `*_turnin`, `fanatic_st` и т. п.) **не копируются**. Шаблонный
-  `<start_dialog>` наследуется только если его ID подходит под тот же общий
-  список; иначе он отбрасывается. Технический приоритет:
-  `CustomNpc.start_dialog` → `template.start_dialog` →
-  `DEFAULT_START_DIALOG = "hello_dialog"`, но для `CustomNpc` всегда задавайте
-  `start_dialog` явно (см. ниже).
-  Из шаблона также наследуются `<snd_config>` и `<crouch_type>` (если модель
-  не переопределяет их своими значениями). В `<specific_character>`
-  попадают (без дублей) в порядке: `dm_init_stalker_trade`,
-  `dm_universal_dialog`, `actor_break_dialog`, `<npc.id>_default_talk`, общие
-  диалоги шаблона, `CustomNpc.actor_dialogs` и все `project.dialogs` с
-  `Dialog.npc_id == CustomNpc.id/character_profile`.
-* **`default_talk`.** Для каждого `CustomNpc` сборщик гарантирует наличие
-  персонального диалога-затычки `<npc.id>_default_talk`
-  (`npc_gen.ensure_default_talk_dialogs`). Он состоит из двух фраз
-  (0 — Игрок: «Как обстановка?», 1 — NPC: «Всё тихо. Если будет дело — дам
-  знать.»), не привязан к квесту и автоматически попадает в
-  `<actor_dialog>` профиля NPC. Пустой `npc_id` у такого диалога не вызывает
-  предупреждение привязки в `ModBuilder`.
-* **`spawn_point`.** Поле `CustomNpc.spawn_point: str | None = None`
-  сериализуется моделью (`model_dump`, JSON), но генераторы его не
-  используют: solo-отряд LTX по-прежнему строится по `spawn_smart`
-  (`target_smart`), строка `spawn_point` в `squad_descr`/`spawn_sections` и
-  `character_desc` не добавляется. Для позиционирования используйте
-  `spawn_smart`; поле сохранено для совместимости схемы.
-* **`start_dialog` для `CustomNpc`: только явный безусловный
-  `initial_greeting`.** Это обязательный контракт, а не рекомендация:
+* **`default_talk`.** Для каждого `CustomNpc` сборщик ОБЯЗАТЕЛЬНО создаёт
+  диалог `<npc.id>_default_talk` (реплики `0` Игрок → `1` NPC) и добавляет
+  его в `<actor_dialog>`.
+* **`spawn_point`.** Поле сериализуется моделью, но генераторы его не
+  используют. Позиционирование задаётся через `spawn_smart`.
+* **`immortal=True`** создаёт секцию `[<slug>_immunities_immortal]` и
+  `immunities_sect` в spawn-секции.
+* `spawn_smart` включает автоспавн Story-отряда `<npc_id>_solo_squad`.
 
-  1. Всегда задавайте `CustomNpc.start_dialog="<npc_id>_initial_greeting"`
-     явно. Не полагайтесь на `DEFAULT_START_DIALOG = "hello_dialog"` и на
-     шаблонный `start_dialog`: у кастомного профиля `hello_dialog` (динамический
-     `init_func`) не является надёжной точкой входа и в текущей сборке
-     Anomaly может не открыть разговор вообще; сюжетный `start_dialog`
-     шаблона ядро отбрасывает.
-  2. `initial_greeting` — отдельный `Dialog` в `project.dialogs`. Его корневое
-     условие — **только одноразовый гейт показа**
-     `preconditions=[DontHasInfo(info="<npc>_greeted")]`; никаких сюжетных
-     `HasInfo`/`HasItem` на корне. У всех реплик `Phrase.preconditions == []`.
-     Форма (движок начинает `start_dialog` с реплики NPC, заканчивать тоже
-     лучше репликой NPC):
-     - `0` (NPC): «Здравствуй. Что-то нужно?» → `next_phrases=[1]`;
-     - `1` (Игрок): «Привет, <имя>.» → `next_phrases=[2]`,
-       `actions=[GiveInfo(info="<npc>_greeted")]`;
-     - `2` (NPC): «Слушаю.» — конец.
-     Приветствие срабатывает один раз; повторно `start_dialog` скрыт
-     `DontHasInfo`, и разговор открывается через темы `actor_dialog`.
-     Никаких `GiveTask`/`CompleteTask` и сюжетных ветвлений в приветствии нет.
-     Для доступности разговора в каждой фазе достаточно автоматического
-     `<npc.id>_default_talk` (он всегда безусловен); если фаза сюжетно
-     значимая, добавьте осмысленную тему-ожидание (например, `fanat_waiting`
-     с `DontHasInfo(report_info)`). **Не создавайте бессмысленные темы-заглушки
-     без действий/инфы** вроде «Я схожу к Фанату» — они засоряют пул.
-  3. `initial_greeting` **не должен попадать в `<actor_dialog>`**: иначе он
-     появится повторной темой в общем списке. Генератор добавляет в
-     `<actor_dialog>` диалоги, у которых `Dialog.npc_id` совпадает с
-     `CustomNpc.id`, поэтому у `initial_greeting` `Dialog.npc_id` оставляют
-     пустым (`None`). Чтобы `ModBuilder` не писал warning о непривязанном
-     диалоге, включите ID `initial_greeting` в `Quest.dialog_ids` связанного
-     квеста (и/или задайте `task_id`); сам `start_dialog` берётся движком по
-     имени из `CustomNpc.start_dialog` и в `<actor_dialog>` не нуждается.
-     `npc_location` при этом задавать можно и нужно для единообразия.
-  4. **Все остальные темы `actor_dialog` должны иметь корневые условия
-     (`HasInfo`/`DontHasInfo`)**, чтобы появляться только в свою фазу:
-     `take` — `HasInfo(prev_report)`/`DontHasInfo(taken_info)` плюс
-     автоматический `_can_take`; `turnin` — `HasInfo(taken_info)` и т. д.
-     Иначе Anomaly показывает все безусловные темы одновременно: получается
-     «перемешанный» общий пул, где можно преждевременно взять следующий квест.
-     Свободные greeting/trade-диалоги тоже гейтируйте по завершению сюжета
-     (`preconditions=[HasInfo(info="<quest>_done")]`), а не оставляйте
-     безусловными рядом с сюжетными темами.
-  5. `hello_dialog` для `CustomNpc` не используйте. Технический fallback ядра
-     на `DEFAULT_START_DIALOG` сохранён для совместимости, но публичный
-     контракт v3 требует явного `initial_greeting`.
-  6. `Phrase.next_phrases` принимает только целые ID реплик **внутри того же
-     `Dialog`** (проверяется `GRAPH-EDGE-001`); переходов на другой диалог по
-     строковому ID нет. После окончания `start_dialog` движок сам показывает
-     доступные темы `actor_dialog`; именно их корневые условия управляют тем,
-     какой квест/тему игрок увидит сейчас.
+### CustomNpc Start Dialog Contract
 
-  Пример из `examples/test_sdk_v3.py`:
-  - `NPC_WOLF.start_dialog = "wolf_initial_greeting"` и
-    `NPC_FANAT.start_dialog = "fanat_initial_greeting"`; оба диалога состоят
-    из трёх безусловных реплик `0 (NPC) → 1 (Игрок, GiveInfo(<npc>_greeted))
-    → 2 (NPC)`, имеют корневой `DontHasInfo(<npc>_greeted)` и `npc_id=None`,
-    то есть показываются один раз.
-  - У Волка тема `starter_quest_take` видна до взятия квеста
-    (`DontHasInfo(INFO_WOLF_TAKEN/DONE)` + `_can_take`), `starter_quest_turnin`
-    — после взятия; в bridge-фазе остаётся автоматический `default_talk`;
-    `wolf_greeting`/`wolf_ammo_deal` скрыты до `HasInfo(INFO_WOLF_DONE)`.
-    Отдельная бессмысленная тема «иду к Фанату» не создаётся.
-  - У Фаната `fanat_waiting` видна до отчёта Волка
-    (`DontHasInfo(INFO_WOLF_REPORTED)`), `dolg_pered_derevney_take` — только
-    при `HasInfo(INFO_WOLF_REPORTED)` и `DontHasInfo(INFO_FANAT_TAKEN/DONE)`;
-    до отчёта Волка второго квеста в пуле нет. `fanat_greeting`/`fanat_trade`
-    скрыты до `HasInfo(INFO_FANAT_DONE)`.
-  > **Свободные диалоги (greeting/trade) пока добавляются вручную.** В SDK
-  > ещё не реализован авто-пул свободных диалогов для `CustomNpc`. Создавайте
-  > их как отдельные `Dialog` с `npc_id=<npc.id>`, `npc_location`,
-  > `task_id=None` и корневым info-гейтом нужной фазы (например
-  > `HasInfo("<quest>_done")`), чтобы они автоматически попадали в
-  > `<actor_dialog>`, но не смешивались с активными сюжетными темами.
-* `immortal=True` генерирует `[<slug>_immunities_immortal]` (все 9 полей +
-  `wound_2_immunity` = `0.0`) и `immunities_sect` в spawn-секции.
-* `money_infinitive=True` выставляет `infinitive="1"` у `<money>`; для
-  торговца/квестодателя это даёт бесконечные деньги.
-* `spawn_smart` включает автоспавн: для NPC создаётся Story-отряд
-  `[<npc_id>_solo_squad]` (`faction`, `npc`, `npc_in_squad = 1, 1`,
-  `target_smart`, `story_id = <npc_id>_solo_squad`, `relationship = friend`).
-  Lua-генератор вызывает его в `actor_on_first_update` и помечает факт
-  спавна инфопоршнем `<mod_slug>_npc_<npc_id>_spawned`; повторный спавн после
-  загрузки сейва не выполняется. `ClearSmart` всегда сохраняет этот отряд.
-  После спавна `story_id` регистрируется **на самом NPC** (первый член
-  отряда), поэтому `target_alias="<npc.story_id>"` ставит маркер КПК ровно на
-  персонажа, а не на центр смарта.
-* Валидация: `CAT-CUSTOM-001..012` (ID/префикс, фракция, story_id,
-  `template_npc_id`, `spawn_smart`, бессмертие и т. д.).
+Для каждого `CustomNpc` действует жёсткий контракт:
+
+* **`start_dialog` ОБЯЗАТЕЛЕН для каждого `CustomNpc`.**
+* **`start_dialog` НЕ ДОЛЖЕН иметь preconditions** (кроме единственного
+  допустимого корневого одноразового гейта
+  `DontHasInfo(info="<npc>_greeted")`; любые сюжетные `HasInfo`/`HasItem`/
+  `HasMoney`, посторонние условия и `Phrase.preconditions` ЗАПРЕЩЕНЫ).
+* **`start_dialog` НЕ ДОЛЖЕН быть `role='take'`/`'turnin'`** (включая
+  `take_*`, `turn_in`).
+* `start_dialog = "hello_dialog"` и `start_dialog = "dm_hello_dialog"`
+  **ЗАПРЕЩЕНЫ** для `CustomNpc`.
+* Шаблонный сюжетный `start_dialog` НЕ наследуется: `CustomNpc.start_dialog`
+  задаётся явно и указывает на собственный `<npc_id>_initial_greeting`.
+* `initial_greeting` ОБЯЗАТЕЛЬНО имеет `Dialog.npc_id=None`,
+  `role="branch"`, реплики `0 (NPC) → 1 (Игрок) → 2 (NPC)`, `GiveInfo` на
+  реплике `1`, пустые `Phrase.preconditions` и НЕ содержит
+  `GiveTask`/`CompleteTask`. ID приветствия ОБЯЗАТЕЛЬНО включён в
+  `Quest.dialog_ids` связанного квеста.
+* Взятие и сдача квеста ЗАПРЕЩЕНЫ в `start_dialog`: используются отдельные
+  темы `role="take"`/`"turnin"` с корневыми info-гейтами.
+
+Корректный эталон из `examples/test_sdk_v3.py`:
+
+```python
+NPC_FANAT = CustomNpc(
+    id="story_mod_for_guide_custom_fanat_liaison",
+    faction="stalker",
+    template_npc_id="esc_2_12_stalker_fanat",
+    spawn_smart="esc_smart_terrain_2_12",
+    spawn_point="fanat_liaison_spawn_point",
+    story_id="story_mod_for_guide_custom_fanat_liaison",
+    immortal=True,
+    name_ru="Связной Фанат",
+    name_en="Fanat Liaison",
+    start_dialog="fanat_initial_greeting",  # ОБЯЗАТЕЛЕН для CustomNpc
+)
+
+fanat_initial_greeting = Dialog(
+    id="fanat_initial_greeting",
+    npc_location="escape",
+    task_id="dolg_pered_derevney",
+    role="branch",
+    preconditions=[DontHasInfo(info="fanat_liaison_greeted")],
+    phrases={
+        0: Phrase(id=0, text_ru="Здравствуй. Что-то нужно?", next_phrases=[1]),
+        1: Phrase(
+            id=1,
+            text_ru="Привет, Фанат.",
+            next_phrases=[2],
+            actions=[GiveInfo(info="fanat_liaison_greeted")],
+        ),
+        2: Phrase(id=2, text_ru="Слушаю."),
+    },
+)
+```
+
+После генерации `GeneratedArtifactValidator` читает
+`character_desc_*.xml` из `output/<slug>/gamedata` и проверяет контракт по
+сгенерированным артефактам. Ошибки НЕ блокируются до записи: брак
+сохраняется в `output/<slug>/failed_gamedata_<timestamp>`.
+
+| Код | Severity | Условие | Пример из `examples/test_sdk_v3.py` / исправление |
+|---|---|---|---|
+| `ARTIFACT-CUSTOM-001` | `ERROR` | `<start_dialog>` в XML не равен `CustomNpc.start_dialog` модели. | В XML `start_dialog="other_dialog"`, в модели `start_dialog="fanat_initial_greeting"`. Исправление: синхронизировать `start_dialog="fanat_initial_greeting"` и модель `NPC_FANAT` из `test_sdk_v3.py`. |
+| `ARTIFACT-CUSTOM-002` | `ERROR` | `<start_dialog>` отсутствует или равен `hello_dialog`/`dm_hello_dialog`. | `NPC_FANAT = CustomNpc(id="...", template_npc_id="esc_2_12_stalker_fanat")` без `start_dialog` даёт `hello_dialog` — ЗАПРЕЩЕНО. Исправление: `start_dialog="fanat_initial_greeting"` как в `NPC_FANAT` из `test_sdk_v3.py`. |
+| `ARTIFACT-CUSTOM-003` | `ERROR` | `start_dialog` имеет запрещённые `preconditions`/`Phrase.preconditions` либо `role="take"`/`"turnin"`. | `Dialog(id="fanat_initial_greeting", role="take", preconditions=[HasInfo(info="...")])` ЗАПРЕЩЁН. Исправление: `role="branch"`, единственный допустимый корневой гейт `DontHasInfo(info="fanat_liaison_greeted")` и `GiveInfo` на реплике `1` — как `fanat_initial_greeting` в `test_sdk_v3.py`. |
+
+Для каждого замечания `ARTIFACT-CUSTOM-*` обязательны поля:
+`file_path` (Python-файл модели, например `examples/test_sdk_v3.py`),
+`line_number` (строка определения модели), `doc_reference =
+"docs/API_v3.md §4.5 CustomNpc Dialog Contract"` и `fix_example` с рабочим
+кодом из `examples/test_sdk_v3.py`.
+
+### Vanilla NPC Inheritance
+
+* **Сюжетные диалоги шаблона НЕ наследуются.** Сгенерированный профиль
+  `CustomNpc` получает только общие `<actor_dialog>` (`actor_break_dialog`,
+  `dm_*`, `hello_dialog`, `meet_*`) и `<npc.id>_default_talk`.
+* **Доступность обеспечивается ванильными unconditional dialogами.** Для
+  каждой фазы сюжета создаётся собственная тема `actor_dialog` с корневым
+  info-гейтом; `default_talk` остаётся безусловной точкой входа.
+* Для ванильного NPC (не `CustomNpc`) сборщик НЕ имеет права переопределять
+  `<start_dialog>`: патчится только `<actor_dialog>` в копии
+  `character_desc_<level>.xml`. Эталон —
+  `examples/build_golden_test.py` (`esc_3_16_military_trader`,
+  строка 66) и `examples/build_story_relay.py`
+  (`zat_a2_stalker_barmen`).
+* Строка `fix_example` для `ARTIFACT-VANILLA-*`:
+  `examples/build_golden_test.py (строка 66)`.
+
+| Код | Severity | Условие | Эталонные поля |
+|---|---|---|---|
+| `ARTIFACT-VANILLA-001` | `ERROR` | У ванильного NPC потерян исходный `<start_dialog>` (в эталоне был, в сгенерированном профиле отсутствует). | `doc_reference="docs/API_v3.md §4.5 Vanilla NPC Inheritance"`, `fix_example="examples/build_golden_test.py (строка 66)"`. |
+| `ARTIFACT-VANILLA-002` | `ERROR` | `<start_dialog>` ванильного NPC изменён или добавлен модом (отличается от ванильного профиля). | `doc_reference="docs/API_v3.md §4.5 Vanilla NPC Inheritance"`, `fix_example="examples/build_golden_test.py (строка 66)"`. |
 
 ### Каноническая памятка: диалоги `CustomNpc` без разночтений
 
-Порядок составления диалогов для каждого кастомного NPC:
-
 1. **Один `start_dialog` на NPC** — собственный `Dialog` с
    `id="<npc_id>_initial_greeting"`, назначенный в
-   `CustomNpc.start_dialog`. Не `hello_dialog`, не take/turnin и не
-   шаблонный сюжетный `start_dialog`.
-2. **Скелет `initial_greeting`** (одноразовый, без сюжетной логики):
-   - `preconditions=[DontHasInfo(info="<npc_id>_greeted")]`;
-   - `npc_id=None` (иначе SDK добавит его в `<actor_dialog>` как дубль),
-     ID включён в `Quest.dialog_ids` связанного квеста;
-   - реплика `0` — NPC: приветствие → `next_phrases=[1]`;
-   - реплика `1` — Игрок: ответ → `next_phrases=[2]`,
-     `actions=[GiveInfo(info="<npc_id>_greeted")]`;
-   - реплика `2` — NPC: короткая завершающая реплика;
-   - у всех реплик `Phrase.preconditions == []`, нет `GiveTask`/`CompleteTask`.
-3. **Говорящие в дереве:** `start_dialog` начинает NPC (`0 NPC → 1 Игрок →
-   2 NPC`); тема `actor_dialog` начинает Игрок (`0 Игрок → 1 NPC → ...`).
-   Соседние реплики по `next_phrases` должны иметь разную чётность
-   (`XRAY-LOC-002`), но смысл реплики определяется позицией в дереве, а не
-   одним лишь чётным/нечётным ID.
-4. **Темы `actor_dialog`:** каждый `Dialog` с `npc_id=<CustomNpc.id>`
-   автоматически попадает в `<actor_dialog>`. Корневые `HasInfo`/`DontHasInfo`
-   обязательны для каждой сюжетной/фазовой темы: в один момент активна ровно
-   одна осмысленная тема этапа (`take` → `turnin` → следующая `take` и т. д.);
-   свободные greeting/trade — только после `HasInfo("<quest>_done")`.
-   `default_talk` безусловен всегда — отдельные пустые темы «для галочки»
-   (например, «Я схожу к Фанату» без последствий) **не добавлять**.
-5. **Взятие/сдача квеста** — только в отдельных диалогах с
+   `CustomNpc.start_dialog`. `hello_dialog`, `dm_hello_dialog`,
+   `role="take"`/`"turnin"` и шаблонный сюжетный `start_dialog` ЗАПРЕЩЕНЫ.
+2. **Скелет `initial_greeting`** ОБЯЗАТЕЛЕН: корневой
+   `preconditions=[DontHasInfo(info="<npc_id>_greeted")]`, `npc_id=None`,
+   реплики `0 (NPC) → 1 (Игрок, GiveInfo(<npc_id>_greeted)) → 2 (NPC)`,
+   `Phrase.preconditions == []`, без `GiveTask`/`CompleteTask`.
+3. **Темы `actor_dialog`:** каждый `Dialog` с `npc_id=<CustomNpc.id>`
+   ОБЯЗАТЕЛЬНО имеет корневые `HasInfo`/`DontHasInfo` своей фазы.
+   Безусловные пустые темы-заглушки ЗАПРЕЩЕНЫ; `default_talk` безусловен
+   всегда.
+4. **Взятие/сдача квеста** — только в отдельных диалогах с
    `role="take"`/`"take_*"` и `role="turnin"`/`"turn_in"` и
-   `task_id=<Quest.id>`; у них корневые info-условия, у словесных веток с
-   условиями — безусловный fallback. Переходов `next_phrases` между разными
-   `Dialog` нет: после `start_dialog` движок сам показывает доступные темы
-   `actor_dialog`.
-6. **Награды:** `Quest.reward_money`/`reward_item_*` выдаются в момент
-   завершения квеста (`complete_info`/`CompleteTask`/`extra_condlists`). Если
-   квест завершается позже нужной реплики (например, bridge-этап завершается
-   только при старте следующего квеста), награду вешают действием
-   `GiveMoney`/`GiveItem` на конкретную реплику сдачи (обычно последнюю
-   реплику NPC в turnin-диалоге), а `Quest.reward_*` не задают.
-7. **Автоматическая проверка:** эти правила ловит `XrayLinter` при
-   `validate_project`/сборке:
-   - `XRAY-DLG-006` — `start_dialog` не задан или `hello_dialog`;
-   - `XRAY-DLG-007` — `start_dialog` не найден в `project.dialogs` (ERROR);
-   - `XRAY-DLG-008` — `start_dialog` дублируется в `<actor_dialog>`;
-   - `XRAY-DLG-009` — в `start_dialog` сюжетные/лишние условия,
-     `Phrase.preconditions`, роль take/turnin или `GiveTask`/`CompleteTask`;
-   - `XRAY-DLG-010` — приветствие не одноразовое либо `DontHasInfo(greeted)`
-     не закрыт `GiveInfo(greeted)`;
-   - `XRAY-DLG-011` — тема `actor_dialog` (кроме `*_default_talk`) без
-     корневых условий;
-   - `XRAY-REWARD-004` — `Quest.reward_*` при завершении через
-     `extra_condlists`.
-   Плюс ручная проверка после сборки: `aqm validate ... --strict`
-   (0 ERROR/0 WARNING), в `character_desc_<slug>.xml` `start_dialog` не
-   повторяется в `<actor_dialog>`, у NPC в каждой фазе есть доступная тема
-   (или `default_talk`), сгенерированный `dialogs_<slug>.xml` содержит
-   ожидаемые `<has_info>`/`<dont_has_info>`/`<give_info>`.
+   `task_id=<Quest.id>`.
+5. **Награды:** `Quest.reward_*` выдаются в момент завершения квеста. Если
+   квест завершается позже нужной реплики, награда задаётся действием
+   `GiveMoney`/`GiveItem` на конкретной реплике сдачи, а `Quest.reward_*`
+   НЕ задаётся.
+6. **Автоматическая проверка:** `XrayLinter` в
+   `validate_project`/сборке проверяет `XRAY-DLG-006..011` и
+   `XRAY-REWARD-004`; после генерации `GeneratedArtifactValidator`
+   проверяет `ARTIFACT-CUSTOM-001..003` и `ARTIFACT-VANILLA-001..002`.
+   При любом `ERROR` сборка бракуется, `gamedata` переименовывается в
+   `failed_gamedata_<timestamp>` и НЕ удаляется.
 
 ### Правило привязки диалогов к кастомным NPC
 
 Для диалогов, где `Dialog.npc_id` совпадает с `CustomNpc.id`, поле
-`Dialog.npc_location` должно быть установлено в соответствии с требованиями
-рабочего эталона. Если рабочий эталон использует `npc_location="escape"` для
-кастомных NPC на локации escape — используй именно его.
+`Dialog.npc_location` ОБЯЗАТЕЛЬНО устанавливается в соответствии с рабочим
+эталоном (`escape` для кастомных NPC на локации escape).
 
 > ⚠️ **АНТИ-ПАТТЕРН (ЗАПРЕЩЕНО):**
 >
 > ```python
-> # НЕПРАВИЛЬНО: Удаление npc_location вопреки требованиям рабочего эталона
+> # НЕПРАВИЛЬНО: npc_location не задан — диалог потеряется
 > take_dialog = Dialog(
 >     id="...",
->     npc_id="mymod_custom_npc",  # CustomNpc.id
->     # npc_location=None          # ❌ ОШИБКА! Диалог потеряется
->     ...
+>     npc_id="mymod_custom_npc",
+>     # npc_location=None          # ❌ ОШИБКА!
 > )
-> # Правильно: npc_location соответствует рабочему эталону
+>
+> # ПРАВИЛЬНО: npc_location соответствует рабочему эталону
 > take_dialog = Dialog(
 >     id="...",
->     npc_id="mymod_custom_npc",  # CustomNpc.id
->     npc_location="escape",      # ✅ Верно, как в рабочем эталоне
->     ...
+>     npc_id="mymod_custom_npc",
+>     npc_location="escape",      # ✅ ОБЯЗАТЕЛЬНО
 > )
 > ```
 
@@ -3252,83 +3208,43 @@ squad = CustomSquad(
 ```
 
 Секция генерируется как `[<id>]:<template_squad_id>`, поэтому состав
-`npc`/`npc_random` может быть пустым: он наследуется от ванильного отряда.
-`template_squad_id` обязан существовать в таблице `squads` БД
+`npc`/`npc_random` может быть пустым и наследуется от ванильного отряда.
+`template_squad_id` ОБЯЗАН существовать в таблице `squads` БД
 (`CAT-CUSTOM-012`). Ссылки `npc`/`npc_random` на `CustomNpc.id` допустимы
 (`CAT-CUSTOM-004`).
 
 **Командир отряда:** первый элемент списка `CustomSquad.npc` всегда является
-лидером (командиром) отряда. Именно к нему привязываются диалоги с отрядом,
-выдача предметов в рюкзак через `SpawnNpcItem` и маркер `target_squad_id`.
-Поэтому именной `CustomNpc`-командир должен стоять первым:
+лидером (командиром) отряда. К нему привязываются диалоги, выдача предметов
+через `SpawnNpcItem` и маркер `target_squad_id`. Именной
+`CustomNpc`-командир ОБЯЗАН стоять первым.
 
-```python
-squad = CustomSquad(
-    id="mymod_freedom_squad",
-    faction="freedom",
-    npc=["mymod_freedom_leader", "sim_default_freedom_1"],
-    npc_in_squad=[2, 2],
-    target_smart="esc_smart_terrain_7_11",
-    relationship="neutral",
-    story_id="mymod_freedom_squad",
-)
-```
+### Неквестовые диалоги и пункты взаимодействия (скупка/обмен/лор)
 
-**Неквестовые диалоги и пункты взаимодействия (скупка/обмен/лор):**
-`Dialog` может работать без квеста: `task_id=None`. Такой диалог привязывается
-к `CustomNpc` через `npc_id` и может проверять предмет, забирать его и выдавать
-деньги/информацию.
+`Dialog` может работать без квеста: `task_id=None`. Такой диалог
+привязывается к `CustomNpc` через `npc_id` + `npc_location` и может
+проверять предмет, забирать его и выдавать деньги/информацию.
 
-```python
-from aqm.core.models import (
-    Dialog, DontHasInfo, GiveInfo, GiveMoney, HasItem, Phrase, RemoveItem,
-)
+Для **многоразовой** торговли (пример — `wolf_ammo_deal` в
+`examples/test_sdk_v3.py`) `Dialog.preconditions` ОБЯЗАТЕЛЬНО пусты,
+цикл покупки возвращается на реплику NPC (`next_phrases=[1]`), а рядом с
+условной репликой покупки ОБЯЗАТЕЛЬНА безусловная fallback-реплика «нет
+денег» с ответом NPC. Скрытые счётчики ЗАПРЕЩЕНЫ.
 
-trade_dialog = Dialog(
-    id="mymod_envoy_trade",
-    dialog_id="mymod_envoy_trade",
-    npc_id="mymod_envoy",
-    npc_location="escape",
-    task_id=None,                     # не создаёт квест
-    role="branch",
-    # Одноразовый обмен: info-гейт на корне; GiveInfo читается этим DontHasInfo.
-    preconditions=[DontHasInfo(info="mymod_envoy_pda_sold")],
-    phrases={
-        0: Phrase(id=0, text_ru="Хочешь сдать лишний КПК?", next_phrases=[1]),
-        1: Phrase(id=1, text_ru="Показывай, что есть.", next_phrases=[2, 4]),
-        2: Phrase(
-            id=2,
-            text_ru="Держи КПК, мне он не нужен.",
-            preconditions=[HasItem(item_alias="itm_pda_common", count=1)],
-            actions=[
-                RemoveItem(item_alias="itm_pda_common", count=1),
-                GiveMoney(amount=3000),
-                GiveInfo(info="mymod_envoy_pda_sold"),
-            ],
-            next_phrases=[3],
-        ),
-        3: Phrase(id=3, text_ru="Принято, спасибо."),
-        # Fallback-ветка: предмета нет — NPC объясняет, что делать.
-        4: Phrase(id=4, text_ru="У меня нет КПК.", next_phrases=[5]),
-        5: Phrase(id=5, text_ru="Приходи, когда найдёшь."),
-    },
-)
-```
+Такой диалог ЗАПРЕЩЕНО добавлять в `Quest.dialog_id`/`Quest.dialog_ids` и
+задавать ему `task_id`: он не участвует в графе квеста и не получает
+`CompleteTask`/`GiveTask`. Привязка выполняется только через `npc_id` +
+`npc_location`, доступность регулируется `preconditions`/`HasItem`.
 
-Для **многоразовой** торговли (например, патроны 5.45 в
-`examples/test_sdk_v3.py`, диалог `wolf_ammo_deal`) уберите `GiveInfo`-гейт,
-оставьте `Dialog.preconditions` пустыми, а реплику покупки с
-`HasMoney`/`TakeMoney`/`GiveItem` замкните обратно на реплику NPC
-(`next_phrases=[1]`); рядом с условной репликой покупки обязательна
-безусловная fallback-реплика «нет денег» с ответом NPC. Скрытые счётчики не
-нужны.
+### Чек-лист валидации артефактов
 
-Такой диалог **не добавляйте** в `Quest.dialog_id` / `Quest.dialog_ids` и не
-задавайте ему `task_id`: он не участвует в графе квеста, не получает
-`CompleteTask`/`GiveTask` и не должен учитываться в `aqm merge` как глава.
-Привязка выполняется только через `npc_id` + `npc_location` (для `CustomNpc`
-используется значение из рабочего эталона, например `"escape"`), а
-доступность регулируется `preconditions`/`HasItem`.
+- [ ] `CustomNpc.start_dialog` задан явно, не `hello_dialog`/`dm_hello_dialog`.
+- [ ] `start_dialog` — `role="branch"` без сюжетных `preconditions` и без
+      `GiveTask`/`CompleteTask`.
+- [ ] `start_dialog` не дублируется в `<actor_dialog>`.
+- [ ] У ванильных NPC `<start_dialog>` не изменён.
+- [ ] **Валидация артефактов пройдена** (`ARTIFACT-CUSTOM-*` и
+      `ARTIFACT-VANILLA-*`: 0 `ERROR`; в `output/<slug>` нет
+      `failed_gamedata_*`).
 
 ---
 

@@ -25,6 +25,7 @@ from __future__ import annotations
 import re
 import shutil
 from dataclasses import dataclass
+from datetime import datetime
 from fnmatch import fnmatchcase
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Iterable, Sequence
@@ -50,6 +51,7 @@ from aqm.compiler.npc_gen import (
 from aqm.compiler.xml_gen import XmlGenerator
 from aqm.core.models import CustomSquad, find_phrase_reward_conflicts
 from aqm.logger import get_logger
+from aqm.validation.report import ValidationError
 from aqm.paths import (
     find_workspace_root,
     get_default_db_path,
@@ -638,6 +640,55 @@ class ModBuilder:
                 self._ensure_written(custom_desc_path)
                 custom_npc_files = 2
 
+            # Валидация сгенерированных артефактов выполняется всегда,
+            # после записи всех файлов и до пост-проверки. При ERROR
+            # каталог gamedata сохраняется как failed_gamedata_<timestamp>.
+            from aqm.validation.report import Severity, ValidationReport
+            from aqm.validation.xray_linter import GeneratedArtifactValidator
+
+            artifact_issues = GeneratedArtifactValidator(
+                self.db_client,
+                vanilla_root=self.vanilla_root,
+            ).validate(project_dir, project)
+            for issue in artifact_issues:
+                if issue.severity == Severity.ERROR:
+                    logger.error(
+                        "[%s] %s: %s (file=%s:%d, doc=%s)",
+                        issue.code,
+                        issue.target_id,
+                        issue.message,
+                        issue.file_path,
+                        issue.line_number,
+                        issue.doc_reference,
+                    )
+                elif issue.severity == Severity.WARNING:
+                    logger.warning(
+                        "[%s] %s: %s",
+                        issue.code,
+                        issue.target_id,
+                        issue.message,
+                    )
+            artifact_errors = [
+                issue
+                for issue in artifact_issues
+                if issue.severity == Severity.ERROR
+            ]
+            if artifact_errors:
+                failed_dir = self._archive_failed_gamedata(project_dir)
+                report = ValidationReport()
+                report.extend(artifact_issues)
+                logger.error(
+                    "Сгенерированные артефакты перемещены в '%s'.",
+                    failed_dir,
+                )
+                raise ValidationError(
+                    "Валидация сгенерированных артефактов не пройдена:\n"
+                    + report.to_text(),
+                    issues=artifact_errors,
+                    report=report,
+                )
+            self._cleanup_failed_gamedata(project_dir)
+
             if validate and (
                 (project_dir / "gamedata" / "configs" / "text" / "rus"
                  / f"st_{slug}.xml").is_file()
@@ -667,6 +718,13 @@ class ModBuilder:
         except (OSError, UnicodeError) as exc:
             logger.exception(
                 "Критическая ошибка ввода-вывода при сборке '%s': %s",
+                project_name,
+                exc,
+            )
+            return False
+        except ValidationError as exc:
+            logger.exception(
+                "Ошибка валидации сгенерированных артефактов для '%s': %s",
                 project_name,
                 exc,
             )
@@ -1688,8 +1746,50 @@ class ModBuilder:
             raise OSError(f"Файл '{path}' не создан.")
         logger.info("Файл записан: '%s'.", path)
 
+    @staticmethod
+    def _archive_failed_gamedata(project_dir: Path) -> Path:
+        """Переименовывает ``gamedata`` в ``failed_gamedata_<timestamp>``.
+
+        Брак никогда не удаляется: каталог сохраняется рядом с будущей
+        сборкой для анализа. Если имя с текущей меткой уже занято, к нему
+        добавляется числовой суффикс.
+
+        Args:
+            project_dir (Path): Каталог ``output/<slug>``.
+
+        Returns:
+            Path: Путь к сохранённому каталогу брака.
+        """
+        token = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+        failed_dir = project_dir / f"failed_gamedata_{token}"
+        suffix = 1
+        while failed_dir.exists():
+            failed_dir = project_dir / f"failed_gamedata_{token}_{suffix}"
+            suffix += 1
+        source = project_dir / "gamedata"
+        if source.exists():
+            source.rename(failed_dir)
+        else:
+            failed_dir.mkdir(parents=True, exist_ok=True)
+        return failed_dir
+
+    @staticmethod
+    def _cleanup_failed_gamedata(project_dir: Path) -> None:
+        """Удаляет старые каталоги ``failed_gamedata_*`` после успешной сборки.
+
+        Args:
+            project_dir (Path): Каталог ``output/<slug>``.
+        """
+        for path in sorted(project_dir.glob("failed_gamedata_*")):
+            if path.is_dir():
+                shutil.rmtree(path)
+                logger.info("Старый каталог брака удалён: '%s'.", path)
+
     def _prepare_project_directory(self, project_dir: Path) -> None:
         """Очищает старый каталог проекта и создаёт структуру ``gamedata``.
+
+        Каталоги ``failed_gamedata_*`` сохраняются до успешной сборки:
+        именно они хранят брак предыдущих запусков.
 
         Args:
             project_dir (Path): Каталог ``output/<slug>``.
@@ -1713,8 +1813,17 @@ class ModBuilder:
         if target.exists():
             if not target.is_dir():
                 raise OSError(f"'{target}' существует и не каталог.")
-            shutil.rmtree(target)
-            logger.info("Старый каталог удалён: '%s'.", target)
+            for child in sorted(target.iterdir()):
+                if (
+                    child.is_dir()
+                    and child.name.startswith("failed_gamedata_")
+                ):
+                    continue
+                if child.is_dir():
+                    shutil.rmtree(child)
+                else:
+                    child.unlink()
+            logger.info("Старое содержимое каталога очищено: '%s'.", target)
         for rel in _PROJECT_DIRECTORIES:
             (project_dir / rel).mkdir(parents=True, exist_ok=True)
         logger.info(

@@ -35,6 +35,8 @@ from aqm.core.models import (  # noqa: E402
     CustomNpc,
     CustomSquad,
     Dialog,
+    DontHasInfo,
+    GiveInfo,
     ModProject,
     Phrase,
 )
@@ -183,6 +185,7 @@ class TestCustomEntitiesBuild(unittest.TestCase):
             supplies=["wpn_pm"],
             story_id="test_mod_explicit_story",
             actor_dialogs=["test_mod_dialog_explicit"],
+            start_dialog="test_mod_explicit_greeting",
         )
         templated = CustomNpc(
             id="test_mod_templated",
@@ -191,6 +194,7 @@ class TestCustomEntitiesBuild(unittest.TestCase):
             name_ru="Шаблонный",
             name_en="Templated",
             story_id="test_mod_templated_story",
+            start_dialog="test_mod_templated_greeting",
         )
         dialog = Dialog(
             id="test_mod_dialog_explicit",
@@ -203,6 +207,42 @@ class TestCustomEntitiesBuild(unittest.TestCase):
                     text_ru="Привет.",
                     text_en="Hello.",
                 )
+            },
+        )
+        explicit_greeting = Dialog(
+            id="test_mod_explicit_greeting",
+            npc_location="escape",
+            role="branch",
+            preconditions=[DontHasInfo(info="test_mod_explicit_greeted")],
+            phrases={
+                0: Phrase(id=0, text_ru="Здравствуй.", next_phrases=[1]),
+                1: Phrase(
+                    id=1,
+                    text_ru="Привет.",
+                    next_phrases=[2],
+                    actions=[
+                        GiveInfo(info="test_mod_explicit_greeted")
+                    ],
+                ),
+                2: Phrase(id=2, text_ru="Слушаю."),
+            },
+        )
+        templated_greeting = Dialog(
+            id="test_mod_templated_greeting",
+            npc_location="escape",
+            role="branch",
+            preconditions=[DontHasInfo(info="test_mod_templated_greeted")],
+            phrases={
+                0: Phrase(id=0, text_ru="Здравствуй.", next_phrases=[1]),
+                1: Phrase(
+                    id=1,
+                    text_ru="Привет.",
+                    next_phrases=[2],
+                    actions=[
+                        GiveInfo(info="test_mod_templated_greeted")
+                    ],
+                ),
+                2: Phrase(id=2, text_ru="Слушаю."),
             },
         )
         squad = CustomSquad(
@@ -219,7 +259,11 @@ class TestCustomEntitiesBuild(unittest.TestCase):
                 explicit.id: explicit,
                 templated.id: templated,
             },
-            dialogs={dialog.dialog_id: dialog},
+            dialogs={
+                dialog.dialog_id: dialog,
+                explicit_greeting.id: explicit_greeting,
+                templated_greeting.id: templated_greeting,
+            },
             squads={squad.id: squad},
         )
 

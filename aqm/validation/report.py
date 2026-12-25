@@ -46,6 +46,31 @@ class ValidationIssue:
     hint: str = ""
     owner: str = ""
     details: dict[str, Any] = field(default_factory=dict)
+    file_path: str = ""
+    line_number: int = 0
+    doc_reference: str = ""
+    fix_example: str = ""
+
+
+class ValidationError(RuntimeError):
+    """Исключение валидации сгенерированных артефактов.
+
+    Attributes:
+        issues (list[ValidationIssue]): Замечания, из-за которых сборка
+            признана невалидной.
+        report (ValidationReport | None): Отчёт, содержащий эти замечания.
+    """
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        issues: Iterable[ValidationIssue] = (),
+        report: "ValidationReport | None" = None,
+    ) -> None:
+        super().__init__(message)
+        self.issues = list(issues)
+        self.report = report
 
 
 class ValidationReportError(ValueError):
@@ -79,6 +104,10 @@ class ValidationReport:
         message: str,
         hint: str = "",
         owner: str = "",
+        file_path: str = "",
+        line_number: int = 0,
+        doc_reference: str = "",
+        fix_example: str = "",
         **details: Any,
     ) -> None:
         """Добавляет замечание, если такого ещё нет.
@@ -93,6 +122,10 @@ class ValidationReport:
             hint=hint,
             owner=owner,
             details=dict(details),
+            file_path=file_path,
+            line_number=line_number,
+            doc_reference=doc_reference,
+            fix_example=fix_example,
         )
         if self._key(issue) in {self._key(existing) for existing in self.issues}:
             return
@@ -151,6 +184,10 @@ class ValidationReport:
             "hint": issue.hint,
             "owner": issue.owner,
             "details": dict(issue.details),
+            "file_path": issue.file_path,
+            "line_number": issue.line_number,
+            "doc_reference": issue.doc_reference,
+            "fix_example": issue.fix_example,
         }
 
     def to_dict(self) -> dict[str, Any]:
@@ -192,6 +229,17 @@ class ValidationReport:
             )
             if issue.hint:
                 lines.append(f"  hint: {issue.hint}")
+            if issue.file_path:
+                location = issue.file_path
+                if issue.line_number:
+                    location += f":{issue.line_number}"
+                lines.append(f"  location: {location}")
+            if issue.doc_reference:
+                lines.append(f"  doc: {issue.doc_reference}")
+            if issue.fix_example:
+                lines.append("  fix_example:")
+                for fix_line in issue.fix_example.splitlines():
+                    lines.append(f"    {fix_line}")
 
         info_count = sum(
             1 for issue in self.issues if issue.severity == Severity.INFO
@@ -214,6 +262,7 @@ class ValidationReport:
 
 __all__ = [
     "Severity",
+    "ValidationError",
     "ValidationIssue",
     "ValidationReport",
     "ValidationReportError",
