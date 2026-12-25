@@ -21,6 +21,7 @@ from collections.abc import Iterable
 import inspect
 import os
 from typing import Annotated, Any, Literal, Self, TypeAlias, Union
+import weakref
 
 import yaml
 from pydantic import (
@@ -149,13 +150,26 @@ def _capture_definition_location() -> tuple[str, int] | None:
     return None
 
 
+#: Реестр мест создания моделей, переживающий ``validate_assignment``.
+_DEFINITION_LOCATIONS: dict[int, tuple[str, int]] = {}
+_DEFINITION_GUARDS: dict[int, object] = {}
+
+
+def _discard_definition_location(key: int, _ref: object = None) -> None:
+    """Удаляет запись реестра при сборке модели мусора."""
+    _DEFINITION_LOCATIONS.pop(key, None)
+    _DEFINITION_GUARDS.pop(key, None)
+
+
 class _SourceLocatedModel(BaseModel):
     """Модель, запоминающая файл и строку своего создания.
 
     Приватные атрибуты не попадают в ``model_dump``/JSON и не меняют
     сгенерированные игровые файлы, но используются
     :class:`~aqm.validation.xray_linter.GeneratedArtifactValidator` для
-    указания ``file_path``/``line_number``.
+    указания ``file_path``/``line_number``. Pydantic при
+    ``validate_assignment`` пересоздаёт приватные атрибуты, поэтому
+    исходная локация дополнительно хранится в реестре по ``id`` модели.
     """
 
     _definition_file: str | None = PrivateAttr(default=None)
@@ -163,12 +177,23 @@ class _SourceLocatedModel(BaseModel):
 
     @model_validator(mode="after")
     def _remember_definition_location(self) -> Self:
-        """Запоминает место создания модели при первом вызове."""
-        if self._definition_file is None:
+        """Запоминает место создания модели и восстанавливает его при мутации."""
+        key = id(self)
+        location = _DEFINITION_LOCATIONS.get(key)
+        if location is None:
             location = _capture_definition_location()
             if location is not None:
-                object.__setattr__(self, "_definition_file", location[0])
-                object.__setattr__(self, "_definition_line", location[1])
+                _DEFINITION_LOCATIONS[key] = location
+                try:
+                    _DEFINITION_GUARDS[key] = weakref.ref(
+                        self,
+                        lambda _ref, key=key: _discard_definition_location(key),
+                    )
+                except TypeError:
+                    pass
+        if location is not None:
+            object.__setattr__(self, "_definition_file", location[0])
+            object.__setattr__(self, "_definition_line", location[1])
         return self
 
 
