@@ -2179,6 +2179,195 @@ end"""
                 )
                 for entry in custom_npc_spawns
             )
+            protect_calls = "\n".join(
+                "\tprotect_custom_npc_talk(%s)"
+                % self._lua_string(
+                    entry.get("npc_story_id") or entry["section"]
+                )
+                for entry in custom_npc_spawns
+            )
+            protect_helpers = r"""
+-- Protects quest CustomNpc from sr_camp camp-director talk mute.
+-- sr_camp sets meet.npc_is_camp_director = true, which makes xr_meet
+-- force use = "false" and call npc:disable_talk(). Quest CustomNpc must
+-- remain talkable, so camp roles are pinned to listener and meet flags
+-- are restored.
+local custom_npc_protect_state = {
+	patched = false,
+	ids = {},
+	logged = {},
+	next_check = nil,
+}
+
+local function custom_npc_camp_classes()
+	local classes = {}
+	if sr_camp and sr_camp.CCampManager then
+		classes[#classes + 1] = sr_camp.CCampManager
+	end
+	if CCampManager then
+		classes[#classes + 1] = CCampManager
+	end
+	return classes
+end
+
+local function protect_patch_sr_camp()
+	if custom_npc_protect_state.patched then return end
+	custom_npc_protect_state.patched = true
+	local protected = custom_npc_protect_state.ids
+	for _, camp_class in ipairs(custom_npc_camp_classes()) do
+		if camp_class then
+			if camp_class.get_npc_role
+				and not camp_class.__aqm_protected_roles then
+				camp_class.__aqm_protected_roles = true
+				local original_role = camp_class.get_npc_role
+				camp_class.get_npc_role = function(self, npc_id, state)
+					if protected[npc_id]
+						or protected[tostring(npc_id)] then
+						return 1 -- npc_role.listener
+					end
+					return original_role(self, npc_id, state)
+				end
+			end
+			if camp_class.register_npc
+				and not camp_class.__aqm_protected_register then
+				camp_class.__aqm_protected_register = true
+				local original_register = camp_class.register_npc
+				camp_class.register_npc = function(self, npc_id)
+					original_register(self, npc_id)
+					if protected[npc_id]
+						or protected[tostring(npc_id)] then
+						local roles = self.npc and self.npc[npc_id]
+						if roles then
+							for key in pairs(roles) do
+								roles[key] = 1 -- npc_role.listener
+							end
+						end
+					end
+				end
+			end
+		end
+	end
+end
+
+local function custom_npc_resolve_runtime(story_id)
+	local name = tostring(story_id or "")
+	if name == "" then return nil, nil, nil end
+	if get_story_object then
+		local ok, obj = pcall(get_story_object, name)
+		if ok and obj then
+			local id_ok, obj_id = pcall(function() return obj:id() end)
+			if id_ok and obj_id and obj_id ~= 0 then
+				local storage = db and db.storage and db.storage[obj_id]
+				if storage then return obj, obj_id, storage end
+			end
+		end
+	end
+	if get_story_object_id then
+		local id_ok, obj_id = pcall(get_story_object_id, name)
+		if id_ok and obj_id and obj_id ~= 0 then
+			local storage = db and db.storage and db.storage[obj_id]
+			if storage then
+				return storage.object, obj_id, storage
+			end
+		end
+	end
+	if db and db.storage then
+		for obj_id, storage in pairs(db.storage) do
+			local obj = storage and storage.object
+			if obj then
+				local matched = false
+				pcall(function()
+					if obj.name and obj:name() == name then
+						matched = true
+					elseif obj.section and obj:section() == name then
+						matched = true
+					end
+				end)
+				if matched then return obj, obj_id, storage end
+			end
+		end
+	end
+	return nil, nil, nil
+end
+
+local function protect_custom_npc_talk(story_id)
+	local label = tostring(story_id or "")
+	if label == "" then return end
+	protect_patch_sr_camp()
+	local npc, npc_runtime_id, storage =
+		custom_npc_resolve_runtime(story_id)
+	if not npc_runtime_id or not storage then return end
+	custom_npc_protect_state.ids[npc_runtime_id] = true
+	custom_npc_protect_state.ids[tostring(npc_runtime_id)] = true
+	custom_npc_protect_state.ids[label] = true
+
+	local meet = storage.meet
+	if meet then
+		local manager = meet.meet_manager
+		if manager then
+			manager.npc_is_camp_director = false
+			manager.use = "true"
+			manager.allow_break = true
+		end
+		-- Restore meet.use = true, close_distance and allow_break
+		-- in xr_meet condlist format for pick_section_from_condlist.
+		meet.use = { { "true" } }
+		meet.close_distance = { { "3" } }
+		meet.allow_break = { { "true" } }
+	end
+
+	if bind_camp and bind_camp.camps then
+		for _, entry in pairs(bind_camp.camps) do
+			local camp = entry and entry.camp
+			if camp then
+				if camp.director == npc_runtime_id then
+					camp.director = nil
+				end
+				local roles = camp.npc and camp.npc[npc_runtime_id]
+				if roles then
+					for state in pairs(roles) do
+						roles[state] = 1 -- npc_role.listener
+					end
+				end
+			end
+		end
+	end
+
+	if npc and npc.enable_talk then
+		pcall(function()
+			npc:allow_break_talk_dialog(true)
+		end)
+		local ok, enabled = pcall(function()
+			return npc:is_talk_enabled()
+		end)
+		if not ok or not enabled then
+			pcall(function() npc:enable_talk() end)
+		end
+	end
+
+	if not custom_npc_protect_state.logged[npc_runtime_id] then
+		custom_npc_protect_state.logged[npc_runtime_id] = true
+		printf("[__SCRIPT_NAME__] custom NPC [%s] protected from camp talk mute",
+			label)
+	end
+end
+
+local function protect_custom_npc_talks()
+	local now = nil
+	if time_global then
+		local ok, value = pcall(time_global)
+		if ok then now = value end
+	end
+	local state = custom_npc_protect_state
+	if now and state.next_check and now < state.next_check then
+		return
+	end
+	if now then
+		state.next_check = now + 1000
+	end
+__PROTECT_CALLS__
+end
+""".replace("__PROTECT_CALLS__", protect_calls)
             custom_npc_helpers = (
                 "\n"
                 + "-- Custom NPC solo story squads. Idempotence uses a persistent\n"
@@ -2221,7 +2410,9 @@ end"""
                 + "\t-- DISABLED IN CURRENT BUILD: not wired into any callback.\n"
                 + "\treturn spawn_custom_npc_squads()\n"
                 + "end"
-                + "\n\n"
+                + "\n"
+                + protect_helpers.lstrip("\n")
+                + "\n"
             )
 
         dialog_reward_helpers = ""
@@ -3043,6 +3234,11 @@ end"""
                     "function(binder, delta)",
                     "\t\tregister()",
                     "\t\tspawn_custom_npc_squads()",
+                    "\t\tprotect_custom_npc_talks()",
+                    "\tend)",
+                    '\tRegisterScriptCallback("actor_on_update", '
+                    "function(binder, delta)",
+                    "\t\tprotect_custom_npc_talks()",
                     "\tend)",
                 ]
             )
