@@ -3044,6 +3044,29 @@ envoy = CustomNpc(
   `immunities_sect` в spawn-секции.
 * `spawn_smart` включает автоспавн Story-отряда `<npc_id>_solo_squad`.
 
+### Защита от лагерного директора (sr_camp)
+
+Движок Anomaly (`sr_camp.script`) может назначить квестового `CustomNpc`
+директором лагеря (роли `harmonica`/`guitar`/`story`). После этого
+`xr_meet` выставляет `meet.npc_is_camp_director = true`, принудительно
+меняет `use = "false"` и вызывает `npc:disable_talk()` — кнопка
+«Поговорить» исчезает, и диалог становится недоступен.
+
+SDK v3 автоматически генерирует защиту для всех `CustomNpc` с
+`spawn_smart`: в скрипт квестов добавляется функция
+`protect_custom_npc_talk`, которая:
+
+* сбрасывает `npc_is_camp_director = false` и восстанавливает
+  `meet.use = true`, `close_distance`, `allow_break`;
+* фиксирует роли NPC в лагере как `listener` (1) и не даёт `sr_camp`
+  назначить его директором;
+* включает `enable_talk()` и пишет в лог
+  `[<script_name>] custom NPC [<npc_id>] protected from camp talk mute`.
+
+Защита вызывается для каждого `CustomNpc` с `spawn_smart` при первом
+обновлении и периодически в `actor_on_update`, поэтому кнопка
+«Поговорить» остаётся доступной даже при назначении директором лагеря.
+
 ### CustomNpc Start Dialog Contract
 
 Для каждого `CustomNpc` действует жёсткий контракт:
