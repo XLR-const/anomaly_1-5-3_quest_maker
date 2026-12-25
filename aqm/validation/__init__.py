@@ -4,16 +4,21 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from aqm.validation.base import BaseValidator
 from aqm.validation.catalog_validator import CatalogValidator
 from aqm.validation.graph_validator import GraphIndex, GraphValidator
 from aqm.validation.merger import MergeValidator, merge_projects
 from aqm.validation.report import (
     Severity,
+    ValidationError,
     ValidationIssue,
     ValidationReport,
     ValidationReportError,
 )
-from aqm.validation.xray_linter import XrayLinter
+from aqm.validation.xray_linter import (
+    GeneratedArtifactValidator,
+    XrayLinter,
+)
 
 if TYPE_CHECKING:
     from aqm.core.models import ModProject
@@ -47,12 +52,15 @@ def validate_project(
 
 
 __all__ = [
+    "BaseValidator",
     "CatalogValidator",
+    "GeneratedArtifactValidator",
     "GraphIndex",
     "GraphValidator",
     "MergeValidator",
     "merge_projects",
     "Severity",
+    "ValidationError",
     "ValidationIssue",
     "ValidationReport",
     "ValidationReportError",

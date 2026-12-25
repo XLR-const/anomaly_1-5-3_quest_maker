@@ -57,6 +57,8 @@ QUEST_ID = "fit_main_quest"
 TAKE_DIALOG_ID = "fit_take"
 TURNIN_DIALOG_ID = "fit_turnin"
 TRADE_DIALOG_ID = "fit_trade"
+GREETING_DIALOG_ID = "fit_initial_greeting"
+INFO_GREETED = "fit_guide_greeted"
 INFO_TAKEN = "fit_main_taken"
 INFO_PACKAGE = "fit_package"
 INFO_BRIDGE = "fit_bridge_ready"
@@ -142,7 +144,12 @@ def create_project() -> ModProject:
         giver_npc_id=NPC_ID,
         npc_location=NPC_LOCATION,
         dialog_id=TAKE_DIALOG_ID,
-        dialog_ids=[TAKE_DIALOG_ID, TURNIN_DIALOG_ID, TRADE_DIALOG_ID],
+        dialog_ids=[
+            GREETING_DIALOG_ID,
+            TAKE_DIALOG_ID,
+            TURNIN_DIALOG_ID,
+            TRADE_DIALOG_ID,
+        ],
         title_ru="Полная интеграция",
         title_en="Full Integration",
         descr_ru="Проверка нелинейного квеста и всех возможностей SDK v2.",
@@ -189,6 +196,33 @@ def create_project() -> ModProject:
                     HasInfo(info=INFO_PACKAGE),
                 ]
             },
+        },
+    )
+
+    greeting_dialog = Dialog(
+        id=GREETING_DIALOG_ID,
+        npc_location=NPC_LOCATION,
+        role="branch",
+        preconditions=[DontHasInfo(info=INFO_GREETED)],
+        phrases={
+            0: Phrase(
+                id=0,
+                text_ru="Здравствуй. Что-то нужно?",
+                text_en="Hello. Need something?",
+                next_phrases=[1],
+            ),
+            1: Phrase(
+                id=1,
+                text_ru="Привет.",
+                text_en="Hi.",
+                next_phrases=[2],
+                actions=[GiveInfo(info=INFO_GREETED)],
+            ),
+            2: Phrase(
+                id=2,
+                text_ru="Слушаю.",
+                text_en="I am listening.",
+            ),
         },
     )
 
@@ -300,7 +334,7 @@ def create_project() -> ModProject:
         name_en="Guide",
         story_id=NPC_ID,
         spawn_smart=SMART_A,
-        start_dialog=TAKE_DIALOG_ID,
+        start_dialog=GREETING_DIALOG_ID,
     )
 
     return ModProject(
@@ -310,6 +344,7 @@ def create_project() -> ModProject:
         required_mods=[],
         quests={quest.id: quest},
         dialogs={
+            greeting_dialog.id: greeting_dialog,
             take_dialog.id: take_dialog,
             turnin_dialog.id: turnin_dialog,
             trade_dialog.id: trade_dialog,

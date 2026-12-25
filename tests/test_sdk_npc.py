@@ -27,7 +27,14 @@ from aqm.compiler.npc_gen import (  # noqa: E402
     ensure_default_talk_dialogs,
     resolve_npc_template,
 )
-from aqm.core.models import CustomNpc, ModProject  # noqa: E402
+from aqm.core.models import (  # noqa: E402
+    CustomNpc,
+    Dialog,
+    DontHasInfo,
+    GiveInfo,
+    ModProject,
+    Phrase,
+)
 from aqm.db.repository import GameDatabase  # noqa: E402
 from aqm.paths import get_default_db_path  # noqa: E402
 
@@ -266,11 +273,38 @@ class SdkCustomNpcModelTests(unittest.TestCase):
                 name_ru="Тестовый NPC",
                 name_en="Test NPC",
                 story_id="sdk_build_talk_npc",
+                start_dialog="sdk_build_talk_greeting",
             )
             project = ModProject(
                 name="SDK Build Talk",
                 mod_slug="sdk_build_talk",
                 npcs={npc.id: npc},
+                dialogs={
+                    "sdk_build_talk_greeting": Dialog(
+                        id="sdk_build_talk_greeting",
+                        npc_location="escape",
+                        role="branch",
+                        preconditions=[
+                            DontHasInfo(info="sdk_build_talk_greeted")
+                        ],
+                        phrases={
+                            0: Phrase(
+                                id=0,
+                                text_ru="Здравствуй.",
+                                next_phrases=[1],
+                            ),
+                            1: Phrase(
+                                id=1,
+                                text_ru="Привет.",
+                                next_phrases=[2],
+                                actions=[
+                                    GiveInfo(info="sdk_build_talk_greeted")
+                                ],
+                            ),
+                            2: Phrase(id=2, text_ru="Слушаю."),
+                        },
+                    )
+                },
             )
             with contextlib.chdir(root):
                 builder = ModBuilder()

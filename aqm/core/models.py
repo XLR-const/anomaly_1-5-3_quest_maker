@@ -18,6 +18,8 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
+import inspect
+import os
 from typing import Annotated, Any, Literal, Self, TypeAlias, Union
 
 import yaml
@@ -26,6 +28,7 @@ from pydantic import (
     BeforeValidator,
     ConfigDict,
     Field,
+    PrivateAttr,
     field_validator,
     model_validator,
 )
@@ -106,6 +109,67 @@ OptionalId: TypeAlias = Annotated[str | None, BeforeValidator(_normalize_optiona
 
 #: Обязательный непустой строковый идентификатор.
 RequiredId: TypeAlias = Annotated[str, BeforeValidator(_require_non_empty_id)]
+
+
+#: Корень пакета ``aqm`` — его кадры пропускаются при поиске места
+#: создания пользовательской модели.
+_PACKAGE_ROOT = os.path.abspath(os.path.dirname(os.path.dirname(__file__)))
+
+
+def _capture_definition_location() -> tuple[str, int] | None:
+    """Возвращает файл и строку пользовательского кода, создающего модель.
+
+    Pydantic-валидаторы выполняются внутри пакета, поэтому для диагностики
+    артефактов нужно найти первый внешний кадр стека. Это позволяет
+    сообщать точное место определения модели в ``examples/*.py`` или
+    пользовательском тесте.
+
+    Returns:
+        tuple[str, int] | None: Абсолютный путь к файлу и номер строки
+        вызова конструктора либо ``None`` для динамически созданных классов.
+    """
+    frame = inspect.currentframe()
+    try:
+        frame = frame.f_back if frame is not None else None
+        while frame is not None:
+            filename = os.path.abspath(frame.f_code.co_filename)
+            module_name = str(frame.f_globals.get("__name__", ""))
+            normalized = filename.replace("\\", "/")
+            internal = (
+                filename.startswith(_PACKAGE_ROOT)
+                or module_name.startswith(("aqm.", "pydantic", "typing", "inspect"))
+                or "/site-packages/" in normalized
+                or filename.startswith("<")
+            )
+            if not internal:
+                return filename, frame.f_lineno
+            frame = frame.f_back
+    finally:
+        del frame
+    return None
+
+
+class _SourceLocatedModel(BaseModel):
+    """Модель, запоминающая файл и строку своего создания.
+
+    Приватные атрибуты не попадают в ``model_dump``/JSON и не меняют
+    сгенерированные игровые файлы, но используются
+    :class:`~aqm.validation.xray_linter.GeneratedArtifactValidator` для
+    указания ``file_path``/``line_number``.
+    """
+
+    _definition_file: str | None = PrivateAttr(default=None)
+    _definition_line: int | None = PrivateAttr(default=None)
+
+    @model_validator(mode="after")
+    def _remember_definition_location(self) -> Self:
+        """Запоминает место создания модели при первом вызове."""
+        if self._definition_file is None:
+            location = _capture_definition_location()
+            if location is not None:
+                object.__setattr__(self, "_definition_file", location[0])
+                object.__setattr__(self, "_definition_line", location[1])
+        return self
 
 
 # ---------------------------------------------------------------------------
@@ -555,7 +619,7 @@ class Phrase(BaseModel):
     )
 
 
-class Dialog(BaseModel):
+class Dialog(_SourceLocatedModel):
     """Диалог NPC-квестодателя с деревом реплик.
 
     Объект генерирует блок ``<dialog id="...">`` в
@@ -811,7 +875,7 @@ class QuestCondlist(BaseModel):
     )
 
 
-class Quest(BaseModel):
+class Quest(_SourceLocatedModel):
     """Сюжетный квест, транслируемый в LTX и Lua.
 
     Объект генерирует секцию ``[<quest_id>]`` в
@@ -1164,7 +1228,7 @@ class CustomSquad(BaseModel):
         return self
 
 
-class CustomNpc(BaseModel):
+class CustomNpc(_SourceLocatedModel):
     """Кастомный NPC: spawn-секция и профиль ``<specific_character>``.
 
     Модель описывает уникального NPC мода. Компилятор создаёт из неё:
@@ -1313,7 +1377,7 @@ class CustomNpc(BaseModel):
         return self
 
 
-class ModProject(BaseModel):
+class ModProject(_SourceLocatedModel):
     """Корневой проект мода: имя, зависимости, квесты и диалоги.
 
     Это ``[1] LOAD``-контейнер конвейера. Генераторы получают из него данные

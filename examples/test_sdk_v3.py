@@ -1,6 +1,7 @@
 """Интеграционный тест SDK v2 (API v3) для Anomaly 1.5.3.
 
-Скрипт собирает проект во временную папку и проверяет возможности SDK v2:
+Скрипт собирает проект в ``output/test_sdk_v3/gamedata`` и проверяет
+возможности SDK v2:
 
 * ``CustomNpc``: ``spawn_point``, ``start_dialog``, наследование
   ``snd_config``/``crouch_type``, автогенерация ``<npc.id>_default_talk``;
@@ -1422,6 +1423,7 @@ def verify_fallback_branches(project: ModProject) -> None:
 
 def verify_built_files(project: ModProject, mod_root: Path) -> list[Path]:
     """Проверяет наличие и содержимое сгенерированных файлов мода."""
+    warn_if_failed_gamedata(mod_root)
     expected = [
         mod_root / "configs" / "system.ltx",
         mod_root / "configs" / "creatures" / "spawn_sections.ltx",
@@ -1875,6 +1877,27 @@ def verify_built_files(project: ModProject, mod_root: Path) -> list[Path]:
     assert "SIMBOARD:create_squad(base, section)" in script
 
     return expected
+
+
+def warn_if_failed_gamedata(mod_root: Path) -> list[Path]:
+    """Предупреждает, если рядом с успешной сборкой остался брак.
+
+    Args:
+        mod_root (Path): Каталог ``output/test_sdk_v3/gamedata``.
+
+    Returns:
+        list[Path]: Найденные каталоги ``failed_gamedata_*``.
+    """
+    project_dir = mod_root.parent
+    failed = sorted(project_dir.glob("failed_gamedata_*"))
+    if failed:
+        for path in failed:
+            print(
+                "ПРЕДУПРЕЖДЕНИЕ: обнаружен сохранённый брак сборки: "
+                f"{path}",
+                file=sys.stderr,
+            )
+    return failed
 
 
 def main() -> None:
