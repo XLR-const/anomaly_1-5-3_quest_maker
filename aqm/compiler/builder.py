@@ -482,10 +482,12 @@ class ModBuilder:
             lua = LuaGenerator(db_client=self.db_client)
 
             tasks_content = ltx.generate_tasks_ltx(quests)
-            squads = self._resolve_template_squad_rosters(squads)
+            squads, flattened_squads = self._resolve_template_squad_rosters(
+                squads
+            )
             squads_content = ltx.generate_squads_ltx(squads)
             squads_content = self._apply_squad_template_inheritance(
-                squads_content, squads
+                squads_content, squads, flattened_squads
             )
             dialogs_content = xml.generate_dialogs_xml(dialogs)
             string_tables = xml.generate_string_tables(project)
@@ -1203,6 +1205,7 @@ class ModBuilder:
     def _apply_squad_template_inheritance(
         content: str,
         squads: dict[str, "CustomSquad"],
+        flattened_squads: set[str] | None = None,
     ) -> str:
         """Меняет родителя секции отряда на ``template_squad_id``.
 
@@ -1211,17 +1214,23 @@ class ModBuilder:
         ``template_squad_id``, заголовок заменяется на
         ``[<id>]:<template_squad_id>``; остальные строки (заданные поля)
         остаются без изменений и перекрывают унаследованные. Для отрядов без
-        шаблона текст возвращается байт-в-байт без изменений.
+        шаблона и отрядов с автоматически разрешённым составом секция
+        остаётся наследником ``online_offline_group``, чтобы не зависеть от
+        порядка загрузки ванильных ``squad_descr_*.ltx``.
 
         Args:
             content (str): Результат ``generate_squads_ltx``.
             squads (dict[str, CustomSquad]): Отряды проекта.
+            flattened_squads (set[str] | None): ID отрядов, для которых
+                состав шаблона разрешён из БД и заголовок не должен
+                наследоваться от шаблона.
 
         Returns:
             str: LTX с учётом наследования.
         """
         if not content or not squads:
             return content
+        flattened = flattened_squads or set()
         updated = content
         for squad in squads.values():
             squad_id = str(getattr(squad, "id", "") or "").strip()
@@ -1230,12 +1239,17 @@ class ModBuilder:
             ).strip()
             if not squad_id or not template_id:
                 continue
+            parent = (
+                "online_offline_group"
+                if squad_id in flattened
+                else template_id
+            )
             pattern = re.compile(
                 rf"^([ \t]*\[{re.escape(squad_id)}\]:)[^\r\n]*",
                 re.MULTILINE,
             )
             updated = pattern.sub(
-                lambda match: f"{match.group(1)}{template_id}",
+                lambda match: f"{match.group(1)}{parent}",
                 updated,
                 count=1,
             )
@@ -1244,29 +1258,34 @@ class ModBuilder:
     def _resolve_template_squad_rosters(
         self,
         squads: dict[str, "CustomSquad"],
-    ) -> dict[str, "CustomSquad"]:
+    ) -> tuple[dict[str, "CustomSquad"], set[str]]:
         """Подставляет состав шаблонного отряда в ``npc_random``.
 
-        Полагаться только на наследование ``npc_random`` из базовой секции
-        в другом LTX-файле нельзя: в игре отряд создаётся без бойцов и
-        остаётся невидимым. Для ``CustomSquad`` с заданным
+        Полагаться на наследование ``npc_random`` и ``class`` из базовой
+        секции в другом LTX-файле нельзя: порядок подключения
+        ``squad_descr_*.ltx`` через wildcard не гарантирует наличие родителя
+        к моменту разбора секции, и в игре отряд создаётся без бойцов или
+        не создаётся вовсе. Для ``CustomSquad`` с заданным
         ``template_squad_id`` и пустыми ``npc``/``npc_random`` состав
-        берётся из таблицы ``squads`` БД и записывается явно. Явно
-        заданный состав не изменяется.
+        берётся из таблицы ``squads`` БД и записывается явно; такие секции
+        дополнительно разворачиваются на ``:online_offline_group``. Явно
+        заданный состав и заголовок не изменяются.
 
         Args:
             squads (dict[str, CustomSquad]): Отряды проекта.
 
         Returns:
-            dict[str, CustomSquad]: Карта отрядов с заполненным составом.
+            tuple[dict[str, CustomSquad], set[str]]: Карта отрядов с
+            заполненным составом и множество ID развёрнутых отрядов.
         """
         if not squads:
-            return squads
+            return squads, set()
         db_client = getattr(self, "db_client", None)
         finder = getattr(db_client, "find_squad_by_section", None)
         if finder is None:
-            return squads
+            return squads, set()
         resolved: dict[str, "CustomSquad"] = {}
+        flattened: set[str] = set()
         for key, squad in squads.items():
             template_id = str(
                 getattr(squad, "template_squad_id", None) or ""
@@ -1297,7 +1316,10 @@ class ModBuilder:
             resolved[key] = squad.model_copy(
                 update={"npc_random": members}
             )
-        return resolved
+            flattened.add(
+                str(getattr(squad, "id", "") or key).strip()
+            )
+        return resolved, flattened
 
     def _resolve_npc_templates(
         self, npcs: dict[str, "CustomNpc"]

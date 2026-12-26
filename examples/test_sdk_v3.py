@@ -11,8 +11,9 @@
   выдаётся ``INFO_WOLF_REPORTED``; награда Волка (5000 руб.) выдаётся
   действием ``GiveMoney`` на последней реплике сдачи медикаментов;
 * два Story-спавна в одном списке действий (``_story_spawn_1/_2``),
-  ``SetTarget`` в Story-режиме, безопасный смарт спавна наёмников
-  (``esc_smart_terrain_8_9``) и предмет в отряде через ``SpawnNpcItem``;
+  ``SetTarget`` в Story-режиме, спавн отряда наёмников (6–7 бойцов) сразу
+  на АТП (``esc_smart_terrain_7_11``) и КПК командира на лидере отряда
+  через ``SpawnNpcItem`` (игрок забирает его с тела сам);
 * награды из реплик через ``dialogs.relocate_item_section_to_actor`` /
   ``dialogs.relocate_money_to_actor``;
 * ``actor_item_fix`` на нечётной реплике NPC (``db.actor or actor``);
@@ -120,7 +121,7 @@ MEDKIT_ITEM = "medkit"
 
 SMART_VILLAGE = "esc_smart_terrain_2_12"
 SMART_ATP = "esc_smart_terrain_7_11"
-# Свободный смарт для спавна наёмников (не АТП и не смарт квестодателя).
+# Свободный смарт — LTX target_smart наёмников до явного SetTarget на АТП.
 SMART_MERC_SPAWN = "esc_smart_terrain_8_9"
 SMART_LONER_SPAWN = "esc_smart_terrain_4_11"
 
@@ -196,8 +197,8 @@ def create_squads() -> dict[str, CustomSquad]:
             id=SQUAD_MERCS,
             faction="killer",
             template_squad_id="killer_sim_squad_alpha",
-            npc_in_squad=[2, 2],
-            target_smart=SMART_ATP,
+            npc_in_squad=[6, 7],
+            target_smart=SMART_MERC_SPAWN,
             story_id=SQUAD_MERCS,
             death_infos=[INFO_MERCS_DEAD],
             relationship="enemy",
@@ -321,10 +322,10 @@ def create_quests() -> dict[str, Quest]:
                 on_start_actions=[
                     # Два Story-спавна в одном списке: индексы 1 и 2 дают
                     # уникальные ключи идемпотентности _story_spawn_1/_2.
-                    # Наёмники появляются на свободном смарте 8_9, а не на АТП.
+                    # Наёмники спавнятся сразу на АТП (7_11), без марша.
                     SpawnSquad(
                         squad_alias=SQUAD_MERCS,
-                        smart_alias=SMART_MERC_SPAWN,
+                        smart_alias=SMART_ATP,
                         mode="story",
                     ),
                     SpawnSquad(
@@ -337,6 +338,10 @@ def create_quests() -> dict[str, Quest]:
                     # set_squad_target без переспавна.
                     SetTarget(
                         squad_alias=SQUAD_LONERS,
+                        smart_alias=SMART_ATP,
+                    ),
+                    SetTarget(
+                        squad_alias=SQUAD_MERCS,
                         smart_alias=SMART_ATP,
                     ),
                     SpawnNpcItem(
@@ -358,7 +363,7 @@ def create_quests() -> dict[str, Quest]:
                     "The ATP is clear. You can hand the PDA to Fanat at any "
                     "moment or continue to the next chapter."
                 ),
-                target_alias=SMART_ATP,
+                target_alias=NPC_FANAT,
             ),
         },
         transfer_conditions={
@@ -1630,6 +1635,11 @@ def verify_built_files(project: ModProject, mod_root: Path) -> list[Path]:
     dolg = project.quests[Q_DOLG]
     assert dolg.return_to_giver_stage == 1
     assert sorted(dolg.stages) == [0, 1, 2]
+    assert dolg.stages[2].target_alias == NPC_FANAT
+    assert not dolg.stages[2].on_start_actions, (
+        "КПК должен спавниться только на лидере отряда (SpawnNpcItem), "
+        "без автовыдачи на этапе 2"
+    )
     assert f"[{Q_DOLG}]" in task_ltx
     dolg_ltx_start = task_ltx.index(f"[{Q_DOLG}]")
     next_section = task_ltx.find("\n[", dolg_ltx_start + 1)
@@ -1666,8 +1676,12 @@ def verify_built_files(project: ModProject, mod_root: Path) -> list[Path]:
     set_target_actions = [
         action for action in stage1.on_start_actions if isinstance(action, SetTarget)
     ]
-    assert len(set_target_actions) == 1
-    assert set_target_actions[0].squad_alias == SQUAD_LONERS
+    assert len(set_target_actions) == 2
+    assert {action.squad_alias for action in set_target_actions} == {
+        SQUAD_LONERS,
+        SQUAD_MERCS,
+    }
+    assert all(action.smart_alias == SMART_ATP for action in set_target_actions)
     story_helper = _extract_lua_function(script, "set_squad_target(")
     assert "squad.scripted_target = smart_name" in story_helper
     assert "squad.stay_time = nil" in story_helper
@@ -1861,17 +1875,23 @@ def verify_built_files(project: ModProject, mod_root: Path) -> list[Path]:
         "Торговля Фаната должна быть многоразовой (возврат к реплике 1)"
     )
 
-    # --- 1.6. Спавн наёмников на свободном смарте и вызов spawn ---
+    # --- 1.6. Спавн наёмников сразу на АТП и вызов spawn ---
     merc_spawn = next(
         action
         for action in stage1.on_start_actions
         if isinstance(action, SpawnSquad) and action.squad_alias == SQUAD_MERCS
     )
-    assert merc_spawn.smart_alias == SMART_MERC_SPAWN
-    assert SMART_MERC_SPAWN == "esc_smart_terrain_8_9"
-    assert merc_spawn.smart_alias != SMART_ATP
+    assert merc_spawn.smart_alias == SMART_ATP
+    assert SMART_ATP == "esc_smart_terrain_7_11"
     assert merc_spawn.smart_alias != SMART_VILLAGE
-    assert f'smart = "{SMART_MERC_SPAWN}"' in script
+    mercs_ltx_start = squad_ltx.index(f"[{SQUAD_MERCS}]")
+    mercs_ltx = squad_ltx[mercs_ltx_start:]
+    assert "npc_in_squad = 6, 7" in mercs_ltx
+    assert "npc_random = sim_default_killer_3, sim_default_killer_4" in mercs_ltx
+    assert f'smart = "{SMART_ATP}"' in script
+    assert (
+        "set_squad_target(spec.squad, spec.smart)" in script
+    )
     assert 'kind = "spawn_story_squad"' in script
     assert "spawn_story_squad(spec.smart, spec.squad, quest_id, once_key, spec.hold, spec.story_id)" in script
     assert "SIMBOARD:create_squad(base, section)" in script
