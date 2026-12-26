@@ -3303,13 +3303,16 @@ squad = CustomSquad(
 1. **Непустой `faction`** и корректный `template_squad_id`, существующий в
    таблице `squads` БД (`CAT-CUSTOM-012`), либо явные `npc`/`npc_random`
    с существующими spawn-секциями.
-2. **Явный состав в `squad_descr_<slug>.ltx`.** Секция обязана содержать
-   строку `npc = ...` или `npc_random = ...`. Нельзя рассчитывать только на
-   наследование состава `[<id>]:<template_squad_id>` из ванильного файла:
-   при `npc`/`npc_random` пустых в модели сборщик сам разрешает
-   `template_squad_id` через `squads.npc_list` БД и записывает
-   `npc_random = ...` явно. Иначе движок создаёт отряд с нулём NPC, и он
-   остаётся невидимым.
+2. **Явный состав и класс в `squad_descr_<slug>.ltx`.** Секция обязана
+   содержать строку `npc = ...` или `npc_random = ...` и наследовать
+   `:online_offline_group` напрямую. Нельзя рассчитывать на наследование
+   состава/`class` из `[<id>]:<template_squad_id>`: порядок подключения
+   ванильных `squad_descr_*.ltx` через wildcard не гарантирует наличие
+   родителя при разборе секции, поэтому движок создаёт отряд с нулём NPC
+   или не создаёт его вовсе. При `npc`/`npc_random` пустых в модели
+   сборщик сам разрешает `template_squad_id` через `squads.npc_list` БД,
+   записывает `npc_random = ...` явно и разворачивает заголовок в
+   `[<id>]:online_offline_group`.
 3. **`npc_in_squad`** задаётся как `[n]` или `[min, max]`, `min <= max`;
    размер должен обеспечиваться составом (шаблонным или явным).
 4. **`target_smart`** — точка назначения/марша, а не точка спавна. Для
@@ -3336,8 +3339,8 @@ SQUAD_MERCS = CustomSquad(
     id="story_mod_for_guide_mymercs",
     faction="killer",
     template_squad_id="killer_sim_squad_alpha",
-    npc_in_squad=[2, 2],
-    target_smart="esc_smart_terrain_7_11",
+    npc_in_squad=[6, 7],
+    target_smart="esc_smart_terrain_8_9",
     story_id="story_mod_for_guide_mymercs",
     death_infos=["atp_mercs_dead"],
     relationship="enemy",
@@ -3345,26 +3348,35 @@ SQUAD_MERCS = CustomSquad(
 
 SpawnSquad(
     squad_alias=SQUAD_MERCS,
-    smart_alias="esc_smart_terrain_8_9",
+    smart_alias="esc_smart_terrain_7_11",
     mode="story",
+)
+SetTarget(
+    squad_alias=SQUAD_MERCS,
+    smart_alias="esc_smart_terrain_7_11",
 )
 ```
 
 Сгенерированная секция `squad_descr_<slug>.ltx`:
 
 ```ltx
-[story_mod_for_guide_mymercs]:killer_sim_squad_alpha
+[story_mod_for_guide_mymercs]:online_offline_group
 faction = killer
 relationship = enemy
 npc_random = sim_default_killer_3, sim_default_killer_4
-npc_in_squad = 2, 2
-target_smart = esc_smart_terrain_7_11
+npc_in_squad = 6, 7
+target_smart = esc_smart_terrain_8_9
 story_id = story_mod_for_guide_mymercs
 on_death = %+atp_mercs_dead%
 ```
 
+`SpawnSquad.smart_alias="esc_smart_terrain_7_11"` создаёт отряд сразу на
+АТП, а следующий `SetTarget` закрепляет его цель на том же смарте.
+
 Строка `npc_random = sim_default_killer_3, sim_default_killer_4` — это
-результат разрешения шаблона `killer_sim_squad_alpha` из БД. В
+результат разрешения шаблона `killer_sim_squad_alpha` из БД. Заголовок
+`[<id>]:online_offline_group` задаёт `class = ON_OFF_S` напрямую, без
+зависимости от порядка загрузки файла с `killer_sim_squad_alpha`. В
 `spawn_sections_<slug>.ltx` секции отряда быть не должно: там описываются
 только NPC-классы (`CustomNpc`), а отряд живёт в `squad_descr_<slug>.ltx`.
 
