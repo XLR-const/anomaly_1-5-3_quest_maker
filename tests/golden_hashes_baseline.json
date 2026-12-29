@@ -1,0 +1,14 @@
+{
+  "configs/creatures/spawn_sections.ltx": "85a47a0d72455cc07d73a401346b1ae201b8afb941de89fa1615d72a91a2163a",
+  "configs/creatures/spawn_sections_stable_reference.ltx": "b587b4f3bd43036c95646a881c683b21fb52303a77233cbd62775a635427ae9a",
+  "configs/gameplay/character_desc_stable_reference.xml": "400098019ebb3515fc164f4e9bdd600e3e9afda40d818c34155318f66438e293",
+  "configs/gameplay/dialogs_stable_reference.xml": "6c8e6bb52c69742a08f234f16a22fa1cdcffefca237613a11a683ae71128c3a5",
+  "configs/gameplay/npc_profile_stable_reference.xml": "b318634f150ec39b0f60610dee888a7c5088761b7a8da58064eaca0a6193de13",
+  "configs/misc/squad_descr/squad_descr.ltx": "2c9c39e41710bd50015e1a19931cb0cab7e31b9a70b990c85575ba01bbb196cf",
+  "configs/misc/squad_descr/squad_descr_stable_reference.ltx": "04dcd116a75d347ebbe52e67cb281a0e92896020603dee05d12c083b05447ec7",
+  "configs/misc/task/tm_stable_reference.ltx": "d213e6278388dbb58aeaa3411011253a65181cb3a32c5a5f2db189baeafbc9e0",
+  "configs/system.ltx": "10ffe970e6adfcc48ed865be0c2b796ccc7c780d877596a6d46fcf71b9a7169e",
+  "configs/text/eng/st_stable_reference.xml": "e0b66feacc2518af99d73d2178084180dc478f1372a7c279b638ded074d82996",
+  "configs/text/rus/st_stable_reference.xml": "87914e3bdadb6e8a2329b690f9eddba8dc66b63bdf5682520a5db0ec89fad1d5",
+  "scripts/stable_reference_quests.script": "6e77f9ac4dcf93058263836ba9b85680e351d5ac09da2767f10834dbbbd6fddb"
+}

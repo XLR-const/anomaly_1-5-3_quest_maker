@@ -36,6 +36,7 @@
 
 from __future__ import annotations
 
+import argparse
 import sys
 from pathlib import Path
 
@@ -579,11 +580,24 @@ def build_project() -> ModProject:
     )
 
 
-def main() -> None:
-    """Собирает мод в ``output/last_relay``."""
+def main(argv: list[str] | None = None) -> None:
+    """Собирает мод в ``output/last_relay``.
+
+    Args:
+        argv (list[str] | None): Аргументы командной строки; поддерживается
+            необязательный ``--output`` для сборки во временный каталог.
+    """
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--output",
+        type=Path,
+        default=Path("output"),
+        help="Каталог вывода (по умолчанию output).",
+    )
+    args = parser.parse_args(argv)
     project = build_project()
     builder = ModBuilder(
-        output_dir=Path("output"),
+        output_dir=args.output,
         vanilla_root=Path("_unpacked"),
     )
 

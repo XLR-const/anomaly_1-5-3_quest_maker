@@ -22,6 +22,8 @@ from aqm.core.models import (
     CustomNpc,
     CustomSquad,
     Dialog,
+    DontHasInfo,
+    GiveInfo,
     HasInfo,
     HasItem,
     ModProject,
@@ -63,11 +65,40 @@ class TestAutonomousCustomNpc(unittest.TestCase):
                 name_ru="Проводник",
                 name_en="Guide",
                 spawn_smart="esc_smart_terrain_2_12",
+                start_dialog="polish_autonomous_greeting",
             )
             project = ModProject(
                 name="Polish Autonomous Mod",
                 mod_slug="polish_autonomous",
                 npcs={npc.id: npc},
+                dialogs={
+                    "polish_autonomous_greeting": Dialog(
+                        id="polish_autonomous_greeting",
+                        npc_location="escape",
+                        role="branch",
+                        preconditions=[
+                            DontHasInfo(info="polish_autonomous_greeted")
+                        ],
+                        phrases={
+                            0: Phrase(
+                                id=0,
+                                text_ru="Здравствуй.",
+                                next_phrases=[1],
+                            ),
+                            1: Phrase(
+                                id=1,
+                                text_ru="Привет.",
+                                next_phrases=[2],
+                                actions=[
+                                    GiveInfo(
+                                        info="polish_autonomous_greeted"
+                                    )
+                                ],
+                            ),
+                            2: Phrase(id=2, text_ru="Слушаю."),
+                        },
+                    )
+                },
             )
 
             with contextlib.chdir(root):

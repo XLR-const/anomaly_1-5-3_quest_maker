@@ -33,6 +33,7 @@ from aqm.core.models import (  # noqa: E402
     CompleteTask,
     CustomSquad,
     Dialog,
+    DontHasInfo,
     GiveMoney,
     GiveTask,
     HasInfo,
@@ -41,6 +42,7 @@ from aqm.core.models import (  # noqa: E402
     Quest,
     QuestCondlist,
     RemoveSquad,
+    SetTarget,
     SmartOwner,
     SpawnNpcItem,
     SpawnSquad,
@@ -672,6 +674,90 @@ class TestXrayDialogAndLocalizationRules(unittest.TestCase):
         with GameDatabase(DB_PATH) as db:
             report = analyze(project, db=db)
         self.assertIn("XRAY-MEET-001", codes(report, Severity.WARNING))
+
+
+# ---------------------------------------------------------------------------
+# XRAY-DIALOG-002, XRAY-SQUAD-002
+# ---------------------------------------------------------------------------
+
+
+class TestXrayDialogAndSquadOrderRules(unittest.TestCase):
+    """Проверяет info-гейт сдачи и порядок SetTarget/SpawnSquad."""
+
+    def test_turnin_without_dialog_info_gate_warns(self) -> None:
+        quest = make_quest()
+        dialog = make_dialog(role="turnin", task_id=quest.id)
+        report = analyze(make_project(quests=[quest], dialogs=[dialog]))
+        self.assertIn("XRAY-DIALOG-002", codes(report, Severity.WARNING))
+
+    def test_turnin_with_dialog_info_gate_is_clean(self) -> None:
+        quest = make_quest()
+        dialog = make_dialog(
+            role="turnin",
+            task_id=quest.id,
+            preconditions=[
+                HasInfo(info="ready"),
+                DontHasInfo(info="done"),
+            ],
+        )
+        report = analyze(make_project(quests=[quest], dialogs=[dialog]))
+        self.assertNotIn("XRAY-DIALOG-002", codes(report))
+
+    def test_branch_with_complete_task_without_gate_warns(self) -> None:
+        quest = make_quest()
+        dialog = make_dialog(
+            role="branch",
+            task_id=quest.id,
+            phrase_actions=[CompleteTask(task_id=quest.id)],
+        )
+        report = analyze(make_project(quests=[quest], dialogs=[dialog]))
+        self.assertIn("XRAY-DIALOG-002", codes(report, Severity.WARNING))
+
+    def test_set_target_before_spawn_squad_warns(self) -> None:
+        quest = make_quest(
+            stages={
+                0: make_stage(
+                    actions=[
+                        SetTarget(squad_alias="squad_a", smart_alias="smart_a"),
+                        SpawnSquad(
+                            squad_alias="squad_a",
+                            smart_alias="smart_a",
+                            mode="story",
+                        ),
+                    ]
+                )
+            }
+        )
+        report = analyze(make_project(quests=[quest]))
+        self.assertIn("XRAY-SQUAD-002", codes(report, Severity.WARNING))
+
+    def test_spawn_squad_before_set_target_is_clean(self) -> None:
+        quest = make_quest(
+            stages={
+                0: make_stage(
+                    actions=[
+                        SpawnSquad(
+                            squad_alias="squad_a",
+                            smart_alias="smart_a",
+                            mode="story",
+                        ),
+                        SetTarget(squad_alias="squad_a", smart_alias="smart_a"),
+                    ]
+                )
+            }
+        )
+        report = analyze(make_project(quests=[quest]))
+        self.assertNotIn("XRAY-SQUAD-002", codes(report))
+
+    def test_set_target_in_another_action_list_is_clean(self) -> None:
+        quest = make_quest(
+            stages={0: make_stage(actions=[])},
+            on_init_actions=[
+                SetTarget(squad_alias="squad_a", smart_alias="smart_a")
+            ],
+        )
+        report = analyze(make_project(quests=[quest]))
+        self.assertNotIn("XRAY-SQUAD-002", codes(report))
 
 
 # ---------------------------------------------------------------------------

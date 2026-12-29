@@ -25,6 +25,7 @@ from __future__ import annotations
 import re
 import shutil
 from dataclasses import dataclass
+from datetime import datetime
 from fnmatch import fnmatchcase
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Iterable, Sequence
@@ -41,6 +42,8 @@ from aqm.compiler.npc_gen import (
     build_npc_profile_xml,
     build_npc_text_entries,
     build_spawn_sections_ltx,
+    default_talk_dialog_ids,
+    ensure_default_talk_dialogs,
     patch_spawn_sections_index,
     patch_system_ltx_profiles,
     resolve_npc_template,
@@ -48,6 +51,7 @@ from aqm.compiler.npc_gen import (
 from aqm.compiler.xml_gen import XmlGenerator
 from aqm.core.models import CustomSquad, find_phrase_reward_conflicts
 from aqm.logger import get_logger
+from aqm.validation.report import ValidationError
 from aqm.paths import (
     find_workspace_root,
     get_default_db_path,
@@ -385,6 +389,8 @@ class ModBuilder:
                     "npcs должен быть dict, получен "
                     f"{type(npcs).__name__}."
                 )
+            ensure_default_talk_dialogs(project)
+            dialogs = project.dialogs
             solo_squads = self._build_custom_npc_solo_squads(npcs)
             if solo_squads:
                 overlap = set(solo_squads) & set(squads)
@@ -476,9 +482,12 @@ class ModBuilder:
             lua = LuaGenerator(db_client=self.db_client)
 
             tasks_content = ltx.generate_tasks_ltx(quests)
+            squads, flattened_squads = self._resolve_template_squad_rosters(
+                squads
+            )
             squads_content = ltx.generate_squads_ltx(squads)
             squads_content = self._apply_squad_template_inheritance(
-                squads_content, squads
+                squads_content, squads, flattened_squads
             )
             dialogs_content = xml.generate_dialogs_xml(dialogs)
             string_tables = xml.generate_string_tables(project)
@@ -486,6 +495,7 @@ class ModBuilder:
                 project,
                 script_name=f"{slug}_quests",
                 mod_prefix=slug,
+                squads=squads,
             )
 
             if not isinstance(string_tables, dict):
@@ -633,6 +643,55 @@ class ModBuilder:
                 self._ensure_written(custom_desc_path)
                 custom_npc_files = 2
 
+            # Валидация сгенерированных артефактов выполняется всегда,
+            # после записи всех файлов и до пост-проверки. При ERROR
+            # каталог gamedata сохраняется как failed_gamedata_<timestamp>.
+            from aqm.validation.report import Severity, ValidationReport
+            from aqm.validation.xray_linter import GeneratedArtifactValidator
+
+            artifact_issues = GeneratedArtifactValidator(
+                self.db_client,
+                vanilla_root=self.vanilla_root,
+            ).validate(project_dir, project)
+            for issue in artifact_issues:
+                if issue.severity == Severity.ERROR:
+                    logger.error(
+                        "[%s] %s: %s (file=%s:%d, doc=%s)",
+                        issue.code,
+                        issue.target_id,
+                        issue.message,
+                        issue.file_path,
+                        issue.line_number,
+                        issue.doc_reference,
+                    )
+                elif issue.severity == Severity.WARNING:
+                    logger.warning(
+                        "[%s] %s: %s",
+                        issue.code,
+                        issue.target_id,
+                        issue.message,
+                    )
+            artifact_errors = [
+                issue
+                for issue in artifact_issues
+                if issue.severity == Severity.ERROR
+            ]
+            if artifact_errors:
+                failed_dir = self._archive_failed_gamedata(project_dir)
+                report = ValidationReport()
+                report.extend(artifact_issues)
+                logger.error(
+                    "Сгенерированные артефакты перемещены в '%s'.",
+                    failed_dir,
+                )
+                raise ValidationError(
+                    "Валидация сгенерированных артефактов не пройдена:\n"
+                    + report.to_text(),
+                    issues=artifact_errors,
+                    report=report,
+                )
+            self._cleanup_failed_gamedata(project_dir)
+
             if validate and (
                 (project_dir / "gamedata" / "configs" / "text" / "rus"
                  / f"st_{slug}.xml").is_file()
@@ -662,6 +721,13 @@ class ModBuilder:
         except (OSError, UnicodeError) as exc:
             logger.exception(
                 "Критическая ошибка ввода-вывода при сборке '%s': %s",
+                project_name,
+                exc,
+            )
+            return False
+        except ValidationError as exc:
+            logger.exception(
+                "Ошибка валидации сгенерированных артефактов для '%s': %s",
                 project_name,
                 exc,
             )
@@ -1139,6 +1205,7 @@ class ModBuilder:
     def _apply_squad_template_inheritance(
         content: str,
         squads: dict[str, "CustomSquad"],
+        flattened_squads: set[str] | None = None,
     ) -> str:
         """Меняет родителя секции отряда на ``template_squad_id``.
 
@@ -1147,17 +1214,23 @@ class ModBuilder:
         ``template_squad_id``, заголовок заменяется на
         ``[<id>]:<template_squad_id>``; остальные строки (заданные поля)
         остаются без изменений и перекрывают унаследованные. Для отрядов без
-        шаблона текст возвращается байт-в-байт без изменений.
+        шаблона и отрядов с автоматически разрешённым составом секция
+        остаётся наследником ``online_offline_group``, чтобы не зависеть от
+        порядка загрузки ванильных ``squad_descr_*.ltx``.
 
         Args:
             content (str): Результат ``generate_squads_ltx``.
             squads (dict[str, CustomSquad]): Отряды проекта.
+            flattened_squads (set[str] | None): ID отрядов, для которых
+                состав шаблона разрешён из БД и заголовок не должен
+                наследоваться от шаблона.
 
         Returns:
             str: LTX с учётом наследования.
         """
         if not content or not squads:
             return content
+        flattened = flattened_squads or set()
         updated = content
         for squad in squads.values():
             squad_id = str(getattr(squad, "id", "") or "").strip()
@@ -1166,16 +1239,87 @@ class ModBuilder:
             ).strip()
             if not squad_id or not template_id:
                 continue
+            parent = (
+                "online_offline_group"
+                if squad_id in flattened
+                else template_id
+            )
             pattern = re.compile(
                 rf"^([ \t]*\[{re.escape(squad_id)}\]:)[^\r\n]*",
                 re.MULTILINE,
             )
             updated = pattern.sub(
-                lambda match: f"{match.group(1)}{template_id}",
+                lambda match: f"{match.group(1)}{parent}",
                 updated,
                 count=1,
             )
         return updated
+
+    def _resolve_template_squad_rosters(
+        self,
+        squads: dict[str, "CustomSquad"],
+    ) -> tuple[dict[str, "CustomSquad"], set[str]]:
+        """Подставляет состав шаблонного отряда в ``npc_random``.
+
+        Полагаться на наследование ``npc_random`` и ``class`` из базовой
+        секции в другом LTX-файле нельзя: порядок подключения
+        ``squad_descr_*.ltx`` через wildcard не гарантирует наличие родителя
+        к моменту разбора секции, и в игре отряд создаётся без бойцов или
+        не создаётся вовсе. Для ``CustomSquad`` с заданным
+        ``template_squad_id`` и пустыми ``npc``/``npc_random`` состав
+        берётся из таблицы ``squads`` БД и записывается явно; такие секции
+        дополнительно разворачиваются на ``:online_offline_group``. Явно
+        заданный состав и заголовок не изменяются.
+
+        Args:
+            squads (dict[str, CustomSquad]): Отряды проекта.
+
+        Returns:
+            tuple[dict[str, CustomSquad], set[str]]: Карта отрядов с
+            заполненным составом и множество ID развёрнутых отрядов.
+        """
+        if not squads:
+            return squads, set()
+        db_client = getattr(self, "db_client", None)
+        finder = getattr(db_client, "find_squad_by_section", None)
+        if finder is None:
+            return squads, set()
+        resolved: dict[str, "CustomSquad"] = {}
+        flattened: set[str] = set()
+        for key, squad in squads.items():
+            template_id = str(
+                getattr(squad, "template_squad_id", None) or ""
+            ).strip()
+            has_roster = bool(
+                getattr(squad, "npc", None)
+                or getattr(squad, "npc_random", None)
+            )
+            if not template_id or has_roster:
+                resolved[key] = squad
+                continue
+            row = finder(template_id)
+            members = list((row or {}).get("npc_members") or [])
+            if not members:
+                raw = str((row or {}).get("npc_list") or "")
+                members = [
+                    part.strip() for part in raw.split(",") if part.strip()
+                ]
+            if not members:
+                logger.warning(
+                    "Не удалось определить состав шаблона отряда '%s' для "
+                    "'%s': секция будет зависеть только от наследования.",
+                    template_id,
+                    getattr(squad, "id", key),
+                )
+                resolved[key] = squad
+                continue
+            resolved[key] = squad.model_copy(
+                update={"npc_random": members}
+            )
+            flattened.add(
+                str(getattr(squad, "id", "") or key).strip()
+            )
+        return resolved, flattened
 
     def _resolve_npc_templates(
         self, npcs: dict[str, "CustomNpc"]
@@ -1473,6 +1617,8 @@ class ModBuilder:
                     )
 
             if not npc_id:
+                if dialog_id in default_talk_dialog_ids(project):
+                    continue
                 logger.warning(
                     "Диалог '%s' не привязан к NPC: npc_id не задан ни в "
                     "диалоге, ни в связанном квесте.",
@@ -1681,8 +1827,50 @@ class ModBuilder:
             raise OSError(f"Файл '{path}' не создан.")
         logger.info("Файл записан: '%s'.", path)
 
+    @staticmethod
+    def _archive_failed_gamedata(project_dir: Path) -> Path:
+        """Переименовывает ``gamedata`` в ``failed_gamedata_<timestamp>``.
+
+        Брак никогда не удаляется: каталог сохраняется рядом с будущей
+        сборкой для анализа. Если имя с текущей меткой уже занято, к нему
+        добавляется числовой суффикс.
+
+        Args:
+            project_dir (Path): Каталог ``output/<slug>``.
+
+        Returns:
+            Path: Путь к сохранённому каталогу брака.
+        """
+        token = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+        failed_dir = project_dir / f"failed_gamedata_{token}"
+        suffix = 1
+        while failed_dir.exists():
+            failed_dir = project_dir / f"failed_gamedata_{token}_{suffix}"
+            suffix += 1
+        source = project_dir / "gamedata"
+        if source.exists():
+            source.rename(failed_dir)
+        else:
+            failed_dir.mkdir(parents=True, exist_ok=True)
+        return failed_dir
+
+    @staticmethod
+    def _cleanup_failed_gamedata(project_dir: Path) -> None:
+        """Удаляет старые каталоги ``failed_gamedata_*`` после успешной сборки.
+
+        Args:
+            project_dir (Path): Каталог ``output/<slug>``.
+        """
+        for path in sorted(project_dir.glob("failed_gamedata_*")):
+            if path.is_dir():
+                shutil.rmtree(path)
+                logger.info("Старый каталог брака удалён: '%s'.", path)
+
     def _prepare_project_directory(self, project_dir: Path) -> None:
         """Очищает старый каталог проекта и создаёт структуру ``gamedata``.
+
+        Каталоги ``failed_gamedata_*`` сохраняются до успешной сборки:
+        именно они хранят брак предыдущих запусков.
 
         Args:
             project_dir (Path): Каталог ``output/<slug>``.
@@ -1706,8 +1894,17 @@ class ModBuilder:
         if target.exists():
             if not target.is_dir():
                 raise OSError(f"'{target}' существует и не каталог.")
-            shutil.rmtree(target)
-            logger.info("Старый каталог удалён: '%s'.", target)
+            for child in sorted(target.iterdir()):
+                if (
+                    child.is_dir()
+                    and child.name.startswith("failed_gamedata_")
+                ):
+                    continue
+                if child.is_dir():
+                    shutil.rmtree(child)
+                else:
+                    child.unlink()
+            logger.info("Старое содержимое каталога очищено: '%s'.", target)
         for rel in _PROJECT_DIRECTORIES:
             (project_dir / rel).mkdir(parents=True, exist_ok=True)
         logger.info(

@@ -504,7 +504,7 @@ class TestTraderMechanicsAndSquadTracking(unittest.TestCase):
             'news_manager.relocate_item(obj, "in", section, given)',
             script,
         )
-        self.assertNotIn("dialogs.relocate_item_section", script)
+        self.assertNotIn("dialogs.relocate_item_section(", script)
         self.assertNotIn("itms_manager.relocate_item_from_actor", script)
 
     def test_give_money_and_item_use_standard_in_notifications(self) -> None:
@@ -516,10 +516,12 @@ class TestTraderMechanicsAndSquadTracking(unittest.TestCase):
         for fragment in (
             "news_manager.relocate_money(obj, \"in\", amount)",
             "news_manager.relocate_item(obj, \"in\", section, given)",
-            "give_money(spec.amount, actor or db.actor)",
-            "give_item(spec.item, spec.count, actor or db.actor)",
-            "give_money(quest.money, actor or db.actor)",
-            "give_item(quest.item, quest.item_count, actor or db.actor)",
+            "give_money_dialog(spec.amount, actor or db.actor, npc)",
+            "give_item_dialog(spec.item, spec.count, actor or db.actor, npc)",
+            "dialogs.relocate_money_to_actor",
+            "dialogs.relocate_item_section_to_actor",
+            "give_money(quest.money, actor or db.actor, npc)",
+            "give_item(quest.item, quest.item_count, actor or db.actor, npc)",
         ):
             with self.subTest(fragment=fragment):
                 self.assertIn(fragment, script)
@@ -1316,8 +1318,11 @@ class TestStageReadyInfoLifecycle(unittest.TestCase):
 
         self.assertIn("last_stage = 1", script)
         self.assertIn(
-            "if quest.return_stage < 0 and "
-            "(tsk.stage or 0) < (quest.last_stage or 0) then",
+            "if complete_stage < 0 then complete_stage = quest.return_stage or -1 end",
+            can_turn_in,
+        )
+        self.assertIn(
+            "elseif (tsk.stage or 0) < (quest.last_stage or 0) then",
             can_turn_in,
         )
         self.assertLess(
@@ -1339,8 +1344,7 @@ class TestStageReadyInfoLifecycle(unittest.TestCase):
         )
 
         self.assertIn(
-            "if quest.return_stage < 0 and "
-            "(tsk.stage or 0) < (quest.last_stage or 0) then",
+            "elseif (tsk.stage or 0) < (quest.last_stage or 0) then",
             can_turn_in,
         )
         self.assertLess(
@@ -1361,14 +1365,12 @@ class TestStageReadyInfoLifecycle(unittest.TestCase):
             "local function gate_turnin_accept",
         )
 
+        self.assertIn("if complete_stage >= 0 then", can_turn_in)
         self.assertIn(
-            "if quest.return_stage >= 0 and "
-            "(tsk.stage or 0) < quest.return_stage then",
-            can_turn_in,
+            "if (tsk.stage or 0) < complete_stage then", can_turn_in
         )
         self.assertIn(
-            "if quest.return_stage < 0 and "
-            "(tsk.stage or 0) < (quest.last_stage or 0) then",
+            "elseif (tsk.stage or 0) < (quest.last_stage or 0) then",
             can_turn_in,
         )
 
