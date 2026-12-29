@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "aqm"
 # Core tag: v1.0-stable-core (PEP 440 version 1.0.0)
-version = "1.0.0"
+version = "3.0.0"
 description = "Конструктор сюжетных квестов для S.T.A.L.K.E.R. Anomaly 1.5.3 (ALL-IN-ONE SDK)"
 readme = "README.md"
 requires-python = ">=3.11"
