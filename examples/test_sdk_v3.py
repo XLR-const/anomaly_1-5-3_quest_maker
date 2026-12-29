@@ -7,13 +7,16 @@
   ``snd_config``/``crouch_type``, автогенерация ``<npc.id>_default_talk``;
 * нелинейный квест ``dolg_pered_derevney`` с ``return_to_giver_stage=1``,
   bridge-этапом ``2`` и ранней сдачей через turnin-диалог;
+* выбор у Фаната на этапе штурма АТП: соло-ветка «Штурмую один» и ветка
+  «Призову подкрепление» с Story-спавном союзного отряда ветеранов в
+  деревне (``esc_smart_terrain_2_12``) и ``SetTarget`` на АТП
+  (``esc_smart_terrain_7_11``);
 * bridge-этап ``starter_quest`` (``id=1``, «Идите к Фанату»), на котором
   выдаётся ``INFO_WOLF_REPORTED``; награда Волка (5000 руб.) выдаётся
   действием ``GiveMoney`` на последней реплике сдачи медикаментов;
-* два Story-спавна в одном списке действий (``_story_spawn_1/_2``),
-  ``SetTarget`` в Story-режиме, спавн отряда наёмников (6–7 бойцов) сразу
-  на АТП (``esc_smart_terrain_7_11``) и КПК командира на лидере отряда
-  через ``SpawnNpcItem`` (игрок забирает его с тела сам);
+* Story-спавн отряда наёмников (6–7 бойцов) сразу на АТП
+  (``esc_smart_terrain_7_11``) и КПК командира на лидере отряда через
+  ``SpawnNpcItem`` (игрок забирает его с тела сам);
 * награды из реплик через ``dialogs.relocate_item_section_to_actor`` /
   ``dialogs.relocate_money_to_actor``;
 * ``actor_item_fix`` на нечётной реплике NPC (``db.actor or actor``);
@@ -99,6 +102,8 @@ SQUAD_MERCS = "story_mod_for_guide_mymercs"
 
 Q_STARTER = "starter_quest"
 Q_DOLG = "dolg_pered_derevney"
+# Вспомогательное задание-метка на союзном отряде (видно на ПДА).
+Q_ALLY_SUPPORT = "dolg_pered_derevney_ally_support"
 
 INFO_WOLF_TAKEN = "loner_wolf_taken"
 INFO_WOLF_DONE = "loner_wolf_done"
@@ -109,7 +114,14 @@ INFO_WOLF_REPORTED = "wolf_supplies_reported"
 INFO_FANAT_TAKEN = "loner_fanat_taken"
 INFO_FANAT_DONE = "loner_fanat_done"
 INFO_FANAT_REPORTED = "fanat_supplies_reported"
+# Выбор игрока на этапе штурма АТП (нелинейность соло vs отряд).
+INFO_ASSAULT_SOLO = "atp_assault_solo"
+INFO_ASSAULT_SQUAD = "atp_assault_squad"
+# Общий поршень выбора плана: синхронизирует выбор с продвижением этапа.
+INFO_ASSAULT_PLANNED = "atp_assault_planned"
 INFO_MERCS_DEAD = "atp_mercs_dead"
+# Выдаётся при переходе основного квеста на этап 2 (АТП зачищено).
+INFO_ATP_CLEARED = "atp_cleared"
 INFO_WOLF_GREETED = "wolf_liaison_greeted"
 INFO_FANAT_GREETED = "fanat_liaison_greeted"
 
@@ -124,6 +136,10 @@ SMART_ATP = "esc_smart_terrain_7_11"
 # Свободный смарт — LTX target_smart наёмников до явного SetTarget на АТП.
 SMART_MERC_SPAWN = "esc_smart_terrain_8_9"
 SMART_LONER_SPAWN = "esc_smart_terrain_4_11"
+# Точка спавна отряда в деревне. Используется через CustomSquad.spawn_point,
+# чтобы физически отряд появлялся в деревне, но не делил online-группу
+# населённого смарта деревни с Волком, Фанатом и местными отрядами.
+SQUAD_VILLAGE_SPAWN_POINT = "esc_smart_terrain_2_12_teleport_walk"
 
 NPC_WOLF_SPAWN_POINT = "wolf_liaison_spawn_point"
 NPC_FANAT_SPAWN_POINT = "fanat_liaison_spawn_point"
@@ -140,6 +156,8 @@ FREE_DIALOG_WOLF = "wolf_greeting"
 FREE_DIALOG_FANAT = "fanat_greeting"
 TRADE_DIALOG = "wolf_ammo_deal"
 TRADE_DIALOG_FANAT = "fanat_trade"
+# Диалог выбора тактики штурма АТП у Фаната.
+ASSAULT_CHOICE_DIALOG = "dolg_pered_derevney_assault_choice"
 
 
 # ---------------------------------------------------------------------------
@@ -187,9 +205,22 @@ def create_squads() -> dict[str, CustomSquad]:
         SQUAD_LONERS: CustomSquad(
             id=SQUAD_LONERS,
             faction="stalker",
-            template_squad_id="stalker_sim_squad_advanced",
-            npc_in_squad=[3, 3],
+            # Отряд ветеранов из 7 бойцов: пул внешностей должен быть не
+            # меньше npc_in_squad (иначе CAT-SQUAD-005 и риск исключения
+            # при выборе случайной секции). Используются только валидные
+            # ветеранские секции sim_default_stalker_2/3/4.
+            npc_random=[
+                "sim_default_stalker_2",
+                "sim_default_stalker_2",
+                "sim_default_stalker_3",
+                "sim_default_stalker_3",
+                "sim_default_stalker_3",
+                "sim_default_stalker_4",
+                "sim_default_stalker_4",
+            ],
+            npc_in_squad=[7, 7],
             target_smart=SMART_ATP,
+            spawn_point=SQUAD_VILLAGE_SPAWN_POINT,
             story_id=SQUAD_LONERS,
             relationship="friend",
         ),
@@ -274,6 +305,7 @@ def create_quests() -> dict[str, Quest]:
             FANAT_INITIAL_GREETING,
             "dolg_pered_derevney_take",
             "dolg_pered_derevney_turnin",
+            ASSAULT_CHOICE_DIALOG,
             "s2_dialog1",
             "fanat_greeting",
         ],
@@ -318,28 +350,19 @@ def create_quests() -> dict[str, Quest]:
                     "The ATP is clear. Report to Fanat — or hand over the PDA "
                     "right away."
                 ),
-                target_alias=SMART_ATP,
+                # Метка основного задания — на отряде наёмников (его
+                # командире, у которого лежит КПК), а не на смарте АТП.
+                target_squad_id=SQUAD_MERCS,
                 on_start_actions=[
-                    # Два Story-спавна в одном списке: индексы 1 и 2 дают
-                    # уникальные ключи идемпотентности _story_spawn_1/_2.
                     # Наёмники спавнятся сразу на АТП (7_11), без марша.
                     SpawnSquad(
                         squad_alias=SQUAD_MERCS,
                         smart_alias=SMART_ATP,
                         mode="story",
                     ),
-                    SpawnSquad(
-                        squad_alias=SQUAD_LONERS,
-                        smart_alias=SMART_LONER_SPAWN,
-                        mode="story",
-                    ),
                     # SetTarget идёт после SpawnSquad того же отряда
                     # (XRAY-SQUAD-002) и в Story-режиме использует
                     # set_squad_target без переспавна.
-                    SetTarget(
-                        squad_alias=SQUAD_LONERS,
-                        smart_alias=SMART_ATP,
-                    ),
                     SetTarget(
                         squad_alias=SQUAD_MERCS,
                         smart_alias=SMART_ATP,
@@ -364,15 +387,30 @@ def create_quests() -> dict[str, Quest]:
                     "moment or continue to the next chapter."
                 ),
                 target_alias=NPC_FANAT,
+                on_start_actions=[
+                    GiveInfo(info=INFO_ATP_CLEARED),
+                ],
             ),
         },
         transfer_conditions={
             0: {"complete": [HasInfo(info=INFO_FANAT_REPORTED)]},
-            1: {"complete": [HasInfo(info=INFO_MERCS_DEAD)]},
+            # Штурм завершается после выбора тактики (HasInfo-синхронизация
+            # с диалогом у Фаната) и уничтожения наёмников.
+            1: {
+                "complete": [
+                    HasInfo(info=INFO_ASSAULT_PLANNED),
+                    HasInfo(info=INFO_MERCS_DEAD),
+                ],
+            },
         },
         taken_info=INFO_FANAT_TAKEN,
         complete_info=INFO_FANAT_DONE,
-        cleanup_infos=[INFO_FANAT_REPORTED],
+        cleanup_infos=[
+            INFO_FANAT_REPORTED,
+            INFO_ASSAULT_SOLO,
+            INFO_ASSAULT_SQUAD,
+            INFO_ASSAULT_PLANNED,
+        ],
         return_to_giver_stage=1,
         return_distance=30.0,
         reward_money=4000,
@@ -382,7 +420,55 @@ def create_quests() -> dict[str, Quest]:
         fail_on_giver_death=False,
     )
 
-    return {starter.id: starter, dolg.id: dolg}
+    # Вспомогательное задание: держит метку на союзном отряде, пока он
+    # жив и АТП не зачищено. Основное задание сохраняет метку на АТП.
+    ally_support = Quest(
+        id=Q_ALLY_SUPPORT,
+        npc_id=NPC_FANAT,
+        giver_npc_id=NPC_FANAT,
+        npc_location=LOCATION,
+        title_ru="Подкрепление ветеранов",
+        title_en="Veteran Reinforcements",
+        descr_ru=(
+            "Отряд ветеранов выдвигается к АТП. Поддержите его и "
+            "зачистите АТП от наёмников."
+        ),
+        descr_en=(
+            "The veteran squad is moving to the ATP. Support it and clear "
+            "the ATP of mercenaries."
+        ),
+        is_storyline=False,
+        fail_on_giver_death=False,
+        taken_info=None,
+        stages={
+            0: Stage(
+                id=0,
+                title_ru="Прикрыть отряд ветеранов",
+                title_en="Support the veteran squad",
+                descr_ru=(
+                    "Метка задания указывает на союзный отряд ветеранов. "
+                    "Дойдите с ним до АТП и уничтожьте наёмников."
+                ),
+                descr_en=(
+                    "The task marker points at the allied veteran squad. "
+                    "Follow it to the ATP and eliminate the mercenaries."
+                ),
+                target_squad_id=SQUAD_LONERS,
+            ),
+        },
+        extra_condlists=[
+            QuestCondlist(
+                when=[HasInfo(info=INFO_ATP_CLEARED)],
+                result="complete",
+            ),
+        ],
+    )
+
+    return {
+        starter.id: starter,
+        dolg.id: dolg,
+        ally_support.id: ally_support,
+    }
 
 
 def _player_choice(
@@ -645,6 +731,91 @@ def create_dialogs() -> list[Dialog]:
         },
     )
 
+    assault_choice = Dialog(
+        id=ASSAULT_CHOICE_DIALOG,
+        npc_id=NPC_FANAT,
+        npc_location=LOCATION,
+        task_id=Q_DOLG,
+        role="branch",
+        preconditions=[
+            HasInfo(info=INFO_FANAT_TAKEN),
+            HasInfo(info=INFO_FANAT_REPORTED),
+            DontHasInfo(info=INFO_ASSAULT_SOLO),
+            DontHasInfo(info=INFO_ASSAULT_SQUAD),
+            DontHasInfo(info=INFO_FANAT_DONE),
+        ],
+        phrases={
+            0: _player_choice(
+                0,
+                "Фанат, как брать АТП?",
+                "Fanat, how should we take the ATP?",
+                [1],
+            ),
+            1: _npc_reply(
+                1,
+                "Решай сам: можешь штурмовать один или позвать подкрепление из деревни.",
+                "Your call: storm it alone or call reinforcements from the village.",
+                [2, 4, 6],
+            ),
+            # Ветка А: соло-версия задания, союзный отряд не спавнится.
+            2: _player_choice(
+                2,
+                "Штурмую один",
+                "I'll storm it alone",
+                [3],
+                actions=[
+                    GiveInfo(info=INFO_ASSAULT_SOLO),
+                    GiveInfo(info=INFO_ASSAULT_PLANNED),
+                ],
+            ),
+            3: _npc_reply(
+                3,
+                "Один? Смело. Тогда надейся только на себя.",
+                "Alone? Bold. Then rely only on yourself.",
+            ),
+            # Ветка Б: Story-спавн союзного отряда ветеранов в деревне и
+            # марш к АТП через SetTarget (без Warfare-флагов).
+            4: _player_choice(
+                4,
+                "Призову подкрепление",
+                "I'll call reinforcements",
+                [5],
+                actions=[
+                    GiveInfo(info=INFO_ASSAULT_SQUAD),
+                    GiveInfo(info=INFO_ASSAULT_PLANNED),
+                    SpawnSquad(
+                        squad_alias=SQUAD_LONERS,
+                        smart_alias=SMART_LONER_SPAWN,
+                        mode="story",
+                    ),
+                    SetTarget(
+                        squad_alias=SQUAD_LONERS,
+                        smart_alias=SMART_ATP,
+                    ),
+                    # Отдельное активное задание-метка на союзном отряде:
+                    # основное задание продолжает держать метку на АТП.
+                    GiveTask(task_id=Q_ALLY_SUPPORT),
+                ],
+            ),
+            5: _npc_reply(
+                5,
+                "Отряд ветеранов уже выдвигается из деревни к АТП. Дождись их и начинайте штурм.",
+                "A veteran squad is already moving from the village to the ATP. Wait for them and start the assault.",
+            ),
+            6: _player_choice(
+                6,
+                "Позже решу.",
+                "I'll decide later.",
+                [7],
+            ),
+            7: _npc_reply(
+                7,
+                "Не тяни, наёмники ждать не будут.",
+                "Don't take too long, the mercenaries won't wait.",
+            ),
+        },
+    )
+
     final_turnin = Dialog(
         id="s2_dialog1",
         npc_id=NPC_FANAT,
@@ -766,34 +937,6 @@ def create_dialogs() -> list[Dialog]:
                 id=2,  # NPC
                 text_ru="Слушаю.",
                 text_en="I'm listening.",
-            ),
-        },
-    )
-
-    # Осмысленная тема-ожидание для Фаната до отчёта Волка. Пустые
-    # бессмысленные темы-заглушки не нужны: <npc.id>_default_talk всегда
-    # доступен как безусловная тема actor_dialog.
-    fanat_waiting = Dialog(
-        id="fanat_waiting",
-        npc_id=NPC_FANAT,
-        npc_location=LOCATION,
-        task_id=None,
-        role="branch",
-        preconditions=[
-            DontHasInfo(info=INFO_WOLF_REPORTED),
-            DontHasInfo(info=INFO_FANAT_DONE),
-        ],
-        phrases={
-            0: _player_choice(
-                0,
-                "Волк ещё не передавал отчёт?",
-                "Has Wolf sent the report yet?",
-                [1],
-            ),
-            1: _npc_reply(
-                1,
-                "Пока нет. Сначала поговори с Волком.",
-                "Not yet. Talk to Wolf first.",
             ),
         },
     )
@@ -1056,10 +1199,10 @@ def create_dialogs() -> list[Dialog]:
         starter_turnin,
         dolg_take,
         dolg_meds_branch,
+        assault_choice,
         final_turnin,
         wolf_initial_greeting,
         fanat_initial_greeting,
-        fanat_waiting,
         wolf_greeting,
         fanat_greeting,
         fanat_trade,
@@ -1533,9 +1676,9 @@ def verify_built_files(project: ModProject, mod_root: Path) -> list[Path]:
                 assert dialog_id in actor_dialogs
         else:
             for dialog_id in (
-                "fanat_waiting",
                 "dolg_pered_derevney_take",
                 "dolg_pered_derevney_turnin",
+                ASSAULT_CHOICE_DIALOG,
                 "s2_dialog1",
                 FREE_DIALOG_FANAT,
                 TRADE_DIALOG_FANAT,
@@ -1593,13 +1736,19 @@ def verify_built_files(project: ModProject, mod_root: Path) -> list[Path]:
     assert initial.phrases[2].text_ru == "Слушаю."
     assert all(not phrase.preconditions for phrase in initial.phrases.values())
 
-    # Осмысленная тема-ожидание Фаната до отчёта Волка; бессмысленных
-    # заглушек-тем нет (разговор всегда поддержит default_talk).
-    fanat_waiting_model = project.dialogs["fanat_waiting"]
-    assert any(
-        isinstance(cond, DontHasInfo) and cond.info == INFO_WOLF_REPORTED
-        for cond in fanat_waiting_model.preconditions
-    )
+    # Рудименты про «отчёт Волка» в диалогах Фаната удалены: ветка
+    # fanat_waiting больше не создаётся и не попадает в артефакты.
+    assert "fanat_waiting" not in project.dialogs
+    for rudiment in (
+        "fanat_waiting",
+        "Волк ещё не передавал отчёт",
+        "Has Wolf sent the report yet",
+        "Пока нет. Сначала поговори с Волком",
+        "Not yet. Talk to Wolf first",
+    ):
+        assert rudiment not in all_generated_text, (
+            f"Рудимент про отчёт Волка остался в артефактах: {rudiment}"
+        )
     assert "wolf_status" not in project.dialogs
 
     # Второй квест скрыт до отчёта Волка именно на уровне темы actor_dialog.
@@ -1616,7 +1765,7 @@ def verify_built_files(project: ModProject, mod_root: Path) -> list[Path]:
     assert f"[{NPC_FANAT}]" in spawn_ltx
     assert "spawn_point" not in spawn_ltx
     assert "spawn_point" not in _read_cp1251(character_path)
-    assert "spawn_point" not in squad_ltx
+    assert f"spawn_point = {SQUAD_VILLAGE_SPAWN_POINT}" in squad_ltx
 
     # Модульная область Lua (проект достаточно большой).
     assert "local M = {}" in script
@@ -1636,10 +1785,17 @@ def verify_built_files(project: ModProject, mod_root: Path) -> list[Path]:
     assert dolg.return_to_giver_stage == 1
     assert sorted(dolg.stages) == [0, 1, 2]
     assert dolg.stages[2].target_alias == NPC_FANAT
-    assert not dolg.stages[2].on_start_actions, (
+    assert not any(
+        isinstance(action, SpawnNpcItem)
+        for action in dolg.stages[2].on_start_actions
+    ), (
         "КПК должен спавниться только на лидере отряда (SpawnNpcItem), "
         "без автовыдачи на этапе 2"
     )
+    assert any(
+        isinstance(action, GiveInfo) and action.info == INFO_ATP_CLEARED
+        for action in dolg.stages[2].on_start_actions
+    ), "На этапе 2 должен выдаваться поршень завершения штурма"
     assert f"[{Q_DOLG}]" in task_ltx
     dolg_ltx_start = task_ltx.index(f"[{Q_DOLG}]")
     next_section = task_ltx.find("\n[", dolg_ltx_start + 1)
@@ -1649,19 +1805,18 @@ def verify_built_files(project: ModProject, mod_root: Path) -> list[Path]:
         for line in dolg_ltx.splitlines()
     )
 
-    # --- 2.3. Множественный Story-спавн и уникальные ключи ---
+    # --- 2.3. Story-спавн наёмников и уникальные ключи идемпотентности ---
     stage1 = dolg.stages[1]
-    first_two = stage1.on_start_actions[:2]
-    assert all(
-        isinstance(action, SpawnSquad) and action.mode == "story"
-        for action in first_two
-    )
     spawn_indices = [
         index
         for index, action in enumerate(stage1.on_start_actions, start=1)
         if isinstance(action, SpawnSquad) and action.mode == "story"
     ]
-    assert spawn_indices[:2] == [1, 2]
+    assert spawn_indices == [1], (
+        "На старте этапа АТП спавнятся только наёмники; союзники "
+        "появляются из ветки диалога выбора"
+    )
+    assert stage1.on_start_actions[0].squad_alias == SQUAD_MERCS
     assert '"story_spawn"' in script
     assert 'stage_key(quest, stage_idx, "story_spawn")' in script
     assert '.. "_" .. tostring(action_index)' in script
@@ -1676,12 +1831,9 @@ def verify_built_files(project: ModProject, mod_root: Path) -> list[Path]:
     set_target_actions = [
         action for action in stage1.on_start_actions if isinstance(action, SetTarget)
     ]
-    assert len(set_target_actions) == 2
-    assert {action.squad_alias for action in set_target_actions} == {
-        SQUAD_LONERS,
-        SQUAD_MERCS,
-    }
-    assert all(action.smart_alias == SMART_ATP for action in set_target_actions)
+    assert len(set_target_actions) == 1
+    assert set_target_actions[0].squad_alias == SQUAD_MERCS
+    assert set_target_actions[0].smart_alias == SMART_ATP
     story_helper = _extract_lua_function(script, "set_squad_target(")
     assert "squad.scripted_target = smart_name" in story_helper
     assert "squad.stay_time = nil" in story_helper
@@ -1777,6 +1929,177 @@ def verify_built_files(project: ModProject, mod_root: Path) -> list[Path]:
 
     # --- 1.2. Fallback-ветки и корректный порядок реплик ---
     verify_fallback_branches(project)
+
+    # --- 1.2a. Нелинейный выбор у Фаната: соло vs союзный отряд ---
+    choice = project.dialogs.get(ASSAULT_CHOICE_DIALOG)
+    assert choice is not None, "Не создан диалог выбора тактики штурма АТП"
+    assert choice.npc_id == NPC_FANAT
+    assert choice.task_id == Q_DOLG
+    assert choice.role == "branch"
+    assert ASSAULT_CHOICE_DIALOG in project.quests[Q_DOLG].dialog_ids
+    assert any(
+        isinstance(cond, HasInfo) and cond.info == INFO_FANAT_REPORTED
+        for cond in choice.preconditions
+    ), "Диалог выбора должен появляться после этапа медикаментов"
+    assert any(
+        isinstance(cond, DontHasInfo) and cond.info == INFO_ASSAULT_SOLO
+        for cond in choice.preconditions
+    )
+    assert any(
+        isinstance(cond, DontHasInfo) and cond.info == INFO_ASSAULT_SQUAD
+        for cond in choice.preconditions
+    )
+
+    solo_phrase = next(
+        phrase
+        for phrase in choice.phrases.values()
+        if phrase.text_ru == "Штурмую один"
+    )
+    squad_phrase = next(
+        phrase
+        for phrase in choice.phrases.values()
+        if phrase.text_ru == "Призову подкрепление"
+    )
+    assert any(
+        isinstance(action, GiveInfo) and action.info == INFO_ASSAULT_SOLO
+        for action in solo_phrase.actions
+    ), "Соло-ветка должна запускать соло-версию задания"
+    assert not any(
+        isinstance(action, SpawnSquad) for action in solo_phrase.actions
+    ), "Соло-ветка не должна спавнить союзный отряд"
+    assert any(
+        isinstance(action, GiveInfo) and action.info == INFO_ASSAULT_SQUAD
+        for action in squad_phrase.actions
+    )
+    assert any(
+        isinstance(action, GiveInfo) and action.info == INFO_ASSAULT_PLANNED
+        for action in solo_phrase.actions + squad_phrase.actions
+    )
+    assert any(
+        isinstance(action, GiveInfo) and action.info == INFO_ASSAULT_PLANNED
+        for action in squad_phrase.actions
+    )
+    ally_spawn = next(
+        (
+            action
+            for action in squad_phrase.actions
+            if isinstance(action, SpawnSquad)
+        ),
+        None,
+    )
+    assert ally_spawn is not None, "Ветка Б должна спавнить союзный отряд"
+    assert ally_spawn.mode == "story"
+    assert ally_spawn.squad_alias == SQUAD_LONERS
+    assert ally_spawn.smart_alias == SMART_LONER_SPAWN
+    assert project.squads[SQUAD_LONERS].spawn_point == SQUAD_VILLAGE_SPAWN_POINT
+    ally_target = next(
+        (
+            action
+            for action in squad_phrase.actions
+            if isinstance(action, SetTarget)
+        ),
+        None,
+    )
+    assert ally_target is not None, "Ветка Б должна направлять отряд к АТП"
+    assert ally_target.squad_alias == SQUAD_LONERS
+    assert ally_target.smart_alias == SMART_ATP
+    spawn_pos = squad_phrase.actions.index(ally_spawn)
+    target_pos = squad_phrase.actions.index(ally_target)
+    assert spawn_pos < target_pos, "SetTarget должен идти после SpawnSquad"
+
+    ally_model = project.squads[SQUAD_LONERS]
+    assert ally_model.faction == "stalker"
+    assert ally_model.relationship == "friend", (
+        "Союзный отряд не должен атаковать игрока"
+    )
+    expected_ally_looks = [
+        "sim_default_stalker_2",
+        "sim_default_stalker_2",
+        "sim_default_stalker_3",
+        "sim_default_stalker_3",
+        "sim_default_stalker_3",
+        "sim_default_stalker_4",
+        "sim_default_stalker_4",
+    ]
+    assert ally_model.npc_random == expected_ally_looks
+    assert len(ally_model.npc_random) >= max(ally_model.npc_in_squad)
+    assert ally_model.npc_in_squad == [7, 7]
+    assert ally_model.target_smart == SMART_ATP
+    assert ally_model.story_id == SQUAD_LONERS
+
+    assert stage1.target_alias == "", (
+        "Метка основного задания должна браться из target_squad_id"
+    )
+    assert stage1.target_squad_id == SQUAD_MERCS, (
+        "Основная метка должна быть на отряде наёмников (командире с КПК)"
+    )
+    assert f'target_squad = "{SQUAD_MERCS}"' in script
+    ally_support = project.quests.get(Q_ALLY_SUPPORT)
+    assert ally_support is not None, (
+        "Не создано задание-метка на союзном отряде"
+    )
+    assert ally_support.stages[0].target_squad_id == SQUAD_LONERS
+    assert any(
+        isinstance(action, GiveTask) and action.task_id == Q_ALLY_SUPPORT
+        for action in squad_phrase.actions
+    ), "Ветка Б должна выдавать задание-метку на отряд"
+    assert f'target_squad = "{SQUAD_LONERS}"' in script
+    assert any(
+        isinstance(cond, HasInfo) and cond.info == INFO_ASSAULT_PLANNED
+        for cond in dolg.transfer_conditions[1]["complete"]
+    ), "Этап штурма должен синхронизироваться с выбором через HasInfo"
+
+    choice_xml = dialog_by_id[ASSAULT_CHOICE_DIALOG]
+    choice_xml_phrase_ids = {
+        p.get("id") for p in choice_xml.find("phrase_list").findall("phrase")
+    }
+    assert {"2", "4"} <= choice_xml_phrase_ids
+    choice_squad_xml = next(
+        p
+        for p in choice_xml.find("phrase_list").findall("phrase")
+        if p.get("id") == "4"
+    )
+    choice_squad_action = choice_squad_xml.find("action")
+    assert choice_squad_action is not None
+    assert (choice_squad_action.text or "").strip() == (
+        f"dialogs.{ASSAULT_CHOICE_DIALOG}_phrase_4_action"
+    )
+    choice_action_fn = _extract_lua_function(
+        script, f"function {ASSAULT_CHOICE_DIALOG}_phrase_4_action("
+    )
+    assert 'kind = "spawn_story_squad"' in choice_action_fn
+    assert 'kind = "set_target"' in choice_action_fn
+    assert 'kind = "give_task"' in choice_action_fn
+    assert Q_ALLY_SUPPORT in choice_action_fn
+    assert f'squad = "{SQUAD_LONERS}"' in choice_action_fn
+    assert f'smart = "{SMART_LONER_SPAWN}"' in choice_action_fn
+    assert f'smart = "{SMART_ATP}"' in choice_action_fn
+    assert {el.text for el in choice_squad_xml.findall("give_info")} == {
+        INFO_ASSAULT_SQUAD,
+        INFO_ASSAULT_PLANNED,
+    }
+
+    ally_ltx_start = squad_ltx.index(f"[{SQUAD_LONERS}]")
+    next_ally_section = squad_ltx.find("\n[", ally_ltx_start + 1)
+    ally_ltx = squad_ltx[
+        ally_ltx_start : next_ally_section if next_ally_section != -1 else None
+    ]
+    assert f"[{SQUAD_LONERS}]:online_offline_group" in ally_ltx, (
+        "Story-отряд не должен наследовать common = true от ванильного "
+        "шаблона отряда"
+    )
+    assert "common" not in ally_ltx
+    assert "faction = stalker" in ally_ltx
+    assert "relationship = friend" in ally_ltx
+    assert (
+        "npc_random = sim_default_stalker_2, sim_default_stalker_2, "
+        "sim_default_stalker_3, sim_default_stalker_3, "
+        "sim_default_stalker_3, sim_default_stalker_4, "
+        "sim_default_stalker_4"
+    ) in ally_ltx
+    assert f"target_smart = {SMART_ATP}" in ally_ltx
+    assert f"spawn_point = {SQUAD_VILLAGE_SPAWN_POINT}" in ally_ltx
+    assert f"story_id = {SQUAD_LONERS}" in ally_ltx
 
     # --- 1.3. Многоразовая торговля без скрытых счётчиков ---
     trade = project.dialogs[TRADE_DIALOG]
